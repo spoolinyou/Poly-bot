@@ -16,6 +16,12 @@ on:
       only:
         type: string
         default: all
+  # Claude's build sessions can't press "Run workflow" (the Claude GitHub App
+  # has no Actions write permission), so they run buttons by committing a
+  # request file on a claude/* branch. See ops/README.md.
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/check-setup.json"]
 
 permissions:
   contents: read
@@ -38,9 +44,24 @@ jobs:
           python-version: "3.12"
       - name: Install the pinned signing library
         run: python -m pip install --disable-pip-version-check --require-hashes -r infra/scripts/requirements-check.txt
+      - name: Read which part to check
+        id: req
+        env:
+          INPUT_ONLY: ${{ inputs.only }}
+        run: |
+          only="${INPUT_ONLY:-all}"
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            only="$(jq -r '.only // "all"' ops/requests/check-setup.json)"
+          fi
+          for part in ${only//,/ }; do
+            case "$part" in all|github|cloudflare|aws|polymarket|anthropic|smtp|stripe|owner) ;; *)
+              echo "::error::Unknown check '$part'"; exit 1;;
+            esac
+          done
+          echo "only=$only" >> "$GITHUB_OUTPUT"
       - name: Run the checks
         env:
-          ONLY: ${{ inputs.only || 'all' }}
+          ONLY: ${{ steps.req.outputs.only }}
           TICKLOCK_GH_TOKEN: ${{ secrets.TICKLOCK_GH_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
