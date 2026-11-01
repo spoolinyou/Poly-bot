@@ -1,4 +1,4 @@
 {
-  "only": "all",
-  "reason": "baseline run before any secrets are added (test 2)"
+  "only": "cloudflare",
+  "reason": "intake 4/11: validate Cloudflare account ID and API token"
 }
