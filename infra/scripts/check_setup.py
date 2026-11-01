@@ -70,6 +70,21 @@ def env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
+def saved_as_variable(name: str) -> bool:
+    """True when the workflow saw this name on the Variables tab (only a true/false is passed in)."""
+    return os.environ.get(f"SAVED_AS_VARIABLE_{name}", "").lower() == "true"
+
+
+def add_missing(rep: Report, group: str, name: str, why: str, fix: str, required: bool = True) -> None:
+    if saved_as_variable(name):
+        rep.add(group, name, INVALID,
+                "It's saved as a Variable, not a Secret, so it isn't encrypted and the buttons can't use it.",
+                f"Settings → Secrets and variables → Actions: delete the variable {name}, then add it again on "
+                "the Secrets tab (green 'New repository secret' button).", required=required)
+    else:
+        rep.add(group, name, MISSING, why, fix, required=required)
+
+
 def http_json(method: str, url: str, headers: dict[str, str] | None = None,
               body: dict | None = None, timeout: float = 20.0) -> tuple[int, dict | list | None]:
     """Make an HTTPS request; return (status, parsed JSON or None). Never raises on HTTP errors."""
@@ -110,7 +125,7 @@ def check_github(rep: Report) -> None:
                 required=False)
     token = env("TICKLOCK_GH_TOKEN")
     if not token:
-        rep.add("GitHub", "TICKLOCK_GH_TOKEN", MISSING,
+        add_missing(rep, "GitHub", "TICKLOCK_GH_TOKEN",
                 "The dashboard's Setup & Ops buttons and 'Fix with Claude' need a GitHub token.",
                 "Create a fine-grained token (Actions: read & write, Issues: read & write, Contents: read, "
                 "Pull requests: read) for this repo and save it as the secret TICKLOCK_GH_TOKEN.")
@@ -143,7 +158,7 @@ def check_cloudflare(rep: Report) -> None:
     token, account = env("CLOUDFLARE_API_TOKEN"), env("CLOUDFLARE_ACCOUNT_ID")
     missing = [n for n, v in (("CLOUDFLARE_API_TOKEN", token), ("CLOUDFLARE_ACCOUNT_ID", account)) if not v]
     for name in missing:
-        rep.add("Cloudflare", name, MISSING, "Needed to publish the TickLock web app.",
+        add_missing(rep, "Cloudflare", name, "Needed to publish the TickLock web app.",
                 f"Save it as the GitHub secret {name} (see README: Cloudflare).")
     if missing:
         return
@@ -237,7 +252,7 @@ def check_aws(rep: Report) -> None:
     region = env("AWS_REGION") or "us-east-1"
     missing = [n for n, v in (("AWS_ACCESS_KEY_ID", key_id), ("AWS_SECRET_ACCESS_KEY", secret)) if not v]
     for name in missing:
-        rep.add("AWS", name, MISSING, "Needed to create and manage the TickLock server.",
+        add_missing(rep, "AWS", name, "Needed to create and manage the TickLock server.",
                 f"Save it as the GitHub secret {name} (README: AWS access key).")
     if missing:
         return
@@ -322,7 +337,7 @@ def check_polymarket(rep: Report) -> None:
     key_id, secret = env("POLYMARKET_KEY_ID"), env("POLYMARKET_SECRET_KEY")
     missing = [n for n, v in (("POLYMARKET_KEY_ID", key_id), ("POLYMARKET_SECRET_KEY", secret)) if not v]
     for name in missing:
-        rep.add("Polymarket US", name, MISSING, "Needed to read your balance and, later, trade.",
+        add_missing(rep, "Polymarket US", name, "Needed to read your balance and, later, trade.",
                 f"Create an API key at polymarket.us/developer and save it as {name}.")
     if missing:
         return
@@ -369,7 +384,7 @@ def check_polymarket(rep: Report) -> None:
 def check_anthropic(rep: Report) -> None:
     key = env("ANTHROPIC_API_KEY")
     if not key:
-        rep.add("Anthropic", "ANTHROPIC_API_KEY", MISSING, "Needed for the 'Analyze / Fix with Claude' buttons.",
+        add_missing(rep, "Anthropic", "ANTHROPIC_API_KEY", "Needed for the 'Analyze / Fix with Claude' buttons.",
                 "Create a key at console.anthropic.com and save it as ANTHROPIC_API_KEY.")
         return
     hdrs = {"x-api-key": key, "anthropic-version": "2023-06-01"}
