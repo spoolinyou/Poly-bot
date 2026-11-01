@@ -1,4 +1,4 @@
 {
   "only": "cloudflare",
-  "reason": "intake 4/11: re-check Cloudflare after confirming both repository secrets exist"
+  "reason": "intake 4/11: Cloudflare check with secret-name hints"
 }

@@ -81,6 +81,11 @@ def add_missing(rep: Report, group: str, name: str, why: str, fix: str, required
                 "It's saved as a Variable, not a Secret, so it isn't encrypted and the buttons can't use it.",
                 f"Settings → Secrets and variables → Actions: delete the variable {name}, then add it again on "
                 "the Secrets tab (green 'New repository secret' button).", required=required)
+    elif os.environ.get(f"NAME_HINT_{group.split()[0].upper()}", "").lower() == "true":
+        rep.add(group, name, MISSING,
+                f"Not found under this exact name, but there is a {group} secret with a different name.",
+                f"Check the spelling: the name must be exactly {name}. Delete the misspelled one and add it again.",
+                required=required)
     else:
         rep.add(group, name, MISSING, why, fix, required=required)
 
