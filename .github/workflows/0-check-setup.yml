@@ -63,8 +63,10 @@ jobs:
         env:
           ONLY: ${{ steps.req.outputs.only }}
           TICKLOCK_GH_TOKEN: ${{ secrets.TICKLOCK_GH_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The owner's first save used the misspelling CLOUDFARE_*; accept it as a fallback.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFARE_ACCOUNT_ID }}
+          CLOUDFLARE_USES_MISSPELLED_NAMES: ${{ secrets.CLOUDFLARE_API_TOKEN == '' && secrets.CLOUDFARE_API_TOKEN != '' }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
@@ -91,7 +93,7 @@ jobs:
           SAVED_AS_VARIABLE_STRIPE_SECRET_KEY: ${{ vars.STRIPE_SECRET_KEY != '' }}
           # true/false only: is there any Actions secret whose NAME looks like this group's?
           # (spots typos such as CF_API_TOKEN; evaluated inside GitHub, no value is exposed)
-          NAME_HINT_CLOUDFLARE: ${{ contains(toJSON(secrets), '"CLOUDFLARE') || contains(toJSON(secrets), '"CF_') }}
+          NAME_HINT_CLOUDFLARE: ${{ contains(toJSON(secrets), '"CLOUD') || contains(toJSON(secrets), '"CF_') }}
           NAME_HINT_AWS: ${{ contains(toJSON(secrets), '"AWS_') }}
           NAME_HINT_POLYMARKET: ${{ contains(toJSON(secrets), '"POLYMARKET') || contains(toJSON(secrets), '"PM_') }}
           NAME_HINT_ANTHROPIC: ${{ contains(toJSON(secrets), '"ANTHROPIC') || contains(toJSON(secrets), '"CLAUDE') }}

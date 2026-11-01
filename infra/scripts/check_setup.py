@@ -81,7 +81,7 @@ def add_missing(rep: Report, group: str, name: str, why: str, fix: str, required
                 "It's saved as a Variable, not a Secret, so it isn't encrypted and the buttons can't use it.",
                 f"Settings → Secrets and variables → Actions: delete the variable {name}, then add it again on "
                 "the Secrets tab (green 'New repository secret' button).", required=required)
-    elif os.environ.get(f"NAME_HINT_{group.split()[0].upper()}", "").lower() == "true":
+    elif os.environ.get(f"NAME_HINT_{group.split()[0].upper()}", "").lower() == "true":  # e.g. CLOUDFARE_
         rep.add(group, name, MISSING,
                 f"Not found under this exact name, but there is a {group} secret with a different name.",
                 f"Check the spelling: the name must be exactly {name}. Delete the misspelled one and add it again.",
@@ -186,6 +186,11 @@ def check_cloudflare(rep: Report) -> None:
                 "Create a new API token (README: Cloudflare token) and save it again.")
         return
     rep.add("Cloudflare", "CLOUDFLARE_API_TOKEN", OK, f"Token is active ({kind} token).")
+    if env("CLOUDFLARE_USES_MISSPELLED_NAMES").lower() == "true":
+        rep.add("Cloudflare", "Secret names", WARN,
+                "Working, but saved as CLOUDFARE_… (missing an L). TickLock accepts that spelling.",
+                "Optional tidy-up: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID with the same values, "
+                "then delete the CLOUDFARE_ ones.", required=False)
     st, body = http_json("GET", f"{base}/accounts/{account}", hdrs)
     if st == 200 and isinstance(body, dict) and body.get("success"):
         rep.add("Cloudflare", "CLOUDFLARE_ACCOUNT_ID", OK, "The token can read this account.")
