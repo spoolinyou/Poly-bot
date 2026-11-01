@@ -1,4 +1,4 @@
 {
   "only": "cloudflare",
-  "reason": "intake 4/11: re-check Cloudflare, now also flags secrets saved as Variables"
+  "reason": "intake 4/11: re-check Cloudflare after confirming both repository secrets exist"
 }
