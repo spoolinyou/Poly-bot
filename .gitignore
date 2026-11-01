@@ -29,7 +29,7 @@ test-results/
 data/
 *.parquet
 research/output/
-check-setup.json
+/check-setup.json
 
 # OS / editors
 .DS_Store

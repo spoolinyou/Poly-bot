@@ -1,0 +1,4 @@
+{
+  "only": "all",
+  "reason": "baseline run before any secrets are added (test 2)"
+}
