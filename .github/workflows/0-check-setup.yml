@@ -1,0 +1,68 @@
+name: "0 · Check my setup"
+
+# Confirms every secret and setting is present and works, using read-only
+# calls. Never prints secret values. Safe to run any time.
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Which part to check"
+        type: choice
+        default: all
+        options: [all, github, cloudflare, aws, polymarket, anthropic, smtp, stripe, owner]
+  workflow_call:
+    inputs:
+      only:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-setup
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check secrets and settings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the pinned signing library
+        run: python -m pip install --disable-pip-version-check --require-hashes -r infra/scripts/requirements-check.txt
+      - name: Run the checks
+        env:
+          ONLY: ${{ inputs.only || 'all' }}
+          TICKLOCK_GH_TOKEN: ${{ secrets.TICKLOCK_GH_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          POLYMARKET_KEY_ID: ${{ secrets.POLYMARKET_KEY_ID }}
+          POLYMARKET_SECRET_KEY: ${{ secrets.POLYMARKET_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+          OWNER_EMAIL: ${{ vars.OWNER_EMAIL }}
+        run: python infra/scripts/check_setup.py --only "$ONLY" --json check-setup.json
+      - name: Keep the results for the dashboard
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-setup
+          path: check-setup.json
+          if-no-files-found: ignore
+          retention-days: 14

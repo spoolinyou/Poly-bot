@@ -1,0 +1,89 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Servers",
+      "Effect": "Allow",
+      "Action": ["ec2:*", "elasticloadbalancing:Describe*"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SystemsManagerNoSsh",
+      "Effect": "Allow",
+      "Action": ["ssm:*", "ssmmessages:*", "ec2messages:*"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CloudFrontEdge",
+      "Effect": "Allow",
+      "Action": ["cloudfront:*"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "InfrastructureAsCode",
+      "Effect": "Allow",
+      "Action": ["cloudformation:*"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DailyDiskSnapshots",
+      "Effect": "Allow",
+      "Action": ["dlm:*"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "TickLockRolesOnly",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole", "iam:UntagRole", "iam:ListRoleTags",
+        "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy", "iam:ListRolePolicies",
+        "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:ListAttachedRolePolicies",
+        "iam:CreateInstanceProfile", "iam:DeleteInstanceProfile", "iam:GetInstanceProfile",
+        "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:TagInstanceProfile",
+        "iam:ListInstanceProfilesForRole", "iam:PassRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/ticklock-*",
+        "arn:aws:iam::*:instance-profile/ticklock-*"
+      ]
+    },
+    {
+      "Sid": "ServiceLinkedRolesForTheseServices",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "iam:AWSServiceName": [
+            "cloudfront.amazonaws.com",
+            "vpcorigin.cloudfront.amazonaws.com",
+            "ssm.amazonaws.com",
+            "dlm.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "SelfCheckOnly",
+      "Effect": "Allow",
+      "Action": ["iam:GetUser", "iam:ListAttachedUserPolicies", "iam:SimulatePrincipalPolicy"],
+      "Resource": "arn:aws:iam::*:user/ticklock-*"
+    },
+    {
+      "Sid": "ReadManagedPolicies",
+      "Effect": "Allow",
+      "Action": ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicies"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EncryptedDisksAndSecrets",
+      "Effect": "Allow",
+      "Action": [
+        "kms:DescribeKey", "kms:ListAliases", "kms:CreateGrant", "kms:Decrypt", "kms:Encrypt",
+        "kms:GenerateDataKey*", "kms:ReEncrypt*"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
