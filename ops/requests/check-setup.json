@@ -1,4 +1,4 @@
 {
   "only": "cloudflare",
-  "reason": "intake 4/11: Cloudflare check with secret-name hints"
+  "reason": "intake 4/11: Cloudflare check after user confirmed the Actions secrets page"
 }

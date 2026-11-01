@@ -24,3 +24,8 @@ jobs:
           persist-credentials: false
       - name: Setup checker compiles
         run: python3 -m py_compile infra/scripts/check_setup.py
+      - name: Secrets visible to this run (true/false only)
+        env:
+          HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: echo "event=$GITHUB_EVENT_NAME cloudflare_token=$HAS_CF_TOKEN cloudflare_account=$HAS_CF_ACCOUNT"
