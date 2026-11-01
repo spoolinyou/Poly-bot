@@ -28,4 +28,9 @@ jobs:
         env:
           HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           HAS_CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
-        run: echo "event=$GITHUB_EVENT_NAME cloudflare_token=$HAS_CF_TOKEN cloudflare_account=$HAS_CF_ACCOUNT"
+          # A comma in toJSON(secrets) means at least one secret besides github_token exists.
+          ANY_REPO_SECRET: ${{ contains(toJSON(secrets), ',') }}
+          NAME_HAS_CLOUD: ${{ contains(toJSON(secrets), 'CLOUD') }}
+          NAME_HAS_FLARE: ${{ contains(toJSON(secrets), 'FLARE') }}
+          NAME_HAS_CF: ${{ contains(toJSON(secrets), '"CF') }}
+        run: echo "event=$GITHUB_EVENT_NAME cloudflare_token=$HAS_CF_TOKEN cloudflare_account=$HAS_CF_ACCOUNT any_repo_secret=$ANY_REPO_SECRET cloud=$NAME_HAS_CLOUD flare=$NAME_HAS_FLARE cf=$NAME_HAS_CF"
