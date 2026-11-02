@@ -1,4 +1,4 @@
 {
-  "only": "aws",
-  "reason": "intake 5/11: re-run AWS check with fixed permission simulation"
+  "only": "polymarket",
+  "reason": "intake 6/11: validate Polymarket US API key with a read-only balance call"
 }
