@@ -1,4 +1,4 @@
 {
-  "only": "cloudflare",
-  "reason": "intake 4/11: validate Cloudflare secrets saved as CLOUDFARE_* (accepted as fallback)"
+  "only": "aws",
+  "reason": "intake 5/11: validate AWS keys and simulate deploy permissions (read-only)"
 }
