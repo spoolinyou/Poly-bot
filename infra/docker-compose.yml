@@ -1,0 +1,108 @@
+# TickLock stack. Started by infra/install.sh and infra/bin/deploy.sh.
+# Secrets come from /etc/ticklock/app.env (root-only, written from AWS SSM Parameter Store).
+name: ticklock
+
+x-app: &app
+  image: ticklock-backend:${TICKLOCK_IMAGE_TAG:-local}
+  build:
+    context: ../backend
+    args:
+      GIT_COMMIT: ${TICKLOCK_GIT_COMMIT:-unknown}
+  env_file:
+    - ${TICKLOCK_ENV_FILE:-/etc/ticklock/app.env}
+  environment:
+    DATABASE_URL: postgresql+asyncpg://ticklock:${POSTGRES_PASSWORD}@db:5432/ticklock
+    REDIS_URL: redis://redis:6379/0
+    TICKLOCK_GIT_COMMIT: ${TICKLOCK_GIT_COMMIT:-unknown}
+  restart: unless-stopped
+  volumes:
+    - uploads:/var/lib/ticklock/uploads
+    - appdata:/var/lib/ticklock/data
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+services:
+  db:
+    image: timescale/timescaledb:2.30.2-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ticklock
+      POSTGRES_DB: ticklock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TIMESCALEDB_TELEMETRY: "off"
+    command: >
+      postgres -c shared_buffers=512MB -c effective_cache_size=1536MB -c work_mem=16MB
+      -c maintenance_work_mem=128MB -c max_connections=60 -c timescaledb.telemetry_level=off
+      -c wal_compression=on -c checkpoint_timeout=15min
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticklock -d ticklock"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}
+
+  redis:
+    image: public.ecr.aws/docker/library/redis:7.4.12-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+
+  api:
+    <<: *app
+    command: ["uvicorn", "ticklock.api.app:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers",
+              "--forwarded-allow-ips", "*", "--ws-ping-interval", "20", "--ws-ping-timeout", "20"]
+    ports:
+      - "${TICKLOCK_API_PORT:-8080}:8080"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  engine:
+    <<: *app
+    command: ["python", "-m", "ticklock.engine.runner"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  watchdog:
+    <<: *app
+    command: ["python", "-m", "ticklock.execution.deadman"]
+    depends_on:
+      redis: {condition: service_healthy}
+
+  research:
+    <<: *app
+    command: ["python", "-m", "ticklock.research.scheduler"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+volumes:
+  pgdata:
+  uploads:
+  appdata:

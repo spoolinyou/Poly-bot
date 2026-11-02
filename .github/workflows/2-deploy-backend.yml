@@ -1,0 +1,107 @@
+name: "2 · Deploy backend"
+
+# Pulls the code onto the server, migrates the database and restarts the services
+# without losing data. If the new version fails its health check, the server goes
+# back to the previous version by itself.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to deploy (default: this branch's latest commit)"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/deploy-backend.json"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ticklock-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy the backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      VAR_AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load settings
+        run: |
+          bash infra/scripts/settings.sh
+      - name: Find the server
+        run: |
+          echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
+          iid="$(aws ssm get-parameter --region "$AWS_REGION" --name /ticklock/config/INSTANCE_ID --query Parameter.Value --output text 2>/dev/null || true)"
+          [ -n "$iid" ] || { echo "::error::No server yet. Run '1 · Set up server' first."; exit 1; }
+          echo "INSTANCE_ID=$iid" >> "$GITHUB_ENV"
+      - name: Sync secrets to SSM Parameter Store
+        env:
+          POLYMARKET_KEY_ID: ${{ secrets.POLYMARKET_KEY_ID }}
+          POLYMARKET_SECRET_KEY: ${{ secrets.POLYMARKET_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          TICKLOCK_GH_TOKEN: ${{ secrets.TICKLOCK_GH_TOKEN }}
+        run: bash infra/scripts/sync_secrets.sh
+      - name: Deploy on the server
+        env:
+          GH_TOKEN_FOR_SERVER: ${{ github.token }}
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          aws ssm put-parameter --name /ticklock/deploy/git-token --type SecureString --value "$GH_TOKEN_FOR_SERVER" --overwrite >/dev/null
+          cat > /tmp/deploy.sh <<EOF
+          set -Eeuo pipefail
+          export AWS_REGION=$AWS_REGION AWS_DEFAULT_REGION=$AWS_REGION
+          # deploy.sh lives in the checkout too; prefer the incoming version so script fixes ship with the code
+          /opt/ticklock/bin/deploy.sh $REF
+          install -m 0755 /opt/ticklock/current-src/infra/bin/*.sh /opt/ticklock/bin/
+          link="\$(docker compose --env-file /etc/ticklock/compose.env -f /opt/ticklock/current-src/infra/docker-compose.yml exec -T redis redis-cli get ticklock:owner-setup-link | tr -d '\r')"
+          if [ -n "\$link" ]; then echo "OWNER_SETUP_LINK_BEGIN \$link OWNER_SETUP_LINK_END"; fi
+          EOF
+          set +e
+          SSM_OUTPUT_FILE=/tmp/deploy.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/deploy.sh 2400 | grep -v OWNER_SETUP_LINK_BEGIN
+          rc=${PIPESTATUS[0]}
+          aws ssm delete-parameter --name /ticklock/deploy/git-token >/dev/null 2>&1
+          exit $rc
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## 2 · Deploy backend"
+            if grep -q DEPLOY_OK /tmp/deploy.out 2>/dev/null; then
+              echo "✅ Deployed \`$(grep -o 'DEPLOY_OK [0-9a-f]*' /tmp/deploy.out | head -1 | cut -c11-22)\`."
+            elif grep -q ROLLBACK_OK /tmp/deploy.out 2>/dev/null; then
+              echo "⚠️ The new version failed its health check, so the server went back to the previous version. See the log."
+            else
+              echo "❌ Deploy failed. See the log; use 'Ask Claude' on this run."
+            fi
+            link="$(grep -o 'OWNER_SETUP_LINK_BEGIN .* OWNER_SETUP_LINK_END' /tmp/deploy.out 2>/dev/null | head -1 | sed 's/OWNER_SETUP_LINK_BEGIN //; s/ OWNER_SETUP_LINK_END//')"
+            if [ -n "$link" ]; then
+              echo ""
+              echo "### Create your owner account"
+              echo "Open this one-time link (valid 7 days): $link"
+              echo ""
+              echo "Set your password, then turn on 2FA. The link stops working once used."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

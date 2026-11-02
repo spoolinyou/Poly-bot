@@ -11,6 +11,15 @@ when a request file in `ops/requests/` changes on a `claude/*` branch:
 | File | Button |
 | --- | --- |
 | `check-setup.json` | 0 · Check my setup |
+| `setup-server.json` | 1 · Set up server |
+| `deploy-backend.json` | 2 · Deploy backend |
+| `deploy-frontend.json` | 3 · Deploy frontend |
+| `connect-domain.json` | 4 · Connect domain |
+| `health-check.json` | 5 · Health check |
+| `update-everything.json` | Update everything |
+| `rollback.json` | Roll back |
+| `backup-now.json` | Backup now |
+| `e2e.json` | End-to-end tests against the live site |
 
 A request file only picks a button and its inputs from a fixed list; it can't
 run arbitrary commands. Every request is a commit, so there's a full audit

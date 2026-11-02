@@ -94,6 +94,25 @@ class SpotTick(Base):
     received_ms: Mapped[int] = mapped_column(BigInteger)
 
 
+class PricePoint(Base):
+    """Venue price history (~1-minute points) backfilled for settled markets."""
+
+    __tablename__ = "price_points"
+    slug: Mapped[str] = mapped_column(String(96), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    long_price: Mapped[Decimal | None] = mapped_column(PRICE)     # cost to buy YES (Up)
+    short_price: Mapped[Decimal | None] = mapped_column(PRICE)    # cost to buy NO (Down)
+
+
+class IndexMinute(Base):
+    """The venue's settlement statistic at 1-minute resolution (backfill beyond our 1 s recording)."""
+
+    __tablename__ = "index_minutes"
+    asset: Mapped[str] = mapped_column(String(16), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    close: Mapped[Decimal] = mapped_column(PRICE)
+
+
 class FeedHealth(Base):
     __tablename__ = "feed_health"
     feed: Mapped[str] = mapped_column(String(48), primary_key=True)

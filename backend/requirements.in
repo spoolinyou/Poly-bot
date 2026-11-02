@@ -23,3 +23,5 @@ orjson
 anthropic
 stripe
 tzdata
+email-validator
+aiosmtplib

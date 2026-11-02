@@ -1,0 +1,58 @@
+"""Research container: a quick backfill at start, the full job nightly (07:00 UTC),
+and on demand when the dashboard sets the Redis key ticklock:research:run."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
+
+from ticklock import events
+from ticklock.api.state import db_event_sink, redis
+from ticklock.research.backfill import run_backfill
+from ticklock.research.nightly import run_nightly
+
+log = logging.getLogger("ticklock.research")
+RUN_KEY = "ticklock:research:run"
+STATUS_KEY = "ticklock:research:status"
+
+
+def next_run(now: datetime, hour: int = 7) -> datetime:
+    target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    return target if target > now else target + timedelta(days=1)
+
+
+async def main() -> None:
+    events.configure_logging()
+    events.register_sink(db_event_sink)
+    await asyncio.sleep(60)          # let the engine and API settle first
+    try:
+        res = await run_backfill(quick=True)
+        log.info("startup backfill: %s", res)
+    except Exception:
+        log.exception("startup backfill failed")
+    due = next_run(datetime.now(UTC))
+    while True:
+        now = datetime.now(UTC)
+        manual = False
+        try:
+            manual = bool(await redis().getdel(RUN_KEY))
+        except Exception as exc:
+            log.debug("redis check failed: %s", exc)
+        if manual or now >= due:
+            try:
+                await redis().set(STATUS_KEY, f"running since {now.isoformat()}", ex=6 * 3600)
+            except Exception as exc:
+                log.debug("status write failed: %s", exc)
+            report = await run_nightly()
+            try:
+                await redis().set(STATUS_KEY, f"last run {datetime.now(UTC).isoformat()}: "
+                                  f"{report.get('result') or report.get('error') or 'done'}", ex=7 * 86400)
+            except Exception as exc:
+                log.debug("status write failed: %s", exc)
+            due = next_run(datetime.now(UTC))
+        await asyncio.sleep(30)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
