@@ -308,19 +308,26 @@ def check_aws(rep: Report) -> None:
         rep.add("AWS", "Deploy permissions", WARN, "Not an IAM user; can't simulate deploy permissions.",
                 required=False)
         return
+    # One simulation per resource: IAM rejects a call that mixes "*" with specific ARNs (InvalidInput).
+    by_resource: dict[str, list[str]] = {}
+    for action, res in AWS_REQUIRED_ACTIONS:
+        by_resource.setdefault(res.format(acct=acct), []).append(action)
+    denied_set: set[str] = set()
+    for res, actions_for_res in by_resource.items():
+        args = ["iam", "simulate-principal-policy", "--policy-source-arn", arn, "--action-names", *actions_for_res]
+        if res != "*":
+            args += ["--resource-arns", res]
+        rc, sim, code = aws_cli(args, region)
+        if rc != 0 or not sim:
+            rep.add("AWS", "Deploy permissions", WARN,
+                    f"Couldn't simulate deploy permissions ({code or 'error'}); 'Set up server' will test them "
+                    "for real.", "Make sure the TickLockDeploy policy is attached (it allows this check).",
+                    required=False)
+            return
+        denied_set |= {r["EvalActionName"] for r in sim.get("EvaluationResults", [])
+                       if r.get("EvalDecision") != "allowed"}
     actions = [a for a, _ in AWS_REQUIRED_ACTIONS]
-    resources = sorted({r.format(acct=acct) for _, r in AWS_REQUIRED_ACTIONS})
-    rc, sim, code = aws_cli(["iam", "simulate-principal-policy", "--policy-source-arn", arn,
-                             "--action-names", *actions, "--resource-arns", *resources], region)
-    if rc != 0 or not sim:
-        rep.add("AWS", "Deploy permissions", WARN,
-                f"Couldn't simulate deploy permissions ({code or 'error'}); 'Set up server' will test them for real.",
-                "Make sure the TickLockDeploy policy is attached (it allows this check).", required=False)
-        return
-    denied = sorted({r["EvalActionName"] for r in sim.get("EvaluationResults", [])
-                     if r.get("EvalDecision") != "allowed"
-                     and any(r["EvalResourceName"] == res.format(acct=acct) or res == "*"
-                             for a, res in AWS_REQUIRED_ACTIONS if a == r["EvalActionName"])})
+    denied = sorted(denied_set)
     if denied:
         rep.add("AWS", "Deploy permissions", INVALID,
                 "The IAM user is missing permissions the deploy needs: " + ", ".join(denied) + ".",

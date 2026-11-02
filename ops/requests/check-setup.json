@@ -1,4 +1,4 @@
 {
   "only": "aws",
-  "reason": "intake 5/11: validate AWS keys and simulate deploy permissions (read-only)"
+  "reason": "intake 5/11: re-run AWS check with fixed permission simulation"
 }
