@@ -28,6 +28,9 @@ Parameters:
   ApiPort:
     Type: Number
     Default: 8080
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: Chosen once by the setup button (an AZ that offers InstanceType) and kept
 
 Conditions:
   IsUsEast1: !Equals [!Ref "AWS::Region", us-east-1]
@@ -57,7 +60,7 @@ Resources:
     Properties:
       VpcId: !Ref Vpc
       CidrBlock: 10.42.1.0/24
-      AvailabilityZone: !Select [0, !GetAZs ""]
+      AvailabilityZone: !Ref AvailabilityZone
       MapPublicIpOnLaunch: true
       Tags: [{Key: Name, Value: ticklock-public}]
 
@@ -187,7 +190,7 @@ Resources:
   DailySnapshots:
     Type: AWS::DLM::LifecyclePolicy
     Properties:
-      Description: TickLock daily encrypted disk snapshots (keep 7)
+      Description: TickLock daily encrypted disk snapshots - keep 7
       State: ENABLED
       ExecutionRoleArn: !GetAtt SnapshotRole.Arn
       PolicyDetails:

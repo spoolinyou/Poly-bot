@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "first server install"
+  "reason": "retry: snapshot-policy description fixed; failed stack is cleaned up first"
 }

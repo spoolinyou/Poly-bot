@@ -78,22 +78,7 @@ jobs:
           echo "Public address: $url"
       - name: Create or update the CloudFormation stack
         run: |
-          pl="$(aws ec2 describe-managed-prefix-lists --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
-                --query 'PrefixLists[0].PrefixListId' --output text)"
-          origin="$(aws ssm get-parameter --name /ticklock/generated/ORIGIN_SECRET_CLOUDFRONT --with-decryption --query Parameter.Value --output text)"
-          echo "::add-mask::$origin"
-          aws cloudformation deploy --stack-name ticklock --template-file infra/aws/ticklock.yaml \
-            --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
-            --parameter-overrides "InstanceType=$INSTANCE_TYPE" "DiskGb=$DISK_GB" "CloudFrontPrefixList=$pl" "OriginSecret=$origin" \
-            --tags Project=TickLock
-          out="$(aws cloudformation describe-stacks --stack-name ticklock --query 'Stacks[0].Outputs' --output json)"
-          iid="$(echo "$out" | jq -r '.[] | select(.OutputKey=="InstanceId") | .OutputValue')"
-          cfd="$(echo "$out" | jq -r '.[] | select(.OutputKey=="CloudFrontDomain") | .OutputValue')"
-          ip="$(echo "$out" | jq -r '.[] | select(.OutputKey=="PublicIp") | .OutputValue')"
-          aws ssm put-parameter --name /ticklock/config/API_ORIGIN --type String --value "https://$cfd" --overwrite >/dev/null
-          aws ssm put-parameter --name /ticklock/config/INSTANCE_ID --type String --value "$iid" --overwrite >/dev/null
-          { echo "INSTANCE_ID=$iid"; echo "CLOUDFRONT=$cfd"; echo "SERVER_IP=$ip"; } >> "$GITHUB_ENV"
-          echo "Server $iid at $ip; CloudFront https://$cfd"
+          bash infra/scripts/cfn_deploy.sh
       - name: Wait for the server to check in with Systems Manager
         run: |
           for i in $(seq 1 60); do
