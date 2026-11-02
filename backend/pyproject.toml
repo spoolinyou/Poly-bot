@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 include = ["ticklock*"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py312"
 extend-exclude = ["migrations/versions"]
 
@@ -28,6 +28,8 @@ ignore = [
   "RUF001", "RUF002", "RUF003",  # unicode punctuation in user-facing text
   "B008",   # FastAPI Depends() in defaults
   "S608",   # SQL is built with bound parameters only
+  "RUF012", # class-level symbol maps are constants
+  "E501",   # long lines: formatting only
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -35,6 +37,7 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.12"
+plugins = ["pydantic.mypy"]
 ignore_missing_imports = true
 warn_unused_ignores = false
 check_untyped_defs = true

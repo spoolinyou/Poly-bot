@@ -86,18 +86,23 @@ class IndexFeed:
         except VenueError as exc:
             log.warning("index backfill failed: %s", exc)
             return 0
-        for asset, pts in parse_index_series(data).items():
+        received = now_ms()
+        for pts in parse_index_series(data).values():
             for p in pts:
                 if self.history.add(p):
                     added += 1
+                    if self.on_point:   # warms volatility/basis estimators and fills recording gaps
+                        res = self.on_point(p, received)
+                        if asyncio.iscoroutine(res):
+                            await res
         return added
 
     async def poll_once(self) -> int:
         if not self.assets:
             return 0
         local = now_ms()
-        since = min((self.history.last(a).second if self.history.last(a) else local // 1000 - 30)
-                    for a in self.assets) - 2
+        lasts = [self.history.last(a) for a in self.assets]
+        since = min((p.second if p is not None else local // 1000 - 30) for p in lasts) - 2
         data = await self.client.index_history(self.assets, since, 0)
         received = now_ms()
         new = 0

@@ -1,0 +1,130 @@
+"""Runtime settings: versioned in the database, editable from the dashboard,
+always validated against the hard bounds in ticklock.hard_rules.
+
+Each save creates a new version (who, when, why, config hash) and is one-click
+revertible. Every trade is tagged with the config hash in force.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from decimal import Decimal
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from ticklock import hard_rules
+
+PresetName = Literal["conservative", "balanced", "aggressive", "custom"]
+
+PRESETS: dict[str, dict[str, Decimal]] = {
+    # risk per trade (fraction of balance) and Kelly fraction — Section 6
+    "conservative": {"risk": Decimal("0.005"), "kelly": Decimal("0.125")},
+    "balanced": {"risk": Decimal("0.01"), "kelly": Decimal("0.25")},
+    "aggressive": {"risk": Decimal("0.02"), "kelly": Decimal("0.3333")},
+}
+
+
+class Thresholds(BaseModel):
+    lean: float = Field(0.55, ge=0.5, le=0.9)
+    called: float = Field(0.75, ge=0.55, le=0.99)
+    called_exit: float = Field(0.70, ge=0.5, le=0.99)            # hysteresis
+    locked_confidence: float = Field(0.97, ge=hard_rules.LOCKED_MIN_CONFIDENCE_FLOOR, le=0.9999)
+    locked_sigma: float = Field(3.0, ge=hard_rules.LOCKED_MIN_SIGMA_FLOOR, le=10)
+    min_edge: Decimal = Field(Decimal("0.02"), ge=hard_rules.MIN_EDGE_FLOOR, le=Decimal("0.20"))
+    max_spread: Decimal = Field(Decimal("0.06"), ge=Decimal("0.01"), le=Decimal("0.30"))
+    min_book_depth: Decimal = Field(Decimal("20"), ge=Decimal("1"), le=Decimal("100000"))
+    vol_spike_ratio: float = Field(2.5, ge=1.2, le=10)
+    chop_crossings: int = Field(4, ge=2, le=50)                   # PTB crossings in 5 min = chop
+    calibration_shrink: float = Field(0.7, ge=0.0, le=1.0)        # weight on model vs market price
+    called_size_fraction: float = Field(0.5, ge=0.0, le=1.0)      # CALLED entries use half of LOCKED size
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Thresholds:
+        if not (self.lean < self.called <= self.locked_confidence):
+            raise ValueError("thresholds must satisfy lean < called ≤ locked")
+        if self.called_exit > self.called:
+            raise ValueError("called_exit must be ≤ called")
+        return self
+
+
+class Sizing(BaseModel):
+    preset: PresetName = "conservative"
+    custom_risk: Decimal = Field(Decimal("0.005"), gt=0, le=hard_rules.MAX_RISK_PER_TRADE)
+    custom_kelly: Decimal = Field(Decimal("0.125"), gt=0, le=hard_rules.MAX_KELLY_FRACTION)
+
+    def risk_fraction(self) -> Decimal:
+        return self.custom_risk if self.preset == "custom" else PRESETS[self.preset]["risk"]
+
+    def kelly_fraction(self) -> Decimal:
+        return self.custom_kelly if self.preset == "custom" else PRESETS[self.preset]["kelly"]
+
+
+class Limits(BaseModel):
+    daily_loss: Decimal = Field(Decimal("0.03"), gt=0, le=hard_rules.DAILY_LOSS_LIMIT_MAX)
+    weekly_loss: Decimal = Field(Decimal("0.06"), gt=0, le=hard_rules.WEEKLY_LOSS_LIMIT_MAX)
+    max_drawdown: Decimal = Field(Decimal("0.10"), gt=0, le=hard_rules.MAX_DRAWDOWN_MAX)
+    per_coin: Decimal = Field(hard_rules.MAX_EXPOSURE_PER_COIN, gt=0, le=hard_rules.MAX_EXPOSURE_PER_COIN)
+    per_group: Decimal = Field(hard_rules.MAX_EXPOSURE_PER_GROUP, gt=0, le=hard_rules.MAX_EXPOSURE_PER_GROUP)
+    total: Decimal = Field(hard_rules.MAX_EXPOSURE_TOTAL, gt=0, le=hard_rules.MAX_EXPOSURE_TOTAL)
+
+
+class MacroEvent(BaseModel):
+    name: str
+    at_utc: str                      # ISO time, e.g. "2026-12-09T19:00:00Z"
+    before_min: int = Field(30, ge=0, le=240)
+    after_min: int = Field(30, ge=0, le=240)
+
+
+class RuntimeSettings(BaseModel):
+    windows: list[str] = Field(default_factory=lambda: ["5m", "15m", "1h"])
+    record_windows: list[str] = Field(default_factory=lambda: ["5m", "15m", "1h", "1d"])
+    coins: Literal["all"] | list[str] = "all"
+    thresholds: Thresholds = Field(default_factory=Thresholds)
+    sizing: Sizing = Field(default_factory=Sizing)
+    limits: Limits = Field(default_factory=Limits)
+    auto_promote: bool = False
+    exit_policy: Literal["hold", "exit_if_better"] = "exit_if_better"
+    exit_margin: Decimal = Field(Decimal("0.02"), ge=Decimal("0.005"), le=Decimal("0.2"))
+    settlement_convention: Literal["[T-60,T)", "(T-60,T]"] = "[T-60,T)"
+    spot_exchanges: list[str] = Field(default_factory=lambda: ["coinbase", "kraken", "bitstamp", "gemini",
+                                                               "cryptocom", "binanceus"])
+    macro_events: list[MacroEvent] = Field(default_factory=list)
+    paid_plans_enabled: bool = False
+    open_signup: bool = False
+    ai_monthly_cap_usd: Decimal = Field(Decimal("20"), ge=0, le=Decimal("1000"))
+    ai_model_routine: str = "claude-sonnet-5-5"
+    ai_model_deep: str = "claude-opus-5-5"
+    member_signal_delay_s: int = Field(300, ge=0, le=3600)        # Free plan delay
+    kalshi_cross_venue: bool = False
+
+    @field_validator("windows", "record_windows")
+    @classmethod
+    def _known_windows(cls, v: list[str]) -> list[str]:
+        allowed = {"5m", "15m", "1h", "4h", "1d"}
+        bad = [w for w in v if w not in allowed]
+        if bad:
+            raise ValueError(f"unknown windows {bad}")
+        return v
+
+    @field_validator("spot_exchanges")
+    @classmethod
+    def _known_exchanges(cls, v: list[str]) -> list[str]:
+        allowed = {"coinbase", "kraken", "bitstamp", "gemini", "cryptocom", "binanceus"}
+        bad = [e for e in v if e not in allowed]
+        if bad:
+            raise ValueError(f"exchange(s) {bad} aren't allowed (US-accessible constituents only)")
+        return v
+
+    def config_hash(self) -> str:
+        blob = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(blob.encode()).hexdigest()[:12]
+
+
+def default_settings() -> RuntimeSettings:
+    return RuntimeSettings()
+
+
+def parse_settings(data: dict[str, Any] | None) -> RuntimeSettings:
+    return RuntimeSettings.model_validate(data or {})

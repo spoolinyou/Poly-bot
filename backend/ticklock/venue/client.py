@@ -172,7 +172,7 @@ class VenueClient:
         return self._trading_enabled
 
     async def _request(self, method: str, path: str, *, signed: bool = False,
-                       params: list[tuple[str, str]] | dict[str, Any] | None = None,
+                       params: Any = None,
                        json: dict[str, Any] | None = None) -> Any:
         if signed:
             if self.signer is None:
