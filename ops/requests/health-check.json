@@ -1,3 +1,3 @@
 {
-  "reason": "post-deploy health check"
+  "reason": "read the NO-side probe result and 24 h error counts (2026-11-03)"
 }

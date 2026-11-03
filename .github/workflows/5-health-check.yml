@@ -95,6 +95,16 @@ jobs:
         run: |
           cat > /tmp/server.sh <<'EOF'
           /opt/ticklock/bin/healthcheck.sh
+          echo "---- engine state (read-only) ----"
+          SRC="$(readlink -f /opt/ticklock/current-src)"
+          psql_q() { docker compose --env-file /etc/ticklock/compose.env -f "$SRC/infra/docker-compose.yml" \
+                       exec -T db psql -U ticklock -d ticklock -At -F ' | ' -c "$1" 2>&1 | head -20; }
+          echo "NO-side order format (control_state):"
+          psql_q "SELECT coalesce(value->>'value','unset'), to_timestamp((value->>'at_ms')::bigint/1000.0), updated_by FROM control_state WHERE key='no_side_convention'"
+          echo "Last NO-side probe events:"
+          psql_q "SELECT ts, severity, summary FROM events WHERE summary LIKE 'NO-side order format%' ORDER BY ts DESC LIMIT 5"
+          echo "ERROR/CRITICAL events in the last 24 h by category:"
+          psql_q "SELECT category, severity, count(*) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') GROUP BY 1,2 ORDER BY 3 DESC"
           echo "---- latency from the server ----"
           for u in https://gateway.polymarket.us/v1/markets?limit=1 https://api.polymarket.us/v1/account/balances \
                    https://ws-feed.exchange.coinbase.com https://api.kraken.com/0/public/Time \
@@ -121,7 +131,7 @@ jobs:
             echo ""
             echo "### Server"
             echo '```'
-            head -80 /tmp/server.out 2>/dev/null || echo "not checked"
+            head -120 /tmp/server.out 2>/dev/null || echo "not checked"
             echo '```'
             echo "Reading the latency lines: 'connect' is the network round trip; 401 from api.polymarket.us is expected (no key sent); 451 from api.binance.com means US IPs are blocked (TickLock never uses it)."
           } >> "$GITHUB_STEP_SUMMARY"
