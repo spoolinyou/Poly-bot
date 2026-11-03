@@ -8,7 +8,9 @@ Parameters:
   InstanceType:
     Type: String
     Default: t3.medium
-    AllowedValues: [t3.medium, t3.large, t3a.medium, t3a.large, m7i.large, c7i.large, m6i.large]
+    # c7i-flex.large / m7i-flex.large / t3.small are allowed on AWS's Free plan (free-tier-eligible)
+    AllowedValues: [t3.medium, t3.large, t3a.medium, t3a.large, t3.small, c7i-flex.large, m7i-flex.large,
+                    m7i.large, c7i.large, m6i.large]
   DiskGb:
     Type: Number
     Default: 60
@@ -34,6 +36,10 @@ Parameters:
 
 Conditions:
   IsUsEast1: !Equals [!Ref "AWS::Region", us-east-1]
+  # CPU-credit settings exist only for burstable (T-family) instances
+  IsBurstable: !Or
+    - !Equals [!Select [0, !Split [".", !Ref InstanceType]], t3]
+    - !Equals [!Select [0, !Split [".", !Ref InstanceType]], t3a]
 
 Resources:
   Vpc:
@@ -144,8 +150,7 @@ Resources:
       IamInstanceProfile: !Ref InstanceProfile
       SubnetId: !Ref Subnet
       SecurityGroupIds: [!Ref ApiSecurityGroup]
-      CreditSpecification:
-        CPUCredits: unlimited
+      CreditSpecification: !If [IsBurstable, {CPUCredits: unlimited}, !Ref "AWS::NoValue"]
       MetadataOptions:
         HttpTokens: required
         HttpEndpoint: enabled

@@ -112,6 +112,16 @@ All are on the README to-do list.
 ## D15 — Server size
 - t3.medium (2 vCPU / 4 GB) with **unlimited** CPU credits so the engine is never
   throttled, 60 GB encrypted gp3 disk, 2 GB swap. Instance type is a setting.
+- **Amended 2026-11-03:** the AWS account is on AWS's Free plan, which refuses sizes
+  that aren't free-tier-eligible ("The specified instance type is not eligible for Free
+  Tier", run 41493526007). Default while on that plan: **c7i-flex.large** (2 vCPU / 4 GB,
+  same memory as designed, no CPU-credit throttling), paid from the account's AWS
+  credits (about $62/month of credit vs about $30 for t3.medium).
+  Alternatives: t3.small (2 GB — too tight for Postgres + Engine + research builds);
+  m7i-flex.large (8 GB, about $70/month — more than needed). The setup button learns
+  the plan from AWS's own refusal and remembers it in SSM; after upgrading the AWS
+  account to the paid plan, run **1 · Set up server** with `aws_plan: paid` to switch
+  back to t3.medium (an in-place stop/start, the disk is kept).
 
 ## D16 — Complete-set gaps on a one-book venue
 - Polymarket US Up/Down is one instrument with a long and a short side on one book,

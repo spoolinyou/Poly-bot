@@ -46,3 +46,19 @@ FIX:            one simulation per resource; `*` actions omit `--resource-arns`.
                 Verified: run 41404738973 — all 14 deploy permissions allowed.
 GENERALIZES TO: API "default" values often can't be passed explicitly — represent
                 defaults by omission.
+
+## 2026-11-02 — Server stack rolled back with no reason in the log
+TRIED:          `aws cloudformation deploy` of infra/aws/ticklock.yaml (run 41491777564).
+OBSERVED:       "Failed to create/update the stack" after 4 min; the step printed no cause.
+                Run 41493526007 printed the stack's FAILED events: DailySnapshots —
+                "The following parameter(s) are invalid: Description {TickLock daily
+                encrypted disk snapshots (keep 7)}"; every other resource "creation cancelled".
+ROOT CAUSE:     DLM restricts a lifecycle policy's Description to `[0-9A-Za-z _-]`; the
+                parentheses failed validation, and CloudFormation cancels the rest of a
+                create when one resource fails. The `deploy` command only prints a pointer
+                to `describe-stack-events`, so the reason never reached the log.
+FIX:            description without parentheses (cfn-lint E3031 flags it); the deploy step
+                now prints FAILED events to the log and the run summary and cleans up a
+                rolled-back first creation. Verified: run 41493526007 created DailySnapshots.
+GENERALIZES TO: AWS resource names and descriptions have per-service character sets —
+                run cfn-lint before deploying; always surface stack events on failure.

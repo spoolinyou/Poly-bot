@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Fake AWS CLI for infra/tests/cfn_deploy_test.sh: simulates CloudFormation, EC2 and SSM state in $MOCK_STATE.
+S="$MOCK_STATE"; args="$*"; echo "aws $args" >> "$S/calls.log"
+st() { cat "$S/status" 2>/dev/null || echo NONE; }
+argval() { local k="$1"; shift; while [ $# -gt 0 ]; do [ "$1" = "$k" ] && { echo "$2"; return; }; shift; done; }
+case "$1 $2" in
+  "cloudformation describe-stacks")
+    [ "$(st)" = NONE ] && { echo "An error occurred (ValidationError): Stack with id ticklock does not exist" >&2; exit 254; }
+    case "$args" in
+      *StackStatus*) st ;;
+      *CreationTime*) echo "2026-11-03T10:00:00.000000+00:00" ;;
+      *ParameterKey*) cat "$S/az_param" 2>/dev/null || echo None ;;
+      *Outputs*) echo '[{"OutputKey":"InstanceId","OutputValue":"i-123"},{"OutputKey":"CloudFrontDomain","OutputValue":"d1.cloudfront.net"},{"OutputKey":"PublicIp","OutputValue":"1.2.3.4"}]' ;;
+    esac ;;
+  "cloudformation describe-stack-events") cat "$S/events" 2>/dev/null ;;
+  "cloudformation delete-stack") echo NONE > "$S/status"; rm -f "$S/events" ;;
+  "cloudformation wait") exit 0 ;;
+  "cloudformation deploy")
+    it=""; az=""; for a in "$@"; do case "$a" in InstanceType=*) it="${a#*=}";; AvailabilityZone=*) az="${a#*=}";; esac; done
+    echo "DEPLOY type=$it az=$az" >> "$S/deploys.log"
+    if [ "$it" = t3.medium ]; then
+      if [ "$(st)" = NONE ]; then echo ROLLBACK_COMPLETE > "$S/status"; else echo UPDATE_ROLLBACK_COMPLETE > "$S/status"; fi
+      printf '2026-11-03T10:03:00\tInstance\tCREATE_FAILED\tThe specified instance type is not eligible for Free Tier.\n' > "$S/events"
+      echo "Failed to create/update the stack." >&2; exit 255
+    fi
+    if [ "$(st)" = NONE ]; then echo CREATE_COMPLETE > "$S/status"; else echo UPDATE_COMPLETE > "$S/status"; fi; echo "$az" > "$S/az_param"; exit 0 ;;
+  "ec2 describe-volumes") echo "" ;;
+  "ec2 delete-volume") exit 0 ;;
+  "ec2 describe-instance-type-offerings")
+    case "$args" in *c7i-flex.large*) printf 'us-east-1c\tus-east-1b\n' ;; *) printf 'us-east-1b\tus-east-1a\n' ;; esac ;;
+  "ec2 describe-managed-prefix-lists") echo pl-3b927c52 ;;
+  "ssm get-parameter") n="$(argval --name "$@")"; f="$S/ssm/$(echo "$n" | tr / _)"; [ -f "$f" ] && cat "$f" || { echo "ParameterNotFound" >&2; exit 254; } ;;
+  "ssm put-parameter") n="$(argval --name "$@")"; v="$(argval --value "$@")"; echo "$v" > "$S/ssm/$(echo "$n" | tr / _)" ;;
+  *) echo "unmocked: $args" >&2; exit 1 ;;
+esac

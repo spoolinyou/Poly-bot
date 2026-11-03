@@ -10,6 +10,11 @@ on:
         description: "Git ref to install (default: this branch)"
         required: false
         default: ""
+      aws_plan:
+        description: "AWS account plan: auto (detect), or paid after you upgrade from AWS's Free plan"
+        type: choice
+        options: [auto, paid, free]
+        default: auto
   push:
     branches: ["claude/**"]
     paths: ["ops/requests/setup-server.json"]
@@ -76,8 +81,17 @@ jobs:
           aws ssm put-parameter --name /ticklock/config/PUBLIC_URL --type String --value "$url" --overwrite >/dev/null
           echo "PUBLIC_URL=$url" >> "$GITHUB_ENV"
           echo "Public address: $url"
-      - name: Create or update the CloudFormation stack
+      - name: Read the request file (when started by a Claude session)
+        if: github.event_name == 'push'
         run: |
+          plan="$(jq -r '.aws_plan // "auto"' ops/requests/setup-server.json 2>/dev/null || echo auto)"
+          case "$plan" in auto|paid|free) ;; *) plan=auto ;; esac
+          echo "REQUEST_AWS_PLAN=$plan" >> "$GITHUB_ENV"
+      - name: Create or update the CloudFormation stack
+        env:
+          INPUT_AWS_PLAN: ${{ inputs.aws_plan }}
+        run: |
+          export AWS_PLAN_OVERRIDE="${INPUT_AWS_PLAN:-${REQUEST_AWS_PLAN:-auto}}"
           bash infra/scripts/cfn_deploy.sh
       - name: Wait for the server to check in with Systems Manager
         run: |
@@ -125,7 +139,7 @@ jobs:
             echo "## 1 · Set up server"
             echo ""
             echo "| | |"; echo "|---|---|"
-            echo "| Server | \`${INSTANCE_ID:-?}\` (${SERVER_IP:-?}), ${INSTANCE_TYPE:-?}, region ${AWS_REGION:-?} |"
+            echo "| Server | \`${INSTANCE_ID:-?}\` (${SERVER_IP:-?}), ${INSTANCE_TYPE_USED:-$INSTANCE_TYPE}, region ${AWS_REGION:-?} |"
             echo "| API edge | https://${CLOUDFRONT:-?} |"
             echo "| App address | ${PUBLIC_URL:-?} |"
             if grep -q TICKLOCK_INSTALL_OK /tmp/install.out 2>/dev/null; then echo "| Install | ✅ finished |"; else echo "| Install | ❌ see the log above |"; fi

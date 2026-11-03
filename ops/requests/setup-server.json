@@ -1,4 +1,5 @@
 {
   "ref": "",
-  "reason": "retry: snapshot-policy description fixed; failed stack is cleaned up first"
+  "aws_plan": "auto",
+  "reason": "retry: AWS Free plan refuses t3.medium; fall back to c7i-flex.large"
 }
