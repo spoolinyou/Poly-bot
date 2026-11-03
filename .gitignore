@@ -39,3 +39,6 @@ research/output/
 .idea/
 .vscode/
 frontend/tsconfig.tsbuildinfo
+
+# E2E signed-in sessions (session cookies) — never commit
+frontend/e2e/.auth/

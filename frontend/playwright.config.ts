@@ -15,7 +15,9 @@ export default defineConfig({
     ...(process.env.E2E_PROXY ? { proxy: { server: process.env.E2E_PROXY }, ignoreHTTPSErrors: true } : {}),
   },
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
-    { name: "phone", use: { ...devices["Pixel 7"] }, testIgnore: /admin\.spec/ },
+    // Signs each role in once (sign-in is rate-limited per account and per IP) and saves the sessions.
+    { name: "setup", testMatch: /auth\.setup\.ts/, use: { ...devices["Desktop Chrome"] } },
+    { name: "desktop", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], testIgnore: /\.setup\.ts/ },
+    { name: "phone", use: { ...devices["Pixel 7"] }, dependencies: ["setup"], testIgnore: [/\.setup\.ts/, /admin\.spec/] },
   ],
 });

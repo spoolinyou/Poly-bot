@@ -36,7 +36,7 @@ ADMIN_TOPICS = {"bot", "event", "notice"}
 PUBLIC_TOPICS = {"grid", "feeds", "signal", "market", "chat", "notice", "presence"}
 
 
-@dataclass
+@dataclass(eq=False)   # identity equality, so clients can live in the hub's set (eq=True makes it unhashable)
 class Client:
     ws: WebSocket
     auth: Auth

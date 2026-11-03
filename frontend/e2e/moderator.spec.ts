@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { accounts, login } from "./helpers";
+import { authFile, openAs } from "./helpers";
+
+test.use({ storageState: authFile("moderator") });
 
 test("a moderator reaches moderation but not admin-only sections", async ({ page }) => {
-  await login(page, accounts().moderator);
+  await openAs(page);
   await page.goto("/admin");
   await expect(page.getByText("Reports to review")).toBeVisible();
   await expect(page.getByRole("link", { name: "Users" })).toHaveCount(0);

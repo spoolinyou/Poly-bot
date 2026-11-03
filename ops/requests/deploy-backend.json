@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "ship rollback-offline fix and the e2e test-account tool"
+  "reason": "ship the WebSocket fix (live updates were broken) and E2E account tooling"
 }

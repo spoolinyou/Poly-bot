@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { accounts, login, watchConsole } from "./helpers";
+import { authFile, openAs, watchConsole } from "./helpers";
+
+test.use({ storageState: authFile("member") });
 
 test("a member sees live markets, honest performance and their account", async ({ page }) => {
   const errors = watchConsole(page);
-  await login(page, accounts().member);
+  await openAs(page);
   await expect(page.getByText("Data feeds")).toBeVisible();
   const cards = page.locator('a[href^="/market/"]');
   if (await cards.count()) {
@@ -20,7 +22,7 @@ test("a member sees live markets, honest performance and their account", async (
 });
 
 test("a member can't open the bot, settings or admin pages", async ({ page }) => {
-  await login(page, accounts().member);
+  await openAs(page);
   for (const path of ["/bot", "/settings", "/admin/users"]) {
     await page.goto(path);
     await expect(page.getByText("You don't have access")).toBeVisible();
@@ -28,9 +30,9 @@ test("a member can't open the bot, settings or admin pages", async ({ page }) =>
 });
 
 test("chat posts, blocks seed phrases and lets you delete your own message", async ({ page }) => {
-  await login(page, accounts().member);
+  await openAs(page);
   await page.goto("/chat/general");
-  const box = page.getByLabel("Message");
+  const box = page.getByRole("textbox", { name: "Message" });
   const text = `e2e check ${Date.now()}`;
   await box.fill(text);
   await box.press("Enter");
@@ -39,7 +41,7 @@ test("chat posts, blocks seed phrases and lets you delete your own message", asy
   await box.fill("abandon ability able about above absent absorb abstract absurd abuse access accident");
   await box.press("Enter");
   await expect(page.getByRole("alert")).toContainText("seed phrase");
-  await msg.hover();
+  await msg.click();                               // tap (phone) or click: shows the message's actions
   await msg.getByRole("button", { name: "Delete" }).click();
   await expect(page.locator("li", { hasText: text })).toHaveCount(0);
 });

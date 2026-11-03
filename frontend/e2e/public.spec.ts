@@ -20,7 +20,8 @@ test("legal pages and the app manifest are public", async ({ page, request }) =>
   expect((await manifest.json()).name).toBe("TickLock");
 });
 
-test("security headers are set on the app and the API refuses anonymous access", async ({ request }) => {
+test("security headers are set on the app and the API refuses anonymous access", async ({ request, baseURL }) => {
+  test.skip(!!baseURL && /localhost|127\.0\.0\.1/.test(baseURL), "headers are added by Cloudflare, not the dev server");
   const page = await request.get("/");
   expect(page.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(page.headers()["x-frame-options"]).toBe("DENY");

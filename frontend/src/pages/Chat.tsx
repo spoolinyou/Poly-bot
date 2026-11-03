@@ -132,8 +132,18 @@ export default function ChatPage() {
     if (!body || !current) return;
     setErr(null);
     try {
-      if (editing) { await put(`/api/chat/messages/${editing.id}`, { body }); setEditing(null); }
-      else { await post(`/api/chat/${current}/messages`, { body, reply_to: reply?.id ?? null }); setReply(null); if (ch?.slowmode_s && !mod) setCooldown(ch.slowmode_s); }
+      if (editing) {
+        const m = await put<Msg>(`/api/chat/messages/${editing.id}`, { body });
+        setMsgs((old) => old?.map((x) => (x.id === m.id ? m : x)) ?? old);
+        setEditing(null);
+      } else {
+        // Show the server's copy at once; the live event for it is de-duplicated by id.
+        const m = await post<Msg>(`/api/chat/${current}/messages`, { body, reply_to: reply?.id ?? null });
+        setMsgs((old) => (old && !old.some((x) => x.id === m.id) ? [...old, m] : old));
+        requestAnimationFrame(() => bottom.current?.scrollIntoView({ behavior: "smooth" }));
+        setReply(null);
+        if (ch?.slowmode_s && !mod) setCooldown(ch.slowmode_s);
+      }
       setText("");
     } catch (e) { setErr((e as Error).message); }
   };
@@ -142,7 +152,12 @@ export default function ChatPage() {
     if (!current) return;
     setErr(null);
     const form = new FormData(); form.append("file", f);
-    try { const up = await api<{ id: string }>("/api/chat/uploads", { form }); await post(`/api/chat/${current}/messages`, { body: text.trim() || "(image)", reply_to: reply?.id ?? null, upload_id: up.id }); setText(""); setReply(null); }
+    try {
+      const up = await api<{ id: string }>("/api/chat/uploads", { form });
+      const m = await post<Msg>(`/api/chat/${current}/messages`, { body: text.trim() || "(image)", reply_to: reply?.id ?? null, upload_id: up.id });
+      setMsgs((old) => (old && !old.some((x) => x.id === m.id) ? [...old, m] : old));
+      setText(""); setReply(null);
+    }
     catch (e) { setErr((e as Error).message); }
   };
   const canPost = !!ch && ch.can_post && cooldown <= 0;
@@ -177,7 +192,8 @@ export default function ChatPage() {
               {grouped.length === 0 && <p className="p-6 text-center text-sm text-muted">No messages yet. Say hi 👋</p>}
               <ul className="space-y-3">
                 {grouped.map((m) => (
-                  <li key={m.id} className={clsx("group relative rounded-md px-2 py-1 hover:bg-panel2", m.pinned && "border-l-2 border-warn")}>
+                  <li key={m.id} tabIndex={0} aria-label={`Message from ${m.user.name}`}
+                    className={clsx("group relative rounded-md px-2 py-1 outline-none hover:bg-panel2 focus-within:bg-panel2", m.pinned && "border-l-2 border-warn")}>
                     {m.reply_to && <div className="mb-0.5 truncate text-[11px] text-muted">↪ {m.reply_to.user}: {m.reply_to.body}</div>}
                     <div className="flex items-baseline gap-2">
                       <span className="text-sm font-semibold">{m.user.name}</span>
@@ -197,7 +213,7 @@ export default function ChatPage() {
                         {EMOJI.slice(0, 3).map((e) => <button key={e} className="px-1" aria-label={`React ${e}`} onClick={() => void post(`/api/chat/messages/${m.id}/react`, { emoji: e })}>{e}</button>)}
                         <button className="px-1" onClick={() => { setReply(m); setEditing(null); }}>Reply</button>
                         {m.user.id === user?.id && <button className="px-1" onClick={() => { setEditing(m); setReply(null); setText(m.body); }}>Edit</button>}
-                        {(m.user.id === user?.id || mod) && <button className="px-1 text-down" onClick={() => void del(`/api/chat/messages/${m.id}`)}>Delete</button>}
+                        {(m.user.id === user?.id || mod) && <button className="px-1 text-down" onClick={async () => { await del(`/api/chat/messages/${m.id}`); setMsgs((old) => old?.map((x) => (x.id === m.id ? { ...x, deleted: true, body: "" } : x)) ?? old); }}>Delete</button>}
                         {mod && <button className="px-1" onClick={() => void post(`/api/chat/messages/${m.id}/pin`, {})}>{m.pinned ? "Unpin" : "Pin"}</button>}
                         {mod && m.user.id !== user?.id && <button className="px-1" onClick={() => setModFor(m)}>Mod</button>}
                         {m.user.id !== user?.id && <button className="px-1" onClick={async () => { const reason = window.prompt("Why are you reporting this message?") ?? ""; if (reason) await post(`/api/chat/messages/${m.id}/report`, { reason }); }}>Report</button>}

@@ -120,3 +120,29 @@ ROOT CAUSE:     log lines get cut at length limits, so a PEM block can arrive wi
 FIX:            a BEGIN ... PRIVATE KEY line now redacts through END or, if there is none,
                 to the end of the text. Verified: test_secrets_are_redacted_at_write_time.
 GENERALIZES TO: redaction patterns must match partial secrets, not only well-formed ones.
+
+## 2026-11-03 — Every WebSocket connection crashed: live updates never arrived
+TRIED:          local end-to-end run (dashboard + API) before trusting the live E2E results.
+OBSERVED:       the feed pill stayed on "reconnecting"; the API log showed
+                `TypeError: unhashable type: 'Client'` at `hub.clients.add(client)` right after
+                every `WebSocket /ws [accepted]`.
+ROOT CAUSE:     `Client` was a plain `@dataclass`, which generates `__eq__` and therefore sets
+                `__hash__ = None`; the hub keeps clients in a set, so adding one raised and the
+                socket closed. The REST first paint hid it: pages loaded, but nothing updated.
+FIX:            `@dataclass(eq=False)` (identity equality). New test
+                tests/api/test_ws.py connects, subscribes, and checks a pub/sub message arrives
+                and an admin-only one doesn't; it fails without the fix, passes with it.
+GENERALIZES TO: dataclasses used as set members or dict keys need `eq=False` or `frozen=True`;
+                test the real-time path, not just the REST path that seeds it.
+
+## 2026-11-03 — End-to-end test accounts couldn't sign in (HTTP 422)
+TRIED:          first E2E run (41633333630) with accounts on `e2e.ticklock.invalid`.
+OBSERVED:       sign-in answered 422: "The part after the @-sign is a special-use or reserved
+                name that cannot be used with email."
+ROOT CAUSE:     the API's EmailStr validation (email-validator) rejects special-use TLDs such
+                as `.invalid`, so the reserved domain chosen to be safe was unusable.
+FIX:            accounts use `e2e.ticklock.example.com` (under IANA-reserved example.com, which
+                the validator accepts and nobody can receive mail at); old accounts disabled.
+                Verified: local E2E run — member, moderator and admin sign in (13 passed).
+GENERALIZES TO: "reserved" test values must pass the same validation as production input —
+                check them with the real validator before building on them.

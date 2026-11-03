@@ -3,7 +3,7 @@ name: "E2E tests"
 # Browser tests against the live site (desktop + phone): sign-in, roles, live grid, chat
 # anti-scam, performance, and a kill-switch drill in paper mode. Test accounts are flagged
 # is_test, get fresh random credentials every run (kept in SSM as SecureString, never logged),
-# and use the reserved e2e.ticklock.invalid domain.
+# and use the reserved e2e.ticklock.example.com domain.
 
 on:
   workflow_dispatch:
@@ -40,7 +40,7 @@ jobs:
           echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
           python3 - > "$RUNNER_TEMP/e2e.json" <<'PY'
           import base64, json, secrets
-          acct = lambda r: {"email": f"{r}@e2e.ticklock.invalid", "password": secrets.token_urlsafe(24)}
+          acct = lambda r: {"email": f"{r}@e2e.ticklock.example.com", "password": secrets.token_urlsafe(24)}
           data = {"member": acct("member"), "moderator": acct("moderator"), "admin": acct("admin")}
           data["admin"]["totp_secret"] = base64.b32encode(secrets.token_bytes(20)).decode()
           print(json.dumps(data))
@@ -75,6 +75,16 @@ jobs:
           if [ "$state" = "true" ]; then
             echo "::warning::The kill switch is ON (a drill didn't finish). Trading stays stopped until you restart it from Bot → Kill switch — restarting is manual by design." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Retire the test accounts (sessions revoked, accounts disabled until the next run)
+        if: always()
+        run: |
+          iid="$(aws ssm get-parameter --name /ticklock/config/INSTANCE_ID --query Parameter.Value --output text)"
+          printf '%s\n' 'set -Eeuo pipefail' \
+            'docker compose --env-file /etc/ticklock/compose.env -f /opt/ticklock/current-src/infra/docker-compose.yml exec -T api python -m ticklock.tools.e2e_users --retire' \
+            > /tmp/e2e_retire.sh
+          SSM_OUTPUT_FILE=/tmp/e2e_retire.out bash infra/scripts/ssm_run.sh "$iid" /tmp/e2e_retire.sh 300 || true
+          aws ssm delete-parameter --name /ticklock/e2e/accounts >/dev/null 2>&1 || true
+          rm -rf frontend/e2e/.auth
       - name: Report
         if: always()
         run: |

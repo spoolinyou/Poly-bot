@@ -102,6 +102,7 @@ export function Confirm({ open, title, body, danger, needCode, onCancel, onConfi
           <div>
             <label className="label" htmlFor="confirm-code">2FA code</label>
             <input id="confirm-code" className="input num" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" />
+            <p className="mt-1 text-[11px] text-muted">Each code works once. If you just used one, wait for the next code (up to 30 s).</p>
           </div>
         )}
         <ErrorBox error={err} />

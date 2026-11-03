@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 
 export type Account = { email: string; password: string; totp_secret?: string };
@@ -29,16 +30,38 @@ function hotp(secret: string, counter: number): string {
   return String(n % 1_000_000).padStart(6, "0");
 }
 
+export type Role = keyof Accounts;
+const AUTH_DIR = join(process.env.E2E_AUTH_DIR ?? join(process.cwd(), "e2e", ".auth"));
+
+/** Saved signed-in session for a role (written by auth.setup.ts; contains a session cookie). */
+export function authFile(role: Role): string {
+  return join(AUTH_DIR, `${role}.json`);
+}
+
+// Last TOTP step used per secret, kept on disk: the server accepts each code once, and
+// projects can run in different worker processes.
+const STEPS = join(AUTH_DIR, "totp-steps.json");
+function readSteps(): Record<string, number> {
+  try { return existsSync(STEPS) ? (JSON.parse(readFileSync(STEPS, "utf8")) as Record<string, number>) : {}; } catch { return {}; }
+}
+const lastUsed = {
+  get: (k: string): number | undefined => readSteps()[k],
+  set: (k: string, v: number): void => {
+    mkdirSync(dirname(STEPS), { recursive: true });
+    writeFileSync(STEPS, JSON.stringify({ ...readSteps(), [k]: v }));
+  },
+};
+
 /** Codes the server accepts once each (it allows the previous, current and next 30 s step). */
 export class Totp {
-  private last = -Infinity;
   constructor(private secret: string) {}
   async code(): Promise<string> {
     for (;;) {
       const now = Math.floor(Date.now() / 30_000);
-      const step = Math.max(this.last + 1, now - 1);
+      const key = createHmac("sha256", "ticklock-e2e").update(this.secret).digest("hex").slice(0, 12);
+      const step = Math.max((lastUsed.get(key) ?? -Infinity) + 1, now - 1);
       if (step <= now + 1) {
-        this.last = step;
+        lastUsed.set(key, step);
         return hotp(this.secret, step);
       }
       await new Promise((r) => setTimeout(r, 1000));
@@ -64,4 +87,10 @@ export function watchConsole(page: Page): string[] {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource.*40[13]/.test(m.text())) errors.push(m.text()); });
   return errors;
+}
+
+/** Open a page as an already signed-in role (see auth.setup.ts). */
+export async function openAs(page: Page, path = "/grid"): Promise<void> {
+  await page.goto(path);
+  if (path === "/grid") await expect(page.getByRole("heading", { name: "Live markets" })).toBeVisible();
 }

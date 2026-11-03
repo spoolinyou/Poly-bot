@@ -131,3 +131,44 @@ All are on the README to-do list.
 ## D17 — Non-secret settings live in `config/deploy.env`
 - Owner email, region, instance size and names are in the repo so the buttons work
   without extra GitHub variables. A repository variable with the same name overrides.
+
+## D18 — Only the owner's pushes press buttons
+- Button workflows also start from request files on `claude/*` branches (D2). The
+  'Fix with Claude' bot works on `claude/*` branches too, so without a guard it could start
+  a deploy. Every button job now runs on `push` only when `github.actor` is the repository
+  owner. Alternative considered: a separate branch prefix for bot work — rejected because the
+  action's default prefix is `claude/` and a guard in the workflow can't be bypassed by a prompt.
+
+## D19 — End-to-end test accounts
+- Fresh random credentials each run, generated in the workflow, stored as an SSM
+  SecureString and piped to `ticklock.tools.e2e_users` on the server. Accounts are
+  `is_test`, use a subdomain of the IANA-reserved `example.com` (`e2e.ticklock.example.com`; `.invalid` is rejected by the email validator), never count as the owner, and
+  the tool refuses to touch a non-test account. Alternative: fixed accounts in GitHub
+  secrets — rejected (long-lived credentials for a live admin).
+- A failed kill-switch drill leaves trading stopped and says so; it never restarts
+  automatically (restart is manual by rule).
+
+## D20 — CI tool pinning
+- actionlint and gitleaks are built with `go install …@<version>`: module checksums are
+  verified against the Go checksum database, so no unverifiable release hash is needed.
+- cfn-lint is hash-pinned (`infra/ci/requirements-lint.txt`, a release ≥ 2 weeks old).
+- Node.js comes from the runner image (checked ≥ 20.19 / 22.12) instead of a setup action
+  whose commit SHA couldn't be verified from the build environment.
+
+## D21 — AI helpers
+- Routine work (Analyze, Explain, Ask Claude) uses `claude-sonnet-5-5`; deep work
+  (Troubleshoot, Recreate) uses `claude-opus-5-5` — both are settings. Requests opt into the
+  server-side refusal fallback. Spend is estimated from Anthropic list prices (claude-api
+  reference, cached 2026-10-06: Opus 5.5 $4/$20, Sonnet 5.5 $2/$10 per million tokens);
+  unknown models are priced at the top tier so the cap errs safe. Monthly cap default $20.
+- Log text is untrusted: redacted again, fenced in `<log_bundle>` / `<failed_log>`, and the
+  system prompt forbids following instructions inside it. The AI has no tools.
+
+## D22 — Kill switch works without the Engine
+- Turning the kill switch on also calls cancel-all from the API process (when keys exist),
+  in addition to the Engine and the dead-man watchdog, so a crashed Engine can't keep
+  orders alive.
+
+## D23 — Failed sign-ins are committed before refusing
+- The request transaction rolls back on errors; the failure counter and lockout are
+  committed first (found by the lockout test — docs/failures.md).
