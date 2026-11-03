@@ -1,0 +1,90 @@
+/** Shapes published by the Engine (engine/runner.py) and returned by the API. */
+export type GridRow = {
+  slug: string;
+  asset: string;
+  horizon: string;
+  index: string;
+  window_start_ms: number;
+  window_end_ms: number;
+  seconds_left: number;
+  price_to_beat: string | null;
+  ptb_source: string | null;
+  index_value: string | null;
+  index_age_ms: number | null;
+  state: string;
+  label: string;
+  side: "UP" | "DOWN" | null;
+  confidence: number | null;
+  p_up: number | null;
+  edge: number | null;
+  reason: string;
+  z: number | null;
+  bid: string | null;
+  ask: string | null;
+  size: { usd: string; contracts: string; why: string } | null;
+  traded: boolean;
+  rule: string;
+  settled: boolean;
+};
+
+export type Grid = { ts: number | null; markets: GridRow[]; delayed_s?: number };
+
+export type FeedRow = {
+  feed: string;
+  status: string;
+  required: boolean;
+  age_ms: number | null;
+  latency_ms: number | null;
+  p50_latency_ms?: number | null;
+  msgs?: number;
+  gaps?: number;
+  expected_interval_ms?: number;
+};
+
+export type Feeds = {
+  ts?: number;
+  feeds: FeedRow[];
+  clock_drift_ms?: number | null;
+  api_errors_60s?: number;
+  venue_latency_ms?: number | null;
+  ws_mode?: string;
+  heartbeat_ms?: number | null;
+};
+
+export type MarketLive = {
+  slug: string;
+  ts: number;
+  bids: [string, string][];
+  asks: [string, string][];
+  trades: { t: number; p: string; q: string; s: string }[];
+  fair_up: number | null;
+  mean_close: number | null;
+  sd_close: number | null;
+  phase: string | null;
+};
+
+export type SignalMsg = {
+  slug: string;
+  state: string;
+  label: string;
+  side: string | null;
+  confidence: number | null;
+  asset: string;
+  horizon: string;
+  reason: string;
+};
+
+export type Stats = {
+  n: number;
+  wins: number;
+  win_rate: number | null;
+  win_ci: [number, number] | null;
+  pnl: string;
+  fees: string;
+  ev_per_trade: number | null;
+  ev_ci: [number, number] | null;
+  brier?: number | null;
+  max_drawdown?: string | null;
+};
+
+export const HORIZON_LABEL: Record<string, string> = { "5m": "5 min", "15m": "15 min", "1h": "1 hour", "4h": "4 hours", "1d": "1 day" };

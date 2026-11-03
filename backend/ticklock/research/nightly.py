@@ -138,7 +138,8 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
                 lo, hi = hs["win_ci"]
                 inside = ps.n > 0 and ps.win_rate is not None and lo <= ps.win_rate <= hi and (ps.expectancy or 0) > 0
                 breaches = await _hard_rule_breaches(spec.id, since)
-                live_checks = {"days_14": days >= hard_rules.GATE_LIVE_MIN_PAPER_DAYS,
+                live_checks = {"passed_backtest_gate": per[spec.id]["gate_paper"]["passed"],
+                               "days_14": days >= hard_rules.GATE_LIVE_MIN_PAPER_DAYS,
                                "paper_trades_200": ps.n >= hard_rules.GATE_LIVE_MIN_PAPER_TRADES,
                                "inside_backtest_ci": inside, "no_hard_rule_breaches": breaches == 0}
                 per[spec.id]["gate_live"] = {"checks": live_checks, "paper": ps.as_dict(), "days": days}

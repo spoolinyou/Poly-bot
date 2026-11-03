@@ -1,0 +1,153 @@
+import clsx from "clsx";
+import { useEffect, useState, type ReactNode } from "react";
+import { STATE_STYLE } from "../lib/states";
+
+export function StateBadge({ state, side }: { state: string; side?: string | null }) {
+  const s = STATE_STYLE[state] ?? STATE_STYLE.WATCHING;
+  return (
+    <span title={s.help} className={clsx("inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold tracking-wide", s.cls)}>
+      {s.label}
+      {side && ["CALLED", "LOCKED", "LOCKED_AT_RISK", "FLIPPED", "LEAN", "RESOLVED"].includes(state) && (
+        <span className={side === "UP" ? "text-up" : "text-down"}>{side === "UP" ? "▲ UP" : "▼ DOWN"}</span>
+      )}
+    </span>
+  );
+}
+
+export function ModeTag({ mode, stage }: { mode: string; stage?: string }) {
+  return (
+    <span className={clsx("rounded px-1.5 py-0.5 text-[10px] font-bold uppercase", mode === "live" ? "bg-down/20 text-down" : "bg-info/15 text-info")}>
+      {mode}
+      {stage ? ` · ${stage}` : ""}
+    </span>
+  );
+}
+
+export function Card({ title, actions, children, className }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={clsx("card", className)}>
+      {(title || actions) && (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-fg">{title}</h2>
+          <div className="flex items-center gap-2">{actions}</div>
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "up" | "down" | "warn" }) {
+  return (
+    <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
+      <div className="text-[11px] uppercase tracking-wide text-muted">{label}</div>
+      <div className={clsx("num text-lg font-semibold", tone === "up" && "text-up", tone === "down" && "text-down", tone === "warn" && "text-warn")}>{value}</div>
+      {sub && <div className="text-xs text-muted">{sub}</div>}
+    </div>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="rounded-lg border border-dashed border-line p-6 text-center text-sm text-muted">{children}</div>;
+}
+
+export function ErrorBox({ error }: { error: string | null | undefined }) {
+  if (!error) return null;
+  return <div role="alert" className="rounded-lg border border-down/40 bg-down/10 p-3 text-sm text-down">{error}</div>;
+}
+
+export function Spinner() {
+  return <div className="h-5 w-5 animate-spin rounded-full border-2 border-line border-t-info" aria-label="Loading" />;
+}
+
+export function Modal({ open, title, children, onClose }: { open: boolean; title: string; children: ReactNode; onClose: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    if (open) window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="card max-h-[90vh] w-full max-w-lg overflow-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="font-semibold">{title}</h3>
+          <button className="btn-ghost px-2 py-1" onClick={onClose} aria-label="Close">✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Confirm dialog; with `needCode`, asks for a 2FA code (admin actions). */
+export function Confirm({ open, title, body, danger, needCode, onCancel, onConfirm }: {
+  open: boolean; title: string; body: ReactNode; danger?: boolean; needCode?: boolean;
+  onCancel: () => void; onConfirm: (code: string, reason: string) => Promise<void> | void;
+}) {
+  const [code, setCode] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { if (open) { setCode(""); setReason(""); setErr(null); } }, [open]);
+  return (
+    <Modal open={open} title={title} onClose={onCancel}>
+      <div className="space-y-3 text-sm">
+        <div className="text-muted">{body}</div>
+        <div>
+          <label className="label" htmlFor="confirm-reason">Reason (saved in the log)</label>
+          <input id="confirm-reason" className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why are you doing this?" />
+        </div>
+        {needCode && (
+          <div>
+            <label className="label" htmlFor="confirm-code">2FA code</label>
+            <input id="confirm-code" className="input num" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" />
+          </div>
+        )}
+        <ErrorBox error={err} />
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onCancel}>Cancel</button>
+          <button
+            className={danger ? "btn-danger" : "btn-primary"}
+            disabled={busy || (needCode && code.replace(/\D/g, "").length < 6)}
+            onClick={async () => {
+              setBusy(true); setErr(null);
+              try { await onConfirm(code, reason); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+            }}
+          >
+            Confirm
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function Tabs<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-panel2 p-1" role="tablist">
+      {options.map((o) => (
+        <button key={o.value} role="tab" aria-selected={o.value === value} onClick={() => onChange(o.value)}
+          className={clsx("rounded-md px-3 py-1 text-xs font-medium", o.value === value ? "bg-info text-ink" : "text-muted hover:text-fg")}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <label className={clsx("flex cursor-pointer items-center gap-3 text-sm", disabled && "cursor-not-allowed opacity-60")}>
+      <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
+        className={clsx("relative h-6 w-11 rounded-full border border-line transition", checked ? "bg-up" : "bg-panel2")}>
+        <span className={clsx("absolute top-0.5 h-4.5 w-4.5 rounded-full bg-fg transition", checked ? "left-5.5" : "left-0.5")} />
+      </button>
+      {label}
+    </label>
+  );
+}
+
+export function Honest({ children }: { children?: ReactNode }) {
+  return <p className="text-xs text-muted">{children ?? "Every rate shows its sample size and 95% confidence interval, after fees and slippage. Paper and live are never mixed."}</p>;
+}
