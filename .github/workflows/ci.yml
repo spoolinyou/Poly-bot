@@ -1,0 +1,125 @@
+name: CI
+
+# Every pull request and every push to main or a claude/* branch: lint, types, tests
+# (with real TimescaleDB and Redis), frontend build, workflow lint, template lint,
+# installer idempotency in a clean Ubuntu container, and secret scanning.
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**"]
+    paths-ignore: ["ops/requests/**", "docs/**", "**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (ruff, mypy, pytest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      db:
+        image: timescale/timescaledb:2.30.2-pg16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: ticklock_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: public.ecr.aws/docker/library/redis:7.4.12-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install (hash-pinned)
+        run: |
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install --require-hashes --no-deps -r requirements-research.txt
+          python -m pip install --require-hashes --no-deps -r requirements-dev.txt
+      - name: Ruff
+        run: ruff check .
+      - name: Mypy
+        run: mypy ticklock
+      - name: Pytest (unit + API against TimescaleDB and Redis)
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:ci-only-password@127.0.0.1:5432/ticklock_test
+          TEST_REDIS_URL: redis://127.0.0.1:6379/0
+        run: pytest -q
+      - name: Deploy-script control flow (fake AWS CLI)
+        working-directory: .
+        run: bash infra/tests/cfn_deploy_test.sh
+
+  frontend:
+    name: Frontend (vitest, typecheck, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install (locked, integrity-checked)
+        run: node --version && npm ci --no-audit --no-fund
+      - name: Unit tests
+        run: npm test
+      - name: Typecheck and build
+        run: npm run build
+
+  infra:
+    name: Infra (workflows, template, installer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup checker compiles
+        run: python3 -m py_compile infra/scripts/check_setup.py
+      - name: Shell syntax
+        run: for f in infra/*.sh infra/bin/*.sh infra/scripts/*.sh infra/tests/*.sh; do bash -n "$f" || exit 1; done
+      - name: actionlint (built from source, verified by the Go checksum database)
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          "$(go env GOPATH)/bin/actionlint" -color
+      - name: cfn-lint (hash-pinned)
+        run: |
+          python3 -m venv /tmp/lint && /tmp/lint/bin/pip install -q --require-hashes -r infra/ci/requirements-lint.txt
+          /tmp/lint/bin/cfn-lint infra/aws/ticklock.yaml
+      - name: Installer runs twice in a clean Ubuntu 24.04 container (idempotent)
+        run: |
+          docker run --rm -v "$PWD:/src:ro" public.ecr.aws/lts/ubuntu:24.04 bash -c '
+            set -e; cp -r /src /opt/repo; cd /opt/repo
+            bash infra/install.sh --container-test | tail -3
+            bash infra/install.sh --container-test | tail -3'
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: gitleaks (built from source, verified by the Go checksum database)
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.21.2
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --config .gitleaks.toml --redact --verbose --exit-code 1

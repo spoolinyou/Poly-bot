@@ -1,0 +1,8 @@
+# Research extras (nightly job). Installed on top of requirements.txt.
+-c requirements.txt
+polars
+pyarrow
+scikit-learn
+lightgbm
+statsmodels
+pandas

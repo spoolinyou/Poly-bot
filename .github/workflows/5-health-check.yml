@@ -1,0 +1,128 @@
+name: "5 · Health check"
+
+# Tests the public address, every service on the server, the data feeds and
+# latency to the venue, then writes a plain-English report on this run's page.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: "17 */6 * * *"
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/health-check.json"]
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    name: Check everything
+    # A request-file push starts this button only when the repository owner made it, so a bot
+    # (e.g. 'Fix with Claude', which works on claude/* branches) can never press it.
+    if: github.event_name != 'push' || github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      VAR_AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load settings
+        run: |
+          bash infra/scripts/settings.sh
+      - name: Find the server and the public address
+        run: |
+          echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
+          for n in INSTANCE_ID PUBLIC_URL API_ORIGIN; do
+            v="$(aws ssm get-parameter --region "$AWS_REGION" --name /ticklock/config/$n --query Parameter.Value --output text 2>/dev/null || true)"
+            echo "$n=$v" >> "$GITHUB_ENV"
+          done
+      - name: Public checks
+        run: |
+          python3 - <<'EOF' | tee /tmp/public.md
+          import json, os, time, urllib.request, urllib.error
+          url = os.environ.get("PUBLIC_URL", "").rstrip("/")
+          rows = []
+          def check(name, path, expect):
+              t0 = time.time()
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url + path, headers={"User-Agent": "TickLock-health"}), timeout=20) as r:
+                      body = r.read().decode(errors="replace")
+                      code = r.status
+              except urllib.error.HTTPError as e:
+                  body, code = e.read().decode(errors="replace"), e.code
+              except Exception as e:
+                  body, code = str(e), 0
+              ms = (time.time() - t0) * 1000
+              ok = expect(code, body)
+              rows.append((ok, name, f"HTTP {code}, {ms:.0f} ms"))
+              return body
+          if not url:
+              print("| ❌ | Public address | not set — run '1 · Set up server' |")
+              raise SystemExit(0)
+          check("App page loads", "/", lambda c, b: c == 200 and "TickLock" in b)
+          check("API through the edge", "/api/health", lambda c, b: c == 200 and '"ok":true' in b.replace(" ", ""))
+          d = check("Engine and database", "/api/health/details", lambda c, b: c == 200 and '"engine":"ok"' in b.replace(" ", ""))
+          check("Sign-in page answers", "/api/auth/setup-owner/status", lambda c, b: c == 200)
+          print("| | Check | Result |\n|---|---|---|")
+          for ok, name, res in rows:
+              print(f"| {'✅' if ok else '❌'} | {name} | {res} |")
+          try:
+              det = json.loads(d)
+              print(f"\nDeployed commit: `{str(det.get('commit'))[:12]}` · engine heartbeat age: {det.get('engine_heartbeat_age_ms')} ms")
+          except Exception:
+              pass
+          open("/tmp/public_ok", "w").write("1" if all(r[0] for r in rows) else "0")
+          EOF
+      - name: Edge-only access (the server must not answer except through the edge)
+        run: |
+          ip="$(aws cloudformation describe-stacks --stack-name ticklock --query "Stacks[0].Outputs[?OutputKey=='PublicIp'].OutputValue" --output text 2>/dev/null || true)"
+          cf="${API_ORIGIN:-}"
+          {
+            echo "| | Check | Result |"; echo "|---|---|---|"
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "http://$ip:8080/api/health" || true)"
+            [ "$code" = "000" ] && echo "| ✅ | API port closed to the internet | no answer from $ip:8080 |" || echo "| ❌ | API port closed to the internet | $ip:8080 answered HTTP $code |"
+            if timeout 6 bash -c "echo > /dev/tcp/$ip/22" 2>/dev/null; then echo "| ❌ | No SSH | port 22 is open |"; else echo "| ✅ | No SSH | port 22 closed |"; fi
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$cf/api/auth/setup-owner/status" || true)"
+            [ "$code" = "404" ] && echo "| ✅ | CloudFront alone can't reach the API | HTTP 404 without the Worker's secret |" || echo "| ❌ | CloudFront alone can't reach the API | HTTP $code |"
+          } | tee /tmp/edge.md
+          ! grep -q '❌' /tmp/edge.md && echo 1 > /tmp/edge_ok || echo 0 > /tmp/edge_ok
+      - name: Server checks (through Systems Manager)
+        run: |
+          cat > /tmp/server.sh <<'EOF'
+          /opt/ticklock/bin/healthcheck.sh
+          echo "---- latency from the server ----"
+          for u in https://gateway.polymarket.us/v1/markets?limit=1 https://api.polymarket.us/v1/account/balances \
+                   https://ws-feed.exchange.coinbase.com https://api.kraken.com/0/public/Time \
+                   https://www.bitstamp.net/api/v2/ticker/btcusd/ https://api.gemini.com/v1/pubticker/btcusd \
+                   https://api.crypto.com/exchange/v1/public/get-tickers?instrument_name=BTC_USD \
+                   https://api.binance.us/api/v3/time https://stream.binance.us:9443/ https://api.binance.com/api/v3/time; do
+            curl -s -o /dev/null -m 10 -w "%{http_code} connect=%{time_connect}s first_byte=%{time_starttransfer}s $u\n" "$u" || echo "000 unreachable $u"
+          done
+          EOF
+          set +e
+          SSM_OUTPUT_FILE=/tmp/server.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/server.sh 300
+          echo "rc=$?" > /tmp/server_rc
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## 5 · Health check — $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo ""
+            echo "### Public address: ${PUBLIC_URL:-not set}"
+            cat /tmp/public.md 2>/dev/null || echo "not checked"
+            echo ""
+            echo "### Edge-only access"
+            cat /tmp/edge.md 2>/dev/null || echo "not checked"
+            echo ""
+            echo "### Server"
+            echo '```'
+            head -80 /tmp/server.out 2>/dev/null || echo "not checked"
+            echo '```'
+            echo "Reading the latency lines: 'connect' is the network round trip; 401 from api.polymarket.us is expected (no key sent); 451 from api.binance.com means US IPs are blocked (TickLock never uses it)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$(cat /tmp/public_ok 2>/dev/null)" = "1" ] && [ "$(cat /tmp/edge_ok 2>/dev/null)" = "1" ] && grep -q HEALTH_OK /tmp/server.out

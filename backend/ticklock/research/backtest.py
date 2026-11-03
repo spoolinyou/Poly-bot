@@ -1,0 +1,300 @@
+"""Backtester (Section 4.3): no lookahead; latency, partial fills, fees and slippage.
+
+Decision data at time t uses only what was known at t. Fills happen later:
+* recorded data (our 1 s index + book snapshots): the book seen ≥ 300 ms after t,
+  walked level by level (partial fills) at the strategy's limit;
+* venue backfill (1-minute prices, no depth): the worse of the ask at t and at the
+  next point (latency/adverse-selection haircut) plus one tick, full fill assumed.
+Fees use the venue formula with banker's rounding. Each trade risks a fixed $5 so
+results are comparable across strategies (returns are per $ risked).
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from ticklock.config_schema import Thresholds
+from ticklock.model.calibration import Calibrator
+from ticklock.model.fairvalue import FairValueInputs, fair_value
+from ticklock.model.rawindex import raw_from_a
+from ticklock.signals.engine import Conditions, MarketCall, State, apply, evaluate
+from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
+from ticklock.venue.fees import exact_fee, round_fee
+from ticklock.venue.models import Book, Level
+
+STAKE = Decimal("5")
+TICK = Decimal("0.01")
+
+
+@dataclass
+class Snapshot:
+    t: int                                  # unix seconds of the decision
+    a_value: float                          # venue settlement statistic at t
+    yes_ask: Decimal | None
+    yes_bid: Decimal | None
+    book: Book | None = None                # full book when recorded
+
+
+@dataclass
+class MarketData:
+    slug: str
+    asset: str
+    horizon: str
+    open_s: int
+    close_s: int
+    decimals: int
+    ptb: Decimal
+    outcome: str                            # UP | DOWN
+    theta: Decimal
+    fidelity: str                           # recorded | backfill
+    snapshots: list[Snapshot] = field(default_factory=list)
+    a_hist: dict[int, float] = field(default_factory=dict)   # A by second (1 s or minute marks)
+
+
+@dataclass
+class SimTrade:
+    strategy: str
+    slug: str
+    asset: str
+    horizon: str
+    t: int
+    side: str
+    state: str
+    p_entry: float
+    price: Decimal
+    contracts: Decimal
+    fee: Decimal
+    slippage: Decimal
+    pnl: Decimal
+    win: bool
+    fidelity: str
+
+
+def sigma_from_hist(a_hist: dict[int, float], t: int, fidelity: str) -> float | None:
+    """Per-second σ of the raw index from A history before t."""
+    if fidelity == "recorded":
+        secs = [s for s in range(t - 1800, t + 1) if s in a_hist]
+        diffs = [a_hist[s] - a_hist[s - 1] for s in secs if s - 1 in a_hist]
+        if len(diffs) < 120:
+            return None
+        return math.sqrt(60.0 * sum(d * d for d in diffs) / len(diffs))
+    mins = sorted(s for s in a_hist if t - 7200 <= s <= t)
+    diffs = [a_hist[b] - a_hist[a] for a, b in itertools.pairwise(mins) if b - a == 60]
+    if len(diffs) < 20:
+        return None
+    return math.sqrt(sum(d * d for d in diffs) / len(diffs) / 40.0)   # Var(ΔA over 60 s) = 40σ²
+
+
+def _book_for(snap: Snapshot) -> Book:
+    if snap.book is not None:
+        return snap.book
+    bids = [Level(snap.yes_bid, Decimal(10_000))] if snap.yes_bid is not None else []
+    asks = [Level(snap.yes_ask, Decimal(10_000))] if snap.yes_ask is not None else []
+    return Book("", bids, asks, "MARKET_STATE_OPEN", None, snap.t * 1000)
+
+
+def _fill(md: MarketData, side: str, i: int, contracts_usd: Decimal) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
+    """Return (avg price side-terms, contracts, fee, slippage$) or None if nothing fills."""
+    snap = md.snapshots[i]
+    later = md.snapshots[i + 1] if i + 1 < len(md.snapshots) else None
+    if md.fidelity == "recorded":
+        nxt = next((s for s in md.snapshots[i + 1:] if s.t * 1000 >= snap.t * 1000 + 300), snap)
+        book = _book_for(nxt)
+        levels = list(book.asks) if side == "UP" else [Level(1 - lv.price, lv.qty) for lv in book.bids]
+        if not levels:
+            return None
+        quote = (snap.yes_ask if side == "UP" else (1 - snap.yes_bid if snap.yes_bid is not None else None))
+        if quote is None:
+            return None
+        limit = quote + 2 * TICK
+        left, paid, qty = contracts_usd / (quote + exact_fee(Decimal(1), quote, md.theta)), Decimal(0), Decimal(0)
+        for lv in levels:
+            if lv.price > limit or left <= 0:
+                break
+            take = min(lv.qty, left)
+            paid += take * lv.price
+            qty += take
+            left -= take
+        if qty <= 0:
+            return None
+        avg = paid / qty
+        fee = round_fee(exact_fee(qty, avg, md.theta))
+        return avg, qty, fee, (avg - quote) * qty
+    # backfill: worse of now and the next point, plus one tick
+    def price_at(s: Snapshot) -> Decimal | None:
+        if side == "UP":
+            return s.yes_ask
+        return (1 - s.yes_bid) if s.yes_bid is not None else None
+    p_now = price_at(snap)
+    if p_now is None:
+        return None
+    p_next = price_at(later) if later is not None and later.t - snap.t <= 90 else None
+    px = max(p_now, p_next if p_next is not None else p_now) + TICK
+    if px >= 1:
+        return None
+    qty = (contracts_usd / (px + exact_fee(Decimal(1), px, md.theta))).quantize(Decimal("0.01"))
+    fee = round_fee(exact_fee(qty, px, md.theta))
+    return px, qty, fee, (px - p_now) * qty
+
+
+def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list[StrategySpec],
+                    siblings: dict[tuple[str, int], dict[int, tuple[float, float]]] | None = None,
+                    sample_preds: list[tuple[float, int, str]] | None = None) -> list[SimTrade]:
+    """Run every strategy over one settled market; return its simulated trades."""
+    trades: list[SimTrade] = []
+    call = MarketCall(md.slug)
+    taken: set[str] = set()
+    outcome_up = 1 if md.outcome == "UP" else 0
+    for i, snap in enumerate(md.snapshots):
+        if snap.t < md.open_s or snap.t >= md.close_s - 1:
+            continue
+        sigma = sigma_from_hist(md.a_hist, snap.t, md.fidelity)
+        if sigma is None:
+            continue
+        a_series = {s: v for s, v in md.a_hist.items() if snap.t - 180 <= s <= snap.t}
+        a_series[snap.t] = snap.a_value
+        raw = raw_from_a(a_series, snap.t) if md.fidelity == "recorded" else _raw_from_minutes(md.a_hist, snap.t)
+        fv = fair_value(FairValueInputs(now_s=snap.t + 0.5, open_s=md.open_s, close_s=md.close_s,
+                                        decimals=md.decimals, price_to_beat=md.ptb, a_series=a_series,
+                                        raw_now=raw, raw_past={}, sigma=sigma, est_error=sigma * 3))
+        p_cal = cal.apply(fv.p_up, md.horizon)
+        if sample_preds is not None and i % 5 == 0:
+            sample_preds.append((fv.p_up, outcome_up, md.horizon))
+        book = _book_for(snap)
+        cond = Conditions()
+        if book.spread is not None and book.spread > th.max_spread:
+            cond.risk_reasons.append("wide spread")
+        if book.best_bid is None or book.best_ask is None:
+            cond.risk_reasons.append("one-sided book")
+        sig = evaluate(call, now_ms=snap.t * 1000, fv=fv, p_cal_up=p_cal, book=book, theta=md.theta,
+                       cond=cond, th=th)
+        apply(call, sig, snap.t * 1000)
+        if sig.state not in (State.CALLED, State.LOCKED) or sig.side is None:
+            continue
+        gap = None
+        if siblings is not None:
+            mid = float(book.mid) if book.mid is not None else None
+            sib = siblings.get((md.asset, md.close_s), {})
+            others = [(p, m) for slug_t, (p, m) in sib.items() if slug_t != hash(md.slug) and mid is not None]
+            if others and mid is not None:
+                gaps = [(fv.p_up - p) - (mid - m) for p, m in others]
+                gap = max(gaps) if sig.side == "UP" else max(-g for g in gaps)
+        for spec in specs:
+            if spec.id in taken:
+                continue
+            ectx = EntryContext(sig, md.horizon, md.close_s - snap.t, md.close_s - md.open_s, False,
+                                None, None, None, gap)
+            intent = decide(spec, ectx, th.called_size_fraction)
+            if intent is None:
+                continue
+            filled = _fill(md, sig.side, i, STAKE * Decimal(str(intent.size_scale)))
+            if filled is None:
+                continue
+            avg, qty, fee, slip = filled
+            win = (sig.side == md.outcome)
+            pnl = (qty if win else Decimal(0)) - avg * qty - fee
+            trades.append(SimTrade(spec.id, md.slug, md.asset, md.horizon, snap.t, sig.side, sig.state.value,
+                                   sig.confidence or 0.0, avg, qty, fee, slip, pnl, win, md.fidelity))
+            taken.add(spec.id)
+    return trades
+
+
+def _raw_from_minutes(a_hist: dict[int, float], t: int) -> float | None:
+    mins = sorted(s for s in a_hist if t - 600 <= s <= t)
+    if len(mins) < 3:
+        return a_hist.get(t)
+    x0, x1 = mins[-3], mins[-1]
+    slope = (a_hist[x1] - a_hist[x0]) / (x1 - x0)
+    return a_hist[mins[-1]] + 29.5 * slope
+
+
+def purged_walk_forward(markets: list[MarketData], folds: int = 4, holdout_frac: float = 0.2
+                        ) -> tuple[list[list[MarketData]], list[MarketData]]:
+    """Time-ordered folds with purge/embargo, plus an untouched holdout at the end."""
+    ms = sorted(markets, key=lambda m: m.close_s)
+    if not ms:
+        return [], []
+    cut = int(len(ms) * (1 - holdout_frac))
+    dev, hold = ms[:cut], ms[cut:]
+    if dev and hold:
+        boundary = dev[-1].close_s
+        hold = [m for m in hold if m.open_s >= boundary]          # purge windows overlapping the cut
+    size = max(1, len(dev) // folds)
+    out: list[list[MarketData]] = []
+    for k in range(folds):
+        chunk = dev[k * size:(k + 1) * size] if k < folds - 1 else dev[k * size:]
+        if k > 0 and chunk:
+            prev_end = out[-1][-1].close_s if out and out[-1] else 0
+            chunk = [m for m in chunk if m.open_s >= prev_end]     # embargo: no overlap with the previous fold
+        if chunk:
+            out.append(chunk)
+    return out, hold
+
+
+def fit_isotonic(preds: list[tuple[float, int, str]]) -> dict[str, list[list[float]]]:
+    """Isotonic calibration knots overall ('*') and per horizon with ≥ 400 samples."""
+    from sklearn.isotonic import IsotonicRegression
+    groups: dict[str, list[tuple[float, int]]] = defaultdict(list)
+    for p, y, h in preds:
+        groups["*"].append((p, y))
+        groups[h].append((p, y))
+    out: dict[str, list[list[float]]] = {}
+    for h, rows in groups.items():
+        if len(rows) < (400 if h != "*" else 200):
+            continue
+        xs = [r[0] for r in rows]
+        ys = [r[1] for r in rows]
+        iso = IsotonicRegression(y_min=0.001, y_max=0.999, out_of_bounds="clip").fit(xs, ys)
+        grid = [i / 50 for i in range(51)]
+        vals = iso.predict(grid)
+        out[h] = [[g, float(v)] for g, v in zip(grid, vals, strict=True)]
+    return out
+
+
+def sibling_index(markets: list[MarketData], th: Thresholds) -> dict[tuple[str, int], dict[int, tuple[float, float]]]:
+    """Placeholder for cross-window research: (asset, close) → per-market (p, mid) at last snapshot."""
+    out: dict[tuple[str, int], dict[int, tuple[float, float]]] = defaultdict(dict)
+    for md in markets:
+        if not md.snapshots:
+            continue
+        snap = md.snapshots[len(md.snapshots) // 2]
+        sigma = sigma_from_hist(md.a_hist, snap.t, md.fidelity)
+        book = _book_for(snap)
+        if sigma is None or book.mid is None:
+            continue
+        a_series = {s: v for s, v in md.a_hist.items() if snap.t - 180 <= s <= snap.t}
+        a_series[snap.t] = snap.a_value
+        fv = fair_value(FairValueInputs(now_s=snap.t + 0.5, open_s=md.open_s, close_s=md.close_s, decimals=md.decimals,
+                                        price_to_beat=md.ptb, a_series=a_series, raw_now=None, raw_past={},
+                                        sigma=sigma, est_error=sigma * 3))
+        out[(md.asset, md.close_s)][hash(md.slug)] = (fv.p_up, float(book.mid))
+    return out
+
+
+def run(markets: list[MarketData], th: Thresholds, specs: list[StrategySpec] | None = None,
+        calibration: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Full research pass: calibration on development data, walk-forward, untouched holdout."""
+    specs = specs or CANDIDATES
+    folds, hold = purged_walk_forward(markets)
+    dev = [m for f in folds for m in f]
+    preds: list[tuple[float, int, str]] = []
+    sib = sibling_index(markets, th)
+    for md in dev:
+        simulate_market(md, th, Calibrator.identity(), [], sib, preds)   # predictions only
+    knots = calibration or fit_isotonic(preds)
+    cal = Calibrator.from_points(knots) if knots else Calibrator.identity()
+    fold_trades = [[t for md in f for t in simulate_market(md, th, cal, specs, sib)] for f in folds]
+    hold_preds: list[tuple[float, int, str]] = []
+    hold_trades = [t for md in hold for t in simulate_market(md, th, cal, specs, sib, hold_preds)]
+    return {"folds": fold_trades, "holdout": hold_trades, "calibration": knots,
+            "dev_predictions": preds, "holdout_predictions": hold_preds,
+            "n_markets": len(markets), "n_dev": len(dev), "n_holdout": len(hold),
+            "span": [datetime.fromtimestamp(min(m.open_s for m in markets)).isoformat() if markets else None,
+                     datetime.fromtimestamp(max(m.close_s for m in markets)).isoformat() if markets else None]}
+

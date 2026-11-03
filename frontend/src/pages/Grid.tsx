@@ -1,0 +1,144 @@
+import clsx from "clsx";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Card, Empty, StateBadge, Spinner } from "../components/ui";
+import { useAuth } from "../lib/auth";
+import { cents, countdown, num, pct } from "../lib/format";
+import { useLive, useNow } from "../lib/hooks";
+import { HORIZON_LABEL, type Feeds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
+import { live } from "../lib/ws";
+
+function distance(r: GridRow): { usd: number | null; sigma: number | null } {
+  if (r.index_value == null || r.price_to_beat == null) return { usd: null, sigma: null };
+  return { usd: Number(r.index_value) - Number(r.price_to_beat), sigma: r.z };
+}
+
+function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number | null; admin: boolean }) {
+  // seconds_left was computed when the Engine published; age it locally so the countdown ticks smoothly.
+  const left = Math.max(0, r.seconds_left - (ts ? (now - ts) / 1000 : 0));
+  const total = (r.window_end_ms - r.window_start_ms) / 1000;
+  const elapsed = Math.min(1, Math.max(0, 1 - left / total));
+  const pre = now < r.window_start_ms;
+  const d = distance(r);
+  const mid = r.bid != null && r.ask != null ? (Number(r.bid) + Number(r.ask)) / 2 : null;
+  return (
+    <Link to={`/market/${r.slug}`} className={clsx("card block transition hover:border-info", r.state === "LOCKED" && "border-lock/60", r.state === "HALTED" && "border-down/50")}>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold uppercase">{r.asset} <span className="font-normal normal-case text-muted">· {HORIZON_LABEL[r.horizon] ?? r.horizon}</span></div>
+          <div className="num text-xs text-muted">{pre ? `opens in ${countdown((r.window_start_ms - now) / 1000)}` : `${countdown(left)} left`}</div>
+        </div>
+        <StateBadge state={r.state} side={r.side} />
+      </div>
+      <div className="mt-2 h-1 overflow-hidden rounded bg-panel2"><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
+      <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
+        <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>
+        <dt className="text-muted">Distance</dt>
+        <dd className={clsx("text-right", d.usd != null && (d.usd >= 0 ? "text-up" : "text-down"))}>
+          {d.usd == null ? "—" : `${d.usd >= 0 ? "+" : "−"}${num(Math.abs(d.usd))}`}{d.sigma != null && <span className="text-muted"> ({d.sigma >= 0 ? "+" : ""}{d.sigma.toFixed(1)}σ)</span>}
+        </dd>
+        <dt className="text-muted">Model P(Up)</dt><dd className="text-right">{pct(r.p_up)}</dd>
+        <dt className="text-muted">Market (bid/ask)</dt><dd className="text-right">{r.bid ?? "—"} / {r.ask ?? "—"}{mid != null && <span className="text-muted"> · {pct(mid, 0)}</span>}</dd>
+        <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>
+      </dl>
+      {r.reason && <p className="mt-2 line-clamp-2 text-[11px] text-muted" title={r.reason}>{r.reason}</p>}
+      <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
+        {r.traded ? <span className="rounded bg-info/10 px-1.5 py-0.5 text-info">bot window</span> : <span className="rounded bg-panel2 px-1.5 py-0.5 text-muted">watch only</span>}
+        {r.rule !== "RECOGNIZED" && <span className="rounded bg-warn/15 px-1.5 py-0.5 text-warn">rule {r.rule.toLowerCase()} → no trade</span>}
+        {admin && r.size && <span className="rounded bg-lock/15 px-1.5 py-0.5 text-lock" title={r.size.why}>size ${num(r.size.usd)}</span>}
+      </div>
+    </Link>
+  );
+}
+
+function FeedTable({ feeds }: { feeds: Feeds | null }) {
+  if (!feeds) return <Spinner />;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[520px]">
+        <thead><tr><th className="th">Feed</th><th className="th">Status</th><th className="th text-right">Age</th><th className="th text-right">Latency</th><th className="th text-right">Expected every</th></tr></thead>
+        <tbody>
+          {feeds.feeds.map((f) => (
+            <tr key={f.feed} className="border-t border-line">
+              <td className="td">{f.feed}{f.required && <span className="ml-1 text-[10px] text-muted">required</span>}</td>
+              <td className={clsx("td font-medium", f.status === "ok" ? "text-up" : f.required ? "text-down" : "text-warn")}>{f.status}</td>
+              <td className="td num text-right">{f.age_ms == null ? "—" : `${(f.age_ms / 1000).toFixed(1)} s`}</td>
+              <td className="td num text-right">{f.latency_ms == null ? "—" : `${Math.round(f.latency_ms)} ms`}</td>
+              <td className="td num text-right">{f.expected_interval_ms ? `${f.expected_interval_ms} ms` : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-2 text-xs text-muted">
+        Clock drift {feeds.clock_drift_ms == null ? "unknown" : `${feeds.clock_drift_ms.toFixed(0)} ms`} · venue API errors (60 s) {feeds.api_errors_60s ?? 0} · venue stream {feeds.ws_mode ?? "—"}.
+        A required feed later than its cadence + 500 ms halts trading on the markets it affects.
+      </p>
+    </div>
+  );
+}
+
+export default function GridPage() {
+  const { can } = useAuth();
+  const grid = useLive<Grid>("grid", "grid", "/api/live/grid");
+  const feeds = useLive<Feeds>("feeds", "feeds", "/api/live/feeds");
+  const now = useNow(250);
+  const [params, setParams] = useSearchParams();
+  const asset = params.get("asset") ?? "all";
+  const horizon = params.get("h") ?? "all";
+  const [signals, setSignals] = useState<(SignalMsg & { at: number })[]>([]);
+  useEffect(() => {
+    live.subscribe(["signal"]);
+    return live.on("signal", (d: SignalMsg) => setSignals((s) => [{ ...d, at: Date.now() }, ...s].slice(0, 30)));
+  }, []);
+  const rows = useMemo(() => (grid?.markets ?? []).filter((r) => (asset === "all" || r.asset === asset) && (horizon === "all" || r.horizon === horizon)), [grid, asset, horizon]);
+  const assets = useMemo(() => [...new Set((grid?.markets ?? []).map((r) => r.asset))], [grid]);
+  const horizons = useMemo(() => [...new Set((grid?.markets ?? []).map((r) => r.horizon))], [grid]);
+  const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v === "all") p.delete(k); else p.set(k, v); setParams(p, { replace: true }); };
+
+  return (
+    <div className="space-y-4">
+      {params.get("welcome") && (
+        <div className="card border-info/50 text-sm">
+          <strong>Welcome to TickLock.</strong> Each card is one live Polymarket US Up/Down market. The badge is the model's call; LOCKED means it reached its strictest bar (≥97% and ≥3σ). Calls can still lose — see Performance for honest results with sample sizes.
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-lg font-semibold">Live markets</h1>
+        <select aria-label="Coin" className="input w-auto" value={asset} onChange={(e) => set("asset", e.target.value)}>
+          <option value="all">All coins</option>
+          {assets.map((a) => <option key={a} value={a}>{a.toUpperCase()}</option>)}
+        </select>
+        <select aria-label="Window" className="input w-auto" value={horizon} onChange={(e) => set("h", e.target.value)}>
+          <option value="all">All windows</option>
+          {horizons.map((h) => <option key={h} value={h}>{HORIZON_LABEL[h] ?? h}</option>)}
+        </select>
+      </div>
+      {grid?.delayed_s ? <div className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs text-warn">Free plan: this view is {grid.delayed_s} s behind real time. <Link className="underline" to="/plans">See plans</Link>.</div> : null}
+      {!grid ? <div className="flex justify-center p-10"><Spinner /></div> : rows.length === 0 ? (
+        <Empty>No open markets right now. The Engine finds new windows from the official API every 20 seconds.</Empty>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {rows.map((r) => <MarketCard key={r.slug} r={r} now={now} ts={grid.ts} admin={can("admin")} />)}
+        </div>
+      )}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card title="Signal changes" className="lg:col-span-1">
+          {signals.length === 0 ? <p className="text-xs text-muted">LOCKED, FLIPPED and AT-RISK changes appear here as they happen.</p> : (
+            <ul className="space-y-2 text-xs">
+              {signals.map((s, i) => (
+                <li key={`${s.slug}-${s.at}-${i}`} className="flex items-center gap-2">
+                  <span className="num text-muted">{new Date(s.at).toLocaleTimeString()}</span>
+                  <Link className="font-medium uppercase" to={`/market/${s.slug}`}>{s.asset} {s.horizon}</Link>
+                  <StateBadge state={s.state} side={s.side} />
+                  <span className="num text-muted">{pct(s.confidence)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card title={<span id="feeds">Data feeds</span>} className="lg:col-span-2"><FeedTable feeds={feeds} /></Card>
+      </div>
+    </div>
+  );
+}

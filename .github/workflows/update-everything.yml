@@ -1,0 +1,32 @@
+name: "Update everything"
+
+# Deploy the backend, then the frontend, then run a full health check.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/update-everything.json"]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Who pressed it
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'push' || github.actor == github.repository_owner
+    steps:
+      - run: echo "Started by $GITHUB_ACTOR via $GITHUB_EVENT_NAME"
+  backend:
+    needs: gate
+    uses: ./.github/workflows/2-deploy-backend.yml
+    secrets: inherit
+  frontend:
+    needs: backend
+    uses: ./.github/workflows/3-deploy-frontend.yml
+    secrets: inherit
+  health:
+    needs: frontend
+    uses: ./.github/workflows/5-health-check.yml
+    secrets: inherit

@@ -1,0 +1,8 @@
+# Synthetic credentials in the redaction tests' first version (commit 82d9771): alphabet runs and
+# 'xxxx' placeholders, not real keys. Pinned by fingerprint so any other finding still fails CI.
+82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:private-key:17
+82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:github-pat:15
+82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:stripe-access-token:12
+82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:aws-access-token:14
+82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:aws-access-token:43
+82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:aws-access-token:45

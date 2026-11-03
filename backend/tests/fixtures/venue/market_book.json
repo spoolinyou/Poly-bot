@@ -1,0 +1,743 @@
+{
+ "marketData": {
+  "bids": [
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1900"
+    },
+    "qty": "5.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1800"
+    },
+    "qty": "14.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1700"
+    },
+    "qty": "466.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1600"
+    },
+    "qty": "658.1600"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1500"
+    },
+    "qty": "467.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1400"
+    },
+    "qty": "474.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1300"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1200"
+    },
+    "qty": "1400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1100"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.1000"
+    },
+    "qty": "2400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0900"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0800"
+    },
+    "qty": "2100.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0700"
+    },
+    "qty": "2400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0600"
+    },
+    "qty": "2487.5600"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0500"
+    },
+    "qty": "3470.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0400"
+    },
+    "qty": "4600.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0300"
+    },
+    "qty": "2310.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0200"
+    },
+    "qty": "2110.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.0100"
+    },
+    "qty": "3968.5100"
+   }
+  ],
+  "marketSlug": "cpc-btc-updown-15m-2026-11-02-1615z",
+  "offers": [
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2000"
+    },
+    "qty": "105.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2100"
+    },
+    "qty": "86.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2200"
+    },
+    "qty": "918.3500"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2300"
+    },
+    "qty": "510.2500"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2400"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2500"
+    },
+    "qty": "399.1600"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2600"
+    },
+    "qty": "820.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2700"
+    },
+    "qty": "600.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2800"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.2900"
+    },
+    "qty": "900.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3000"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3100"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3200"
+    },
+    "qty": "900.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3300"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3400"
+    },
+    "qty": "2900.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3500"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3600"
+    },
+    "qty": "455.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3700"
+    },
+    "qty": "402.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3800"
+    },
+    "qty": "431.8100"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.3900"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4000"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4100"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4200"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4300"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4400"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4500"
+    },
+    "qty": "504.5500"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4600"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4700"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4800"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.4900"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5000"
+    },
+    "qty": "525.2200"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5100"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5200"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5300"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5400"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5500"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5600"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5700"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5800"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.5900"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6000"
+    },
+    "qty": "401.3200"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6100"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6200"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6300"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6400"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6500"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6600"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6700"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6800"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.6900"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7000"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7100"
+    },
+    "qty": "541.1900"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7200"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7300"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7400"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7500"
+    },
+    "qty": "575.4600"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7600"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7700"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7800"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.7900"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8000"
+    },
+    "qty": "900.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8100"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8200"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8300"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8400"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8500"
+    },
+    "qty": "900.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8600"
+    },
+    "qty": "404.4800"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8700"
+    },
+    "qty": "400.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8800"
+    },
+    "qty": "1450.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.8900"
+    },
+    "qty": "415.8500"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9000"
+    },
+    "qty": "2401.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9200"
+    },
+    "qty": "2000.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9300"
+    },
+    "qty": "2000.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9400"
+    },
+    "qty": "2050.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9500"
+    },
+    "qty": "2065.9600"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9600"
+    },
+    "qty": "4200.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9700"
+    },
+    "qty": "1810.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9800"
+    },
+    "qty": "1710.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9900"
+    },
+    "qty": "3600.1600"
+   }
+  ],
+  "state": "MARKET_STATE_OPEN",
+  "stats": {
+   "currentPx": {
+    "currency": "USD",
+    "value": "0.1950"
+   },
+   "highPx": {
+    "currency": "USD",
+    "value": "0.8400"
+   },
+   "highSetTime": "2026-11-02T16:25:41.469823034Z",
+   "lastPriceSample": {
+    "longPx": {
+     "currency": "USD",
+     "value": "0.2000"
+    },
+    "shortPx": {
+     "currency": "USD",
+     "value": "0.8"
+    },
+    "ts": "2026-11-02T16:28:21.387181132Z"
+   },
+   "lastTradePx": {
+    "currency": "USD",
+    "value": "0.2000"
+   },
+   "lastTradeQty": "17.0000",
+   "lastTradeSetTime": "2026-11-02T16:28:21.239475411Z",
+   "lowPx": {
+    "currency": "USD",
+    "value": "0.0700"
+   },
+   "lowSetTime": "2026-11-02T16:28:08.925603967Z",
+   "notionalSetTime": "2026-11-02T16:28:21.239475411Z",
+   "notionalTraded": {
+    "currency": "USD",
+    "value": "41014.1879"
+   },
+   "openInterest": "22144.3900",
+   "openInterestSetTime": "2026-11-02T16:28:21.273731091Z",
+   "openPx": {
+    "currency": "USD",
+    "value": "0.5100"
+   },
+   "openSetTime": "2026-11-02T16:15:02.368022983Z",
+   "sharesTraded": "95057.6000"
+  },
+  "transactTime": "2026-11-02T16:28:21.387181132Z"
+ }
+}

@@ -1,0 +1,45 @@
+name: "Backup now"
+
+# Encrypted database backup on the server plus an EBS snapshot of the disk.
+# Daily backups also run by themselves (database 06:05 UTC, snapshot 06:20 UTC).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/backup-now.json"]
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    name: Back up now
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'push' || github.actor == github.repository_owner
+    timeout-minutes: 30
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      VAR_AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load settings
+        run: bash infra/scripts/settings.sh
+      - name: Database backup (encrypted)
+        run: |
+          export AWS_DEFAULT_REGION="$AWS_REGION"
+          iid="$(aws ssm get-parameter --name /ticklock/config/INSTANCE_ID --query Parameter.Value --output text)"
+          echo "INSTANCE_ID=$iid" >> "$GITHUB_ENV"
+          printf 'set -Eeuo pipefail\n/opt/ticklock/bin/backup.sh\n' > /tmp/backup.sh
+          SSM_OUTPUT_FILE=/tmp/backup.out bash infra/scripts/ssm_run.sh "$iid" /tmp/backup.sh 1800
+      - name: Disk snapshot
+        run: |
+          export AWS_DEFAULT_REGION="$AWS_REGION"
+          vol="$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --query 'Reservations[0].Instances[0].BlockDeviceMappings[0].Ebs.VolumeId' --output text)"
+          snap="$(aws ec2 create-snapshot --volume-id "$vol" --description "TickLock manual backup $(date -u +%FT%TZ)" \
+                  --tag-specifications 'ResourceType=snapshot,Tags=[{Key=Project,Value=TickLock},{Key=ticklock:backup,Value=manual}]' \
+                  --query SnapshotId --output text)"
+          { echo "## Backup now"; echo "✅ $(grep -o 'BACKUP_OK.*' /tmp/backup.out | head -1)"; echo "✅ Disk snapshot \`$snap\` started (completes in the background)."; } >> "$GITHUB_STEP_SUMMARY"

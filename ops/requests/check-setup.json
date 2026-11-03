@@ -1,0 +1,4 @@
+{
+  "only": "polymarket",
+  "reason": "intake 6/11: validate Polymarket US API key with a read-only balance call"
+}

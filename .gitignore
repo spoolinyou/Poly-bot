@@ -25,13 +25,20 @@ dist/
 playwright-report/
 test-results/
 
-# Data and research outputs
-data/
+# Data and research outputs (anchored: backend/ticklock/data holds source files)
+/data/
+research/data/
+backend/.pytest-uploads/
+backend/.pytest-data/
 *.parquet
 research/output/
-check-setup.json
+/check-setup.json
 
 # OS / editors
 .DS_Store
 .idea/
 .vscode/
+frontend/tsconfig.tsbuildinfo
+
+# E2E signed-in sessions (session cookies) — never commit
+frontend/e2e/.auth/

@@ -1,0 +1,309 @@
+{
+ "history": [
+  {
+   "timestamp": 1793624400,
+   "longPrice": 0.47,
+   "shortPrice": 0.54
+  },
+  {
+   "timestamp": 1793624460,
+   "longPrice": 0.48,
+   "shortPrice": 0.53
+  },
+  {
+   "timestamp": 1793624520,
+   "longPrice": 0.43,
+   "shortPrice": 0.58
+  },
+  {
+   "timestamp": 1793624580,
+   "longPrice": 0.41,
+   "shortPrice": 0.6
+  },
+  {
+   "timestamp": 1793624640,
+   "longPrice": 0.45,
+   "shortPrice": 0.56
+  },
+  {
+   "timestamp": 1793624700,
+   "longPrice": 0.42,
+   "shortPrice": 0.59
+  },
+  {
+   "timestamp": 1793624760,
+   "longPrice": 0.47,
+   "shortPrice": 0.54
+  },
+  {
+   "timestamp": 1793624820,
+   "longPrice": 0.46,
+   "shortPrice": 0.55
+  },
+  {
+   "timestamp": 1793624880,
+   "longPrice": 0.47,
+   "shortPrice": 0.55
+  },
+  {
+   "timestamp": 1793624940,
+   "longPrice": 0.36,
+   "shortPrice": 0.65
+  },
+  {
+   "timestamp": 1793625000,
+   "longPrice": 0.34,
+   "shortPrice": 0.67
+  },
+  {
+   "timestamp": 1793625060,
+   "longPrice": 0.33,
+   "shortPrice": 0.68
+  },
+  {
+   "timestamp": 1793625120,
+   "longPrice": 0.32,
+   "shortPrice": 0.7
+  },
+  {
+   "timestamp": 1793625180,
+   "longPrice": 0.37,
+   "shortPrice": 0.64
+  },
+  {
+   "timestamp": 1793625240,
+   "longPrice": 0.39,
+   "shortPrice": 0.62
+  },
+  {
+   "timestamp": 1793625300,
+   "longPrice": 0.31,
+   "shortPrice": 0.7
+  },
+  {
+   "timestamp": 1793625360,
+   "longPrice": 0.32,
+   "shortPrice": 0.69
+  },
+  {
+   "timestamp": 1793625420,
+   "longPrice": 0.25,
+   "shortPrice": 0.76
+  },
+  {
+   "timestamp": 1793625480,
+   "longPrice": 0.25,
+   "shortPrice": 0.76
+  },
+  {
+   "timestamp": 1793625540,
+   "longPrice": 0.21,
+   "shortPrice": 0.81
+  },
+  {
+   "timestamp": 1793625600,
+   "longPrice": 0.2,
+   "shortPrice": 0.81
+  },
+  {
+   "timestamp": 1793625660,
+   "longPrice": 0.2,
+   "shortPrice": 0.82
+  },
+  {
+   "timestamp": 1793625720,
+   "longPrice": 0.16,
+   "shortPrice": 0.85
+  },
+  {
+   "timestamp": 1793625780,
+   "longPrice": 0.16,
+   "shortPrice": 0.86
+  },
+  {
+   "timestamp": 1793625840,
+   "longPrice": 0.22,
+   "shortPrice": 0.79
+  },
+  {
+   "timestamp": 1793625900,
+   "longPrice": 0.22,
+   "shortPrice": 0.79
+  },
+  {
+   "timestamp": 1793625960,
+   "longPrice": 0.24,
+   "shortPrice": 0.77
+  },
+  {
+   "timestamp": 1793626020,
+   "longPrice": 0.23,
+   "shortPrice": 0.78
+  },
+  {
+   "timestamp": 1793626080,
+   "longPrice": 0.28,
+   "shortPrice": 0.73
+  },
+  {
+   "timestamp": 1793626140,
+   "longPrice": 0.29,
+   "shortPrice": 0.72
+  },
+  {
+   "timestamp": 1793626200,
+   "longPrice": 0.22,
+   "shortPrice": 0.79
+  },
+  {
+   "timestamp": 1793626260,
+   "longPrice": 0.16,
+   "shortPrice": 0.86
+  },
+  {
+   "timestamp": 1793626320,
+   "longPrice": 0.25,
+   "shortPrice": 0.76
+  },
+  {
+   "timestamp": 1793626380,
+   "longPrice": 0.17,
+   "shortPrice": 0.84
+  },
+  {
+   "timestamp": 1793626440,
+   "longPrice": 0.16,
+   "shortPrice": 0.85
+  },
+  {
+   "timestamp": 1793626500,
+   "longPrice": 0.18,
+   "shortPrice": 0.84
+  },
+  {
+   "timestamp": 1793626560,
+   "longPrice": 0.64,
+   "shortPrice": 0.37
+  },
+  {
+   "timestamp": 1793626620,
+   "longPrice": 0.88,
+   "shortPrice": 0.14
+  },
+  {
+   "timestamp": 1793626680,
+   "longPrice": 0.91,
+   "shortPrice": 0.1
+  },
+  {
+   "timestamp": 1793626740,
+   "longPrice": 0.89,
+   "shortPrice": 0.12
+  },
+  {
+   "timestamp": 1793626800,
+   "longPrice": 0.93,
+   "shortPrice": 0.08
+  },
+  {
+   "timestamp": 1793626860,
+   "longPrice": 0.94,
+   "shortPrice": 0.07
+  },
+  {
+   "timestamp": 1793626920,
+   "longPrice": 0.93,
+   "shortPrice": 0.08
+  },
+  {
+   "timestamp": 1793626980,
+   "longPrice": 0.96,
+   "shortPrice": 0.05
+  },
+  {
+   "timestamp": 1793627040,
+   "longPrice": 0.96,
+   "shortPrice": 0.05
+  },
+  {
+   "timestamp": 1793627100,
+   "longPrice": 0.97,
+   "shortPrice": 0.05
+  },
+  {
+   "timestamp": 1793627160,
+   "longPrice": 0.95,
+   "shortPrice": 0.06
+  },
+  {
+   "timestamp": 1793627220,
+   "longPrice": 0.95,
+   "shortPrice": 0.06
+  },
+  {
+   "timestamp": 1793627280,
+   "longPrice": 0.95,
+   "shortPrice": 0.06
+  },
+  {
+   "timestamp": 1793627340,
+   "longPrice": 0.94,
+   "shortPrice": 0.07
+  },
+  {
+   "timestamp": 1793627400,
+   "longPrice": 0.93,
+   "shortPrice": 0.08
+  },
+  {
+   "timestamp": 1793627460,
+   "longPrice": 0.9,
+   "shortPrice": 0.11
+  },
+  {
+   "timestamp": 1793627520,
+   "longPrice": 0.82,
+   "shortPrice": 0.2
+  },
+  {
+   "timestamp": 1793627580,
+   "longPrice": 0.95,
+   "shortPrice": 0.06
+  },
+  {
+   "timestamp": 1793627640,
+   "longPrice": 0.97,
+   "shortPrice": 0.04
+  },
+  {
+   "timestamp": 1793627700,
+   "longPrice": 0.99,
+   "shortPrice": 0.02
+  },
+  {
+   "timestamp": 1793627760,
+   "longPrice": 0.99,
+   "shortPrice": 0.01
+  },
+  {
+   "timestamp": 1793627820,
+   "longPrice": 0.99,
+   "shortPrice": 0.01
+  },
+  {
+   "timestamp": 1793627880,
+   "longPrice": 0.99,
+   "shortPrice": 0.01
+  },
+  {
+   "timestamp": 1793627940,
+   "longPrice": 0.99,
+   "shortPrice": 0.01
+  },
+  {
+   "timestamp": 1793628000,
+   "longPrice": 0.99,
+   "shortPrice": 0.01
+  }
+ ]
+}

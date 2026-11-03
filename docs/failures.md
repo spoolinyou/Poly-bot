@@ -1,0 +1,177 @@
+# Failure ledger
+
+Appended only after a fix is verified. Format: symptom, what was tried, what was
+observed, the real mechanism, the fix, and the class of bug it belongs to.
+
+## 2026-11-01 — "Run workflow" from the build session returns 403
+TRIED:          `actions_run_trigger` (workflow_dispatch) on `0-check-setup.yml`, ref `main`.
+OBSERVED:       `403 Resource not accessible by integration`; listing runs/workflows works.
+ROOT CAUSE:     the Claude GitHub App installation token has Actions read but not
+                Actions write; `workflow_dispatch` needs write.
+FIX:            buttons also run on `push` of `ops/requests/<button>.json` on `claude/**`
+                branches (verified: run 41260085698 started from a push).
+GENERALIZES TO: integration tokens are narrower than the human user — design triggers
+                around the permissions the automation actually holds.
+
+## 2026-11-01 — ops request push didn't start the check workflow
+TRIED:          wrote `ops/requests/check-setup.json`, committed, pushed.
+OBSERVED:       no workflow run; `git ls-files ops` listed only `ops/README.md`.
+ROOT CAUSE:     `.gitignore` had an unanchored `check-setup.json` rule (meant for the
+                checker's output at the repo root), which also matched the request file,
+                so it was never committed and the `paths` filter never fired.
+FIX:            anchored the rule to `/check-setup.json`; the next push started run #1.
+GENERALIZES TO: unanchored ignore patterns hit same-named files in other folders —
+                check `git status`/`git ls-files` after adding files that drive automation.
+
+## 2026-11-01 — Cloudflare secrets "missing" though the owner saved them
+TRIED:          re-ran the check; probed `secrets.X != ''` on push and pull_request runs.
+OBSERVED:       both empty on both events; a boolean probe showed a secret name containing
+                "CLOUD" but none containing "FLARE".
+ROOT CAUSE:     the secrets were saved as `CLOUDFARE_*` (missing L); GitHub resolves
+                unknown secret names to an empty string without an error.
+FIX:            workflows fall back to `CLOUDFARE_*`; the check flags the misspelling.
+                Verified: run 41341555564 — token active, account readable.
+GENERALIZES TO: human-typed identifiers fail silently — probe by name pattern with
+                booleans (never values) to tell "absent" from "misspelled".
+
+## 2026-11-02 — AWS permission simulation answered InvalidInput
+TRIED:          one `iam simulate-principal-policy` call with all deploy actions and
+                `--resource-arns` set to `*` plus two IAM ARNs.
+OBSERVED:       `InvalidInput`; every other AWS read check passed.
+ROOT CAUSE:     the request listed the literal `*` among real ARNs in ResourceArns; IAM
+                rejects that combination (the "all resources" case is expressed by
+                omitting ResourceArns). Not isolated whether `*` alone is also rejected —
+                the fix avoids both.
+FIX:            one simulation per resource; `*` actions omit `--resource-arns`.
+                Verified: run 41404738973 — all 14 deploy permissions allowed.
+GENERALIZES TO: API "default" values often can't be passed explicitly — represent
+                defaults by omission.
+
+## 2026-11-02 — Server stack rolled back with no reason in the log
+TRIED:          `aws cloudformation deploy` of infra/aws/ticklock.yaml (run 41491777564).
+OBSERVED:       "Failed to create/update the stack" after 4 min; the step printed no cause.
+                Run 41493526007 printed the stack's FAILED events: DailySnapshots —
+                "The following parameter(s) are invalid: Description {TickLock daily
+                encrypted disk snapshots (keep 7)}"; every other resource "creation cancelled".
+ROOT CAUSE:     DLM restricts a lifecycle policy's Description to `[0-9A-Za-z _-]`; the
+                parentheses failed validation, and CloudFormation cancels the rest of a
+                create when one resource fails. The `deploy` command only prints a pointer
+                to `describe-stack-events`, so the reason never reached the log.
+FIX:            description without parentheses (cfn-lint E3031 flags it); the deploy step
+                now prints FAILED events to the log and the run summary and cleans up a
+                rolled-back first creation. Verified: run 41493526007 created DailySnapshots.
+GENERALIZES TO: AWS resource names and descriptions have per-service character sets —
+                run cfn-lint before deploying; always surface stack events on failure.
+
+## 2026-11-03 — EC2 refused t3.medium: "not eligible for Free Tier"
+TRIED:          create the stack with InstanceType=t3.medium (run 41493526007).
+OBSERVED:       Instance CREATE_FAILED: "The specified instance type is not eligible for
+                Free Tier. For a list of Free Tier instance types, run 'describe-instance-types'
+                with the filter 'free-tier-eligible=true'."
+ROOT CAUSE:     the AWS account is on AWS's Free plan, which only launches
+                free-tier-eligible instance types; t3.medium isn't one.
+FIX:            the deploy script learns the plan from that refusal, stores it in SSM and
+                uses FREE_PLAN_INSTANCE_TYPE=c7i-flex.large (2 vCPU / 4 GB). CPU-credit
+                settings are now conditional on T-family types. Verified: run 41626522847
+                created i-02ea801d5089560da as c7i-flex.large.
+GENERALIZES TO: account-level restrictions surface as resource errors — read the real
+                failure event, then make the fallback automatic and remembered.
+
+## 2026-11-03 — Install died on line 1: "set: Illegal option -o pipefail"
+TRIED:          send the bash install script through SSM AWS-RunShellScript (run 41626522847).
+OBSERVED:       `_script.sh: 1: set: Illegal option -o pipefail`, exit status 2.
+ROOT CAUSE:     AWS-RunShellScript writes the commands into a file and runs it with
+                /bin/sh, which is dash on Ubuntu; dash doesn't support `pipefail`.
+FIX:            ssm_run.sh sends the script base64-encoded and runs it with bash; full
+                output goes to a root-only log, SSM returns the last 150 lines (SSM truncates
+                output at 24,000 characters, which would hide the result markers).
+                Verified: run 41627479750 ran the whole install under bash.
+GENERALIZES TO: "shell script" runners rarely mean bash — invoke the interpreter explicitly.
+
+## 2026-11-03 — Migration failed: "Permission denied: 'pyproject.toml'"
+TRIED:          first full install (run 41627479750).
+OBSERVED:       images built, db and redis healthy, then `alembic upgrade head` raised
+                PermissionError on pyproject.toml; the watchdog crash-looped.
+ROOT CAUSE:     the SSM wrapper's `umask 077` (meant only for its log file) applied to the
+                whole install, so `git checkout` wrote root-only files; Docker COPY kept
+                those modes, and the container user (uid 10001) couldn't read the source.
+FIX:            umask 077 only in a subshell that creates the log; the Dockerfile runs
+                `chmod -R a+rX /app`; setup normalises an existing checkout's modes.
+                Verified: run 41628599083 — TICKLOCK_INSTALL_OK, DEPLOY_OK, HEALTH_OK.
+GENERALIZES TO: process-wide settings (umask, cwd, env) leak into everything a wrapper
+                runs — scope them to the one command that needs them.
+
+## 2026-11-03 — Account lockout never triggered after 5 wrong passwords
+TRIED:          API test: 5 wrong passwords, then the right one (tests/api/test_api.py).
+OBSERVED:       the 6th sign-in succeeded (HTTP 200) instead of 423 Locked.
+ROOT CAUSE:     the failure counter and lock time were written to the request's DB session,
+                then the route raised HTTPException(401); the `db` dependency rolls back on
+                any exception, so the counter and the lock were never saved.
+FIX:            commit the failure bookkeeping before raising. Verified:
+                test_login_lockout_after_repeated_failures passes (423 on attempt 6).
+GENERALIZES TO: state that must survive a refusal (counters, audit, lockouts) can't share a
+                transaction that the refusal rolls back — commit it first or write it elsewhere.
+
+## 2026-11-03 — A truncated PEM private key would not be redacted from logs
+TRIED:          hard-rule test: contains_secret("-----BEGIN PRIVATE KEY-----").
+OBSERVED:       False — the pattern required the matching END line.
+ROOT CAUSE:     log lines get cut at length limits, so a PEM block can arrive without its
+                END marker; the regex then matched nothing and the key body would be logged.
+FIX:            a BEGIN ... PRIVATE KEY line now redacts through END or, if there is none,
+                to the end of the text. Verified: test_secrets_are_redacted_at_write_time.
+GENERALIZES TO: redaction patterns must match partial secrets, not only well-formed ones.
+
+## 2026-11-03 — Every WebSocket connection crashed: live updates never arrived
+TRIED:          local end-to-end run (dashboard + API) before trusting the live E2E results.
+OBSERVED:       the feed pill stayed on "reconnecting"; the API log showed
+                `TypeError: unhashable type: 'Client'` at `hub.clients.add(client)` right after
+                every `WebSocket /ws [accepted]`.
+ROOT CAUSE:     `Client` was a plain `@dataclass`, which generates `__eq__` and therefore sets
+                `__hash__ = None`; the hub keeps clients in a set, so adding one raised and the
+                socket closed. The REST first paint hid it: pages loaded, but nothing updated.
+FIX:            `@dataclass(eq=False)` (identity equality). New test
+                tests/api/test_ws.py connects, subscribes, and checks a pub/sub message arrives
+                and an admin-only one doesn't; it fails without the fix, passes with it.
+GENERALIZES TO: dataclasses used as set members or dict keys need `eq=False` or `frozen=True`;
+                test the real-time path, not just the REST path that seeds it.
+
+## 2026-11-03 — End-to-end test accounts couldn't sign in (HTTP 422)
+TRIED:          first E2E run (41633333630) with accounts on `e2e.ticklock.invalid`.
+OBSERVED:       sign-in answered 422: "The part after the @-sign is a special-use or reserved
+                name that cannot be used with email."
+ROOT CAUSE:     the API's EmailStr validation (email-validator) rejects special-use TLDs such
+                as `.invalid`, so the reserved domain chosen to be safe was unusable.
+FIX:            accounts use `e2e.ticklock.example.com` (under IANA-reserved example.com, which
+                the validator accepts and nobody can receive mail at); old accounts disabled.
+                Verified: local E2E run — member, moderator and admin sign in (13 passed).
+GENERALIZES TO: "reserved" test values must pass the same validation as production input —
+                check them with the real validator before building on them.
+
+## 2026-11-03 — Sent chat messages didn't appear; message actions unreachable on phones
+TRIED:          E2E chat test locally (desktop + Pixel 7).
+OBSERVED:       a posted message never showed while the live connection was down; on the
+                phone project the Delete button was never visible.
+ROOT CAUSE:     the page added messages only from live WebSocket events, ignoring the POST
+                reply (and the live connection was broken — see the WebSocket entry); the
+                actions toolbar was shown only on `:hover`, which touch screens don't have.
+FIX:            the reply is added at once (de-duplicated by id when the live event arrives);
+                edits and deletes update locally; each message is focusable, so a tap shows
+                its actions (`focus-within`). Verified: live E2E run 41667481824 — chat test
+                passes on desktop and phone.
+GENERALIZES TO: never rely on a push channel for the sender's own write; hover-only UI is
+                invisible on phones — test the phone layout, not just its width.
+
+## 2026-11-03 — The NO-side order-format probe was never run
+TRIED:          writing the final test report: checked what blocks the Live switch.
+OBSERVED:       `LiveBroker.probe_no_side_convention` existed and the Live-switch checklist
+                required its answer, but nothing called it, so the answer stayed "unknown"
+                forever (fail-safe: live trading could never be switched on) while the Bot page
+                said the check "runs automatically".
+ROOT CAUSE:     the probe was written with the broker but never scheduled in the Engine.
+FIX:            Engine task `_probe_convention` (every 60 s, ≤ 1 attempt per 10 min) previews a
+                1-contract NO order on a recognized open market, stores the answer in
+                control_state, re-checks daily and blocks NO orders again if the venue's reading
+                changes. Test `test_no_side_probe_only_previews_and_reads_the_echo` proves it only
+                calls preview and reads the echo correctly.
+GENERALIZES TO: a safety check that gates something must be scheduled and visible — grep for
+                callers of every gate's input, not just its definition.

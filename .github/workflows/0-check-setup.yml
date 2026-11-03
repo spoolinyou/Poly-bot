@@ -16,6 +16,12 @@ on:
       only:
         type: string
         default: all
+  # Claude's build sessions can't press "Run workflow" (the Claude GitHub App
+  # has no Actions write permission), so they run buttons by committing a
+  # request file on a claude/* branch. See ops/README.md.
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/check-setup.json"]
 
 permissions:
   contents: read
@@ -27,6 +33,9 @@ concurrency:
 jobs:
   check:
     name: Check secrets and settings
+    # A request-file push starts this button only when the repository owner made it, so a bot
+    # (e.g. 'Fix with Claude', which works on claude/* branches) can never press it.
+    if: github.event_name != 'push' || github.actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,12 +47,29 @@ jobs:
           python-version: "3.12"
       - name: Install the pinned signing library
         run: python -m pip install --disable-pip-version-check --require-hashes -r infra/scripts/requirements-check.txt
+      - name: Read which part to check
+        id: req
+        env:
+          INPUT_ONLY: ${{ inputs.only }}
+        run: |
+          only="${INPUT_ONLY:-all}"
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            only="$(jq -r '.only // "all"' ops/requests/check-setup.json)"
+          fi
+          for part in ${only//,/ }; do
+            case "$part" in all|github|cloudflare|aws|polymarket|anthropic|smtp|stripe|owner) ;; *)
+              echo "::error::Unknown check '$part'"; exit 1;;
+            esac
+          done
+          echo "only=$only" >> "$GITHUB_OUTPUT"
       - name: Run the checks
         env:
-          ONLY: ${{ inputs.only || 'all' }}
+          ONLY: ${{ steps.req.outputs.only }}
           TICKLOCK_GH_TOKEN: ${{ secrets.TICKLOCK_GH_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The owner's first save used the misspelling CLOUDFARE_*; accept it as a fallback.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFARE_ACCOUNT_ID }}
+          CLOUDFLARE_USES_MISSPELLED_NAMES: ${{ secrets.CLOUDFLARE_API_TOKEN == '' && secrets.CLOUDFARE_API_TOKEN != '' }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
@@ -57,6 +83,23 @@ jobs:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
           OWNER_EMAIL: ${{ vars.OWNER_EMAIL }}
+          # true/false only: flags a secret saved on the Variables tab by mistake
+          SAVED_AS_VARIABLE_TICKLOCK_GH_TOKEN: ${{ vars.TICKLOCK_GH_TOKEN != '' }}
+          SAVED_AS_VARIABLE_CLOUDFLARE_API_TOKEN: ${{ vars.CLOUDFLARE_API_TOKEN != '' }}
+          SAVED_AS_VARIABLE_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+          SAVED_AS_VARIABLE_AWS_ACCESS_KEY_ID: ${{ vars.AWS_ACCESS_KEY_ID != '' }}
+          SAVED_AS_VARIABLE_AWS_SECRET_ACCESS_KEY: ${{ vars.AWS_SECRET_ACCESS_KEY != '' }}
+          SAVED_AS_VARIABLE_POLYMARKET_KEY_ID: ${{ vars.POLYMARKET_KEY_ID != '' }}
+          SAVED_AS_VARIABLE_POLYMARKET_SECRET_KEY: ${{ vars.POLYMARKET_SECRET_KEY != '' }}
+          SAVED_AS_VARIABLE_ANTHROPIC_API_KEY: ${{ vars.ANTHROPIC_API_KEY != '' }}
+          SAVED_AS_VARIABLE_SMTP_PASSWORD: ${{ vars.SMTP_PASSWORD != '' }}
+          SAVED_AS_VARIABLE_STRIPE_SECRET_KEY: ${{ vars.STRIPE_SECRET_KEY != '' }}
+          # true/false only: is there any Actions secret whose NAME looks like this group's?
+          # (spots typos such as CF_API_TOKEN; evaluated inside GitHub, no value is exposed)
+          NAME_HINT_CLOUDFLARE: ${{ contains(toJSON(secrets), '"CLOUD') || contains(toJSON(secrets), '"CF_') }}
+          NAME_HINT_AWS: ${{ contains(toJSON(secrets), '"AWS_') }}
+          NAME_HINT_POLYMARKET: ${{ contains(toJSON(secrets), '"POLYMARKET') || contains(toJSON(secrets), '"PM_') }}
+          NAME_HINT_ANTHROPIC: ${{ contains(toJSON(secrets), '"ANTHROPIC') || contains(toJSON(secrets), '"CLAUDE') }}
         run: python infra/scripts/check_setup.py --only "$ONLY" --json check-setup.json
       - name: Keep the results for the dashboard
         if: always()

@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-ink: #0b1020;
+  --color-panel: #121a33;
+  --color-panel2: #18213f;
+  --color-line: #263257;
+  --color-fg: #e6ecff;
+  --color-muted: #8b98bd;
+  --color-up: #34d399;
+  --color-down: #f87171;
+  --color-warn: #fbbf24;
+  --color-info: #60a5fa;
+  --color-lock: #a78bfa;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html:not(.dark) {
+  --color-ink: #f6f7fb;
+  --color-panel: #ffffff;
+  --color-panel2: #eef1f8;
+  --color-line: #d8deec;
+  --color-fg: #111827;
+  --color-muted: #5b6687;
+}
+
+html, body, #root { min-height: 100%; }
+body { padding-bottom: env(safe-area-inset-bottom); }
+.num { font-variant-numeric: tabular-nums; }
+@utility card { @apply rounded-xl border border-line bg-panel p-4; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50; }
+@utility btn-primary { @apply btn bg-info text-ink hover:brightness-110; }
+@utility btn-danger { @apply btn bg-down text-ink hover:brightness-110; }
+@utility btn-ghost { @apply btn border border-line bg-panel2 text-fg hover:border-info; }
+@utility input { @apply w-full rounded-lg border border-line bg-panel2 px-3 py-2 text-sm text-fg outline-none focus:border-info; }
+@utility label { @apply mb-1 block text-xs font-medium text-muted; }
+@utility th { @apply px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted; }
+@utility td { @apply px-3 py-2 text-sm; }
+.legal h2 { @apply mt-4 text-sm font-semibold; }
+.legal ul { @apply list-disc space-y-1 pl-5; }

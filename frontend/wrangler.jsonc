@@ -1,0 +1,16 @@
+{
+  // TickLock frontend + API proxy. Deployed by "3 · Deploy frontend".
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ticklock",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ws"]
+  },
+  "observability": { "enabled": true },
+  "vars": { "API_ORIGIN": "" }
+}

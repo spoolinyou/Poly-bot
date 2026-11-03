@@ -1,0 +1,5 @@
+# gitleaks: default rules; specific false positives are pinned by fingerprint in .gitleaksignore.
+title = "TickLock"
+
+[extend]
+useDefault = true

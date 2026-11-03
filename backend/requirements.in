@@ -1,0 +1,27 @@
+# Runtime dependencies for the API and the Engine. Compile with:
+#   uv pip compile requirements.in --generate-hashes --exclude-newer <date> -o requirements.txt
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+sqlalchemy[asyncio]
+asyncpg
+alembic
+redis
+httpx
+websockets
+cryptography
+argon2-cffi
+pyotp
+webauthn
+python-multipart
+pillow
+nh3
+numpy
+scipy
+orjson
+anthropic
+stripe
+tzdata
+email-validator
+aiosmtplib

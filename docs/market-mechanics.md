@@ -1,0 +1,117 @@
+# Market mechanics — Polymarket US crypto Up/Down
+
+Every fact below was checked on the date shown, against the official docs
+(docs.polymarket.us) and/or live API responses. Live responses are saved as test
+fixtures in `backend/tests/fixtures/venue/`. Anything not verified is marked
+**UNVERIFIED** and handled as a setting or blocked in code so a wrong guess can't
+lose money.
+
+Status key: ✅ verified · ⚠️ verified but differs from the build prompt · ❓ UNVERIFIED
+
+## 1. What is listed
+
+| Item | Finding | Status | Source (checked) |
+|---|---|---|---|
+| Up/Down coins | BTC, ETH, SOL, XRP | ⚠️ prompt said "BTC only" | Live `GET /v1/markets?categories=crypto&closed=false` (2026-10-27, 2026-11-02) |
+| Up/Down windows | 5m, 15m, 1h, 1d (one open market per coin and window at a time) | ⚠️ prompt said 5m unverified | Same live call; 16 open Up/Down markets on 2026-11-02 |
+| Docs vs reality | Crypto FAQ still says "listed in preprod, roll out to production as announced"; production already lists them | ⚠️ | [Crypto FAQs](https://docs.polymarket.us/faqs/crypto-faqs) (2026-11-02) |
+| Other families | Above/Below, Price Range and One-Touch ladders (BTC/ETH/SOL/XRP); gold and silver Up/Down since 2026-10-22 | ✅ (recorded, not traded) | [Changelog](https://docs.polymarket.us/changelog) |
+| Market lifecycle | 15m windows listed ~12 h ahead, open for trading ~90 s before start, last trade at window end; expiry 30 min after settlement instant | ✅ docs | [Crypto Schema](https://docs.polymarket.us/trader-guide/crypto-schema) |
+| Maintenance | Windows overlapping scheduled maintenance aren't listed; extra maintenance windows are announced in the changelog | ✅ | Crypto FAQ, Changelog |
+
+## 2. Resolution rule (coded exactly — `backend/ticklock/venue/rules.py`)
+
+Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
+
+> This market will settle to Up if the Bitcoin price at 6:00AM ET … is greater than or
+> equal to the price at 5:45AM ET … Outcome sourced from CF Benchmarks' Bitcoin
+> Real-Time Index (BRTI) … in the last minute before each of those two times, 60 BRTI
+> prices are collected. The official value for that time is the simple average of these
+> prices, rounded to the nearest 2 decimal places …
+
+| Item | Finding | Status |
+|---|---|---|
+| Index | CF Benchmarks RTI: BRTI (BTC), ETHUSD_RTI, SOLUSD_RTI, XRPUSD_RTI — **not Chainlink** for US markets | ⚠️ resolves the prompt's conflict |
+| Statistic | Open and close values = simple average of the 60 one-second index prints in the minute before each boundary, rounded to N decimals | ✅ text + empirical |
+| Decimals | BTC 2, ETH 2, SOL 4, XRP 5 (`assetPriceTerms.priceDecimals`) | ✅ |
+| Ties | Close = open settles **Up** | ✅ text ("greater than or equal to") |
+| Window convention | `[T−60 s, T)`. **Empirical, 2026-11-02, 24/24 stamps:** each stamped `priceToBeat` / `settlementPrice` equals the venue's 1 s index value at second `T−1` | ✅ (`tests/test_settlement_convention.py`) |
+| Changelog wording | Sept 21 changelog says "from 59 seconds before … up to and including" — contradicts FAQ/Schema; empirical data supports the FAQ | ⚠️ setting `settlement_convention`, self-checked live |
+| Unknown/changed text | → NO-TRADE for that market + alert | ✅ in code |
+
+## 3. Price to beat and the index feed
+
+| Item | Finding | Status |
+|---|---|---|
+| Price-to-beat field | `assetPriceTerms.priceToBeat` (Retail); stamped a few seconds after the window opens | ✅ live |
+| Index feed | `GET /v1/asset-prices/history?assets=crypto:btc&…&bucket=ASSET_PRICE_BUCKET_1S` — public, ≤ 3600 candles per call, ≤ 10 assets per call | ✅ live |
+| **What the 1 s value is** | For crypto, each 1 s "candle" (open = close, `tickCount` = 60) is already the **rolling 60-second average** of the RTI — the settlement statistic itself. The Asset Prices doc's recipe "average 60 one-second closes" doesn't reproduce the stamps (off by ~$24 on BTC); reading the single value at T−1 reproduces all 24 | ⚠️ doc is wrong/outdated; code follows the data |
+| Freshness | Newest 1 s value is 0.1–0.9 s old when fetched (2026-10-27 test from the build machine) | ✅; measured again on the server |
+| Raw RTI | Not served live. TickLock reconstructs it from constituent exchanges (Coinbase, Kraken, Bitstamp, Gemini, Crypto.com) + a fitted basis, and tracks the error | ✅ design (`model/rawindex.py`) |
+| Early open value | The open value is visible in the 1 s feed ~0.5 s after the window starts, before the stamp appears | ✅ used as "observed" open |
+
+## 4. Fees and incentives
+
+| Item | Finding | Status | Source |
+|---|---|---|---|
+| Formula | fee = Θ × C × p × (1 − p) | ✅ | [Fee Schedule](https://docs.polymarket.us/fees) (2026-11-02) |
+| Taker Θ | **0.0695** from 2026-10-19 (Up/Down markets carry `feeCoefficient: 0.0695` in the API) | ⚠️ prompt said 0.06 | Fee schedule + live API |
+| Maker rebate | Tiered by prior-month maker volume: Tier 1 (< $10M) **none**; Tier 2 −0.0035 … Tier 4 −0.0104. The flat −0.0125 ended 2026-10-19; crypto's extra 17% weekly maker rebate ended 2026-10-15 | ⚠️ prompt said −0.0125 | Changelog 2026-10-12 |
+| Taker rebate | 0% below $250k/month taker volume | ✅ | Fee schedule |
+| Rounding | Each fill rounded to the cent (banker's rounding); order total ≤ rounding of the cumulative exact fee. Small fills can round to $0 — TickLock never splits orders to exploit this | ✅ | Fee schedule |
+| Runtime | Fees read per market at runtime; never hardcoded (a missing coefficient falls back to 0.0695 with a WARN event) | ✅ in code | |
+| Liquidity incentives | Programs exist (`GET /v1/incentives`, Max Spread rules); whether any cover Up/Down markets | ❓ UNVERIFIED — checked after deploy with the API key; strategies ignore rewards until verified | [Liquidity Incentive Program](https://docs.polymarket.us/incentives/liquidity) |
+
+## 5. Trading mechanics
+
+| Item | Finding | Status |
+|---|---|---|
+| Tick / price range | $0.01; prices $0.01–$0.99 | ✅ Crypto Schema + `orderPriceMinTickSize` |
+| Minimum order | 0.01 contract (`minimumTradeQty`); fractional contracts allowed | ✅ |
+| Position accountability | 25,000 contracts | ✅ Crypto Schema |
+| Book model | One instrument per market (the YES/Up side). Buying NO = selling YES; the long and short sides share one book | ✅ [Orders & Trading](https://docs.polymarket.us/concepts/orders) |
+| Order types | `ORDER_TYPE_LIMIT`, `ORDER_TYPE_MARKET` (TickLock sends LIMIT only) | ✅ OpenAPI |
+| Time in force | DAY, GTC, GTD, IOC, FOK | ✅ |
+| Post-only | `participateDontInitiate: true` | ✅ |
+| Order flag | `manualOrderIndicator: MANUAL_ORDER_INDICATOR_AUTOMATIC` (TickLock always sets it) | ✅ |
+| **Price of NO orders** | Docs say "the price always refers to the YES side", but the BUY_SHORT example is ambiguous | ❓ UNVERIFIED — live NO-side entries are blocked until a startup `POST /v1/order/preview` probe (never fills) confirms the convention; paper mode unaffected |
+| Preview | `POST /v1/order/preview` validates an order without placing it | ✅ OpenAPI |
+| Cancel-all | `POST /v1/orders/open/cancel` with `{"slugs": []}` (all) or a slug filter | ✅ OpenAPI |
+| Exchange cancel-on-disconnect | Execution reports carry `UNSOLICITED_CXL_REASON_CONNECTION_LOSS`, but the Retail API documents no heartbeat-cancel | ❓ UNVERIFIED — TickLock's own dead-man switch cancels all when its heartbeat stops |
+| Latency stopgap | Orders not processed within 5 s are rejected with "Global Rate Limit Exceeded" (not a real rate limit) | ✅ [Rate Limits](https://docs.polymarket.us/api-reference/rate-limits) |
+
+## 6. API, limits and streaming
+
+| Item | Finding | Status |
+|---|---|---|
+| Hosts | Public `https://gateway.polymarket.us`; signed `https://api.polymarket.us` | ✅ |
+| Auth | Ed25519 over `timestamp + METHOD + path` (no query string); headers `X-PM-Access-Key`, `X-PM-Timestamp` (ms), `X-PM-Signature`; ±30 s clock window | ✅ docs + official SDK `polymarket_us/auth.py` + RFC 8032 test |
+| Rate limit | 25 requests/s per source IP and Cloudflare location, shared across endpoints (TickLock caps itself at 20/s) | ✅ |
+| Markets WS | `wss://api.polymarket.us/v1/ws/markets` (API key): `MARKET_DATA` (book + stats), `MARKET_DATA_LITE`, `TRADE`; ≤ 100 markets per subscription; heartbeats | ✅ docs + SDK |
+| Private WS | `/v1/ws/private`: `ORDER`, `ORDER_SNAPSHOT`, `POSITION`, `ACCOUNT_BALANCE`, `RFQ` | ✅ |
+| Discovery | `GET /v1/markets?categories=crypto&closed=false`, 100 per page (~17 pages, ~3 s); identify Up/Down by `assetPriceTerms.marketType == ASSET_PRICE_MARKET_TYPE_UP_DOWN` — never by parsing slugs | ✅ live |
+| Settlement | `status: MARKET_STATUS_RESOLVED` + `settlementPrice` stamped; `GET /v1/markets/{slug}/settlement`; usually within a minute of the close | ✅ live |
+| History (backfill) | Settled windows: `GET /v1/markets?categories=crypto&closed=true&endDateMin=…`. Market prices: `GET /v1/price-history?symbol=<slug>&timestamp.startTimestamp=…&timestamp.endTimestamp=…&fidelity=1` (~1-minute points, ≤ 24 h ranges). Index: 1 s for an hour per call, 1 m for 60 h | ✅ live 2026-11-02 |
+| Withdrawals via API | None in the Retail API reference | ✅ (TickLock's client couldn't call one anyway) |
+
+## 7. Data sources TickLock may use from a US server
+
+| Source | Reachable from US IP | Used | Why |
+|---|---|---|---|
+| Polymarket US gateway + API | ✅ | ✅ | The venue |
+| Coinbase, Kraken, Bitstamp, Gemini, Crypto.com WS | ✅ (2026-11-02) | ✅ | RTI constituents, US-accessible |
+| Binance.US WS (port 9443) | blocked by the build sandbox proxy | optional | Re-checked from AWS after deploy |
+| Binance.com | ❌ HTTP 451 | never | Geo-blocked; no workarounds |
+| Bybit | ❌ HTTP 403 | never | Geo-blocked |
+| OKX, Deribit | reachable | off by default | Their terms restrict US persons |
+| Polymarket international | reference only | no | Restricts US users; different rules (Chainlink) |
+| Kalshi | — | off | Cross-venue off by default; rules must match exactly |
+
+## 8. Prompt claims vs findings
+
+| Prompt claim (Oct 27) | Finding |
+|---|---|
+| US 15-min BTC only coin | ETH, SOL, XRP also listed; 5m, 15m, 1h, 1d windows |
+| US resolution: BRTI 60-obs average vs Chainlink (conflicting) | BRTI family, 60-sample last-minute average, ties Up. Chainlink is international/metals only |
+| US taker Θ = 0.06, maker −0.0125 | Θ = 0.0695 since 2026-10-19; maker rebate 0 at our volume tier |
+| International rules (Chainlink, Binance candle) | Reference only; not traded |

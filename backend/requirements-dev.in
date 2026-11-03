@@ -1,0 +1,7 @@
+-c requirements.txt
+-c requirements-research.txt
+pytest
+pytest-asyncio
+hypothesis
+ruff
+mypy

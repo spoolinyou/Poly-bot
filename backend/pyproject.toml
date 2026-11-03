@@ -1,0 +1,55 @@
+[project]
+name = "ticklock"
+version = "0.1.0"
+description = "TickLock: edge research, TickLock Engine (bot) and members dashboard for Polymarket US crypto Up/Down markets"
+requires-python = ">=3.12"
+readme = "../README.md"
+
+[project.scripts]
+ticklock = "ticklock.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ticklock*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = [
+  "S101",   # asserts are fine in tests
+  "S311",   # random is used for jitter, not crypto
+  "RUF001", "RUF002", "RUF003",  # unicode punctuation in user-facing text
+  "B008",   # FastAPI Depends() in defaults
+  "S608",   # SQL is built with bound parameters only
+  "RUF012", # class-level symbol maps are constants
+  "E501",   # long lines: formatting only
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106", "S108", "B017"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true
+warn_unused_ignores = false
+check_untyped_defs = true
+files = ["ticklock"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+  "hard_rule: proves a hard safety rule blocks",
+  "db: needs a PostgreSQL/TimescaleDB test database (TICKLOCK_TEST_DATABASE_URL)",
+  "network: talks to a real external API (skipped in CI unless enabled)",
+]

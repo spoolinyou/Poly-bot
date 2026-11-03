@@ -1,0 +1,87 @@
+# Test matrix
+
+What is tested, how, and where. **Unit** = `backend/tests/*.py`, `frontend/tests/*` (no
+services). **API** = `backend/tests/api/` against real TimescaleDB + Redis (CI service
+containers). **E2E** = Playwright against the live site (`.github/workflows/e2e.yml`, desktop and
+Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-REPORT.md](TEST-REPORT.md).
+
+## Hard safety rules (CLAUDE.md)
+
+| Rule | Proof | Kind |
+|---|---|---|
+| No withdraw / transfer / account-settings calls exist | `test_venue_client_has_no_withdraw_transfer_or_account_settings_calls` | Unit |
+| Signed requests only to allowlisted host + endpoints | `test_signed_requests_only_to_allowlisted_endpoints`, `test_venue_client_refuses_unknown_hosts` | Unit |
+| Sign only venue orders; signer never shows the secret | `test_signer_refuses_query_strings`, `test_signer_never_shows_the_secret`, RFC 8032 vector in `test_venue_basics.py` | Unit |
+| Limit orders only, max price, price grid, qty bounds | `test_orders_are_limit_orders_with_a_max_price`, `test_invalid_orders_are_refused_before_any_network_call` (6 cases) | Unit |
+| Order entry off unless the live broker enables it | `test_order_entry_disabled_until_the_live_broker_enables_it` | Unit |
+| Cancels always allowed | `test_cancels_are_always_allowed` | Unit |
+| Max slippage (2 ticks) and ≤ 20% of visible depth | `test_max_slippage_and_20_percent_of_visible_depth` | Unit |
+| Order rate limits well under 25 req/s | `test_order_rate_limits_well_under_venue_limit` | Unit |
+| Entry jitter | `test_entry_timing_has_random_jitter` | Unit |
+| Halt: feed stale > cadence + 500 ms | `test_halt_on_feed_stale_beyond_cadence_plus_500ms` (1500 ms ok, 1501 ms halts) | Unit |
+| Halt: clock drift > 100 ms | `test_halt_on_clock_drift_over_100ms` | Unit |
+| Halt: crossed book | `test_halt_on_crossed_book` | Unit |
+| Halt: API error spike, position mismatch, unexpected fill, kill switch, lost heartbeat | `test_halt_on_api_error_spike_position_mismatch_unexpected_fill_and_kill_switch` | Unit |
+| Unknown / changed rule text → NO-TRADE | `test_unknown_or_changed_rule_text_means_no_trade`; every live rule recognized + altered text UNKNOWN/MISMATCH in `test_venue_basics.py` | Unit |
+| Breakers: daily, weekly (latched), drawdown → paper-only, 5 losses → half size | `test_daily_loss_breaker_…`, `test_weekly_loss_breaker_latches_until_reset`, `test_drawdown_breaker_forces_paper_only`, `test_five_losses_in_a_row_halve_the_size` | Unit |
+| Exposure caps 5% / 8% / 10% | `test_exposure_caps_per_coin_group_and_total` | Unit |
+| Dashboard can't loosen hard limits | `test_dashboard_settings_cannot_loosen_hard_limits` (12 cases); `test_settings_cannot_exceed_hard_limits_and_revert_works` | Unit + API |
+| Spoof-like liquidity ignored | `test_spoof_like_liquidity_is_ignored_for_sizing` | Unit |
+| Dead-man switch cancels all on lost heartbeat, once, then resets | `test_dead_man_switch_cancels_all_orders_when_heartbeat_is_lost`; **Safety drill** stops the real Engine (run 41668195400) | Unit + Live |
+| Kill switch: admin + fresh 2FA, replay-proof, restart manual | `test_kill_switch_needs_a_fresh_2fa_code` (API); kill-switch drill (E2E) | API + E2E |
+| Live switch refuses until every check passes | `test_live_switch_refuses_until_every_check_passes`; disabled button (E2E) | API + E2E |
+| Strategy can't jump to live; live needs the backtest gate | `test_strategy_cannot_jump_straight_to_live`; `passed_backtest_gate` check in `research/nightly.py` | API |
+| Secrets redacted at write time (incl. truncated PEM) | `test_redaction.py` (11), `test_secrets_are_redacted_at_write_time`, `test_events_are_redacted_and_problems_notify_admins` | Unit + API |
+| Gates need samples and time | `test_gates_need_samples_and_time` | Unit |
+| Only the API port, only from CloudFront; no SSH | Health check "Edge-only access" (`IP:8080` no answer, port 22 closed, CloudFront without the Worker's secret → 404) | Live |
+| Pinned dependencies, secret scanning | `pip --require-hashes`, `npm ci` (lockfile integrity), gitleaks on full history | CI |
+| AI never deploys | Button jobs require `github.actor == github.repository_owner` on push; Fix with Claude opens PRs only | Review + CI |
+
+## Market mechanics and model
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Settlement statistic = 60 s mean of RTI; stamps = value at T−1 | `test_settlement_convention.py` on 16 recorded windows; Engine self-check against every settled market (`markets.convention_check`) | Unit + Live |
+| Fees: exact formula, banker's rounding, schedule examples | `test_venue_basics.py` | Unit |
+| Fair value phases and the final-minute variance | `test_fairvalue.py` | Unit |
+| Market parsing, books, index series from recorded responses | `test_venue_basics.py` (fixtures in `tests/fixtures/venue/`) | Unit |
+
+## Accounts, roles, security
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Origin guard: both secrets required, 404 otherwise | `test_origin_guard_blocks_requests_without_both_secrets` | API |
+| Owner setup link creates the owner once | `test_owner_setup_link_creates_owner_once` | API |
+| Admin tools need 2FA | `test_admin_tools_require_2fa` | API |
+| Member can't reach admin pages or endpoints | `test_member_cannot_reach_admin_endpoints`; member + moderator specs | API + E2E |
+| CSRF on writes | `test_csrf_required_on_writes` | API |
+| Invite-only sign-up, single-use invites | `test_invite_signup_and_member_role` | API |
+| Lockout after 5 wrong passwords | `test_login_lockout_after_repeated_failures` | API |
+| Security headers (CSP, frame-ancestors, HSTS) | `public.spec.ts` | E2E |
+
+## Chat
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Blocks seed phrases, private keys, look-alike / homoglyph Polymarket domains, shorteners, punycode, raw IPs, drainer paths | `test_chat_safety.py` (10 blocked cases), `test_chat_blocks_scams_and_respects_read_only`, chat spec | Unit + API + E2E |
+| "DM me" scams go to moderators; warnings aren't flagged | `test_flagged_for_review`, `test_allowed`, `test_scam_phrase_is_posted_but_queued_for_moderators` | Unit + API |
+| Messages render as text (no HTML injection), unsafe links unlinked | `frontend/tests/chat.test.tsx` | Unit |
+| Read-only channels, reactions, delete own message | API chat test; chat spec | API + E2E |
+
+## Results honesty
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Empty data shows n = 0 and no rate, never a made-up number | `test_performance_and_markets_endpoints_answer_honestly_when_empty`; `frontend/tests/format.test.ts` | API + Unit |
+| Paper, live and backtest never mixed | `/api/performance?mode=` filters one mode; Performance page tabs | API + E2E |
+
+## Infrastructure and buttons
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Stack failures explained; failed first creation cleaned up; DELETE_FAILED never touched; Free-plan fallback | `infra/tests/cfn_deploy_test.sh` (7 scenarios, fake AWS CLI); runs 41493526007 → 41626522847 | CI + Live |
+| Installer idempotent on a clean Ubuntu 24.04 | CI "Installer runs twice"; live install run 41628599083 | CI + Live |
+| Template valid | cfn-lint in CI | CI |
+| Deploy, auto-rollback, migrations | `2 · Deploy backend` runs (DEPLOY_OK, migration 0004 applied) | Live |
+| Dashboard publish + edge path | `3 · Deploy frontend` run checks the site and API through the edge | Live |
+| Services, feeds, latency, backups | `5 · Health check` (cron every 6 h) | Live |

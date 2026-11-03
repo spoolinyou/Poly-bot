@@ -1,0 +1,74 @@
+name: "Safety drill"
+
+# Proves the dead-man switch on the live server: stops the Engine for 20 s (longer than the
+# 10 s heartbeat timeout), checks the watchdog noticed, restarts the Engine and waits for a
+# fresh heartbeat. Refuses to run while the Live switch is on (it would cancel real orders).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/safety-drill.json"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ticklock-server
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    name: Dead-man switch drill (paper mode only)
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'push' || github.actor == github.repository_owner
+    timeout-minutes: 15
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      VAR_AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load settings
+        run: bash infra/scripts/settings.sh
+      - name: Run the drill on the server
+        run: |
+          export AWS_DEFAULT_REGION="$AWS_REGION"
+          iid="$(aws ssm get-parameter --name /ticklock/config/INSTANCE_ID --query Parameter.Value --output text)"
+          cat > /tmp/drill.sh <<'SH'
+          set -Eeuo pipefail
+          C=(docker compose --env-file /etc/ticklock/compose.env -f /opt/ticklock/current-src/infra/docker-compose.yml)
+          live="$("${C[@]}" exec -T db psql -U ticklock -d ticklock -tAc "select coalesce(value->>'enabled','false') from control_state where key='live_switch'" 2>/dev/null | tr -d '[:space:]')"
+          if [ "$live" = "true" ]; then echo "DRILL_REFUSED live switch is on"; exit 1; fi
+          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "stopping the Engine at $since"
+          "${C[@]}" stop engine
+          sleep 20
+          if "${C[@]}" logs --since "$since" watchdog 2>&1 | grep -q "heartbeat lost"; then
+            echo "DRILL_DEADMAN_OK watchdog reported the lost heartbeat"
+          else
+            echo "DRILL_DEADMAN_FAILED no watchdog event"; "${C[@]}" start engine; exit 1
+          fi
+          "${C[@]}" start engine
+          for _ in $(seq 1 30); do
+            hb="$("${C[@]}" exec -T redis redis-cli get ticklock:engine:heartbeat | tr -d '\r')"
+            now=$(( $(date +%s%N) / 1000000 ))
+            if [ -n "$hb" ] && [ $(( now - hb )) -lt 5000 ]; then echo "DRILL_RECOVERED_OK Engine heartbeat back"; break; fi
+            sleep 3
+          done
+          sleep 8
+          if "${C[@]}" logs --since "$since" watchdog 2>&1 | grep -q "Dead-man switch reset"; then echo "DRILL_RESET_OK watchdog saw the Engine come back"; fi
+          SH
+          SSM_OUTPUT_FILE=/tmp/drill.out bash infra/scripts/ssm_run.sh "$iid" /tmp/drill.sh 600
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Safety drill — dead-man switch"
+            for m in DRILL_REFUSED DRILL_DEADMAN_OK DRILL_DEADMAN_FAILED DRILL_RECOVERED_OK DRILL_RESET_OK; do
+              grep -h "$m" /tmp/drill.out 2>/dev/null | sed 's/^/- /' || true
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -q DRILL_DEADMAN_OK /tmp/drill.out && grep -q DRILL_RECOVERED_OK /tmp/drill.out

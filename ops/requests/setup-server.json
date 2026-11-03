@@ -1,0 +1,5 @@
+{
+  "ref": "",
+  "aws_plan": "auto",
+  "reason": "retry install: source files were unreadable by the service user (umask)"
+}
