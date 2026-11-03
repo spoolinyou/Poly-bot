@@ -18,6 +18,9 @@ permissions:
 jobs:
   health:
     name: Check everything
+    # A request-file push starts this button only when the repository owner made it, so a bot
+    # (e.g. 'Fix with Claude', which works on claude/* branches) can never press it.
+    if: github.event_name != 'push' || github.actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -75,6 +78,19 @@ jobs:
               pass
           open("/tmp/public_ok", "w").write("1" if all(r[0] for r in rows) else "0")
           EOF
+      - name: Edge-only access (the server must not answer except through the edge)
+        run: |
+          ip="$(aws cloudformation describe-stacks --stack-name ticklock --query "Stacks[0].Outputs[?OutputKey=='PublicIp'].OutputValue" --output text 2>/dev/null || true)"
+          cf="${API_ORIGIN:-}"
+          {
+            echo "| | Check | Result |"; echo "|---|---|---|"
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "http://$ip:8080/api/health" || true)"
+            [ "$code" = "000" ] && echo "| ✅ | API port closed to the internet | no answer from $ip:8080 |" || echo "| ❌ | API port closed to the internet | $ip:8080 answered HTTP $code |"
+            if timeout 6 bash -c "echo > /dev/tcp/$ip/22" 2>/dev/null; then echo "| ❌ | No SSH | port 22 is open |"; else echo "| ✅ | No SSH | port 22 closed |"; fi
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$cf/api/auth/setup-owner/status" || true)"
+            [ "$code" = "404" ] && echo "| ✅ | CloudFront alone can't reach the API | HTTP 404 without the Worker's secret |" || echo "| ❌ | CloudFront alone can't reach the API | HTTP $code |"
+          } | tee /tmp/edge.md
+          ! grep -q '❌' /tmp/edge.md && echo 1 > /tmp/edge_ok || echo 0 > /tmp/edge_ok
       - name: Server checks (through Systems Manager)
         run: |
           cat > /tmp/server.sh <<'EOF'
@@ -100,10 +116,13 @@ jobs:
             echo "### Public address: ${PUBLIC_URL:-not set}"
             cat /tmp/public.md 2>/dev/null || echo "not checked"
             echo ""
+            echo "### Edge-only access"
+            cat /tmp/edge.md 2>/dev/null || echo "not checked"
+            echo ""
             echo "### Server"
             echo '```'
             cat /tmp/server.out 2>/dev/null | head -80 || echo "not checked"
             echo '```'
             echo "Reading the latency lines: 'connect' is the network round trip; 401 from api.polymarket.us is expected (no key sent); 451 from api.binance.com means US IPs are blocked (TickLock never uses it)."
           } >> "$GITHUB_STEP_SUMMARY"
-          [ "$(cat /tmp/public_ok 2>/dev/null)" = "1" ] && grep -q HEALTH_OK /tmp/server.out
+          [ "$(cat /tmp/public_ok 2>/dev/null)" = "1" ] && [ "$(cat /tmp/edge_ok 2>/dev/null)" = "1" ] && grep -q HEALTH_OK /tmp/server.out

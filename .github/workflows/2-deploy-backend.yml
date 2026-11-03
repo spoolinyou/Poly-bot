@@ -30,6 +30,9 @@ concurrency:
 jobs:
   deploy:
     name: Deploy the backend
+    # A request-file push starts this button only when the repository owner made it, so a bot
+    # (e.g. 'Fix with Claude', which works on claude/* branches) can never press it.
+    if: github.event_name != 'push' || github.actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

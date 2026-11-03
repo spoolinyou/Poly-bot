@@ -15,6 +15,11 @@ log() { printf '[deploy %s] %s\n' "$(date -u +%T)" "$*"; }
 
 fetch_ref() {
   local ref="$1" token region
+  # A commit that is already here (every earlier deploy is) needs no network: rollbacks work offline.
+  if git -C "$SRC" cat-file -e "${ref}^{commit}" 2>/dev/null; then
+    git -C "$SRC" checkout --force --detach "$ref"
+    return 0
+  fi
   region="${AWS_REGION:-$(curl -fsS -H "X-aws-ec2-metadata-token: $(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')" http://169.254.169.254/latest/meta-data/placement/region)}"
   token="$(aws ssm get-parameter --region "$region" --name /ticklock/deploy/git-token --with-decryption --query Parameter.Value --output text 2>/dev/null || true)"
   if [ -n "$token" ]; then

@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "ship all dashboard endpoints, breaker fixes, migration 0004"
+  "reason": "ship rollback-offline fix and the e2e test-account tool"
 }
