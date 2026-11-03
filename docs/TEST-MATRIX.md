@@ -27,7 +27,7 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Exposure caps 5% / 8% / 10% | `test_exposure_caps_per_coin_group_and_total` | Unit |
 | Dashboard can't loosen hard limits | `test_dashboard_settings_cannot_loosen_hard_limits` (12 cases); `test_settings_cannot_exceed_hard_limits_and_revert_works` | Unit + API |
 | Spoof-like liquidity ignored | `test_spoof_like_liquidity_is_ignored_for_sizing` | Unit |
-| Dead-man switch cancels all on lost heartbeat, once, then resets | `test_dead_man_switch_cancels_all_orders_when_heartbeat_is_lost` | Unit |
+| Dead-man switch cancels all on lost heartbeat, once, then resets | `test_dead_man_switch_cancels_all_orders_when_heartbeat_is_lost`; **Safety drill** stops the real Engine (run 41668195400) | Unit + Live |
 | Kill switch: admin + fresh 2FA, replay-proof, restart manual | `test_kill_switch_needs_a_fresh_2fa_code` (API); kill-switch drill (E2E) | API + E2E |
 | Live switch refuses until every check passes | `test_live_switch_refuses_until_every_check_passes`; disabled button (E2E) | API + E2E |
 | Strategy can't jump to live; live needs the backtest gate | `test_strategy_cannot_jump_straight_to_live`; `passed_backtest_gate` check in `research/nightly.py` | API |

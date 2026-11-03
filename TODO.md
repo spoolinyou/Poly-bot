@@ -66,12 +66,12 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 12. Verification + docs
 - [x] README (beginner), docs/ARCHITECTURE.md, TEST-MATRIX.md, TEST-REPORT.md
-- [ ] Playwright E2E on the live URL (desktop + phone), API/WS tests, workflow runs
-- [ ] Safety rules proven on the live system (paper only)
+- [x] Playwright E2E on the live URL (desktop + phone), API/WS tests, workflow runs
+- [x] Safety rules proven on the live system (paper only)
 - [ ] Final report
 
 ## 13. Open (honest status)
-- [ ] Live E2E run green on the deployed fixes (WebSocket, chat) — in progress
+- [x] Live E2E run green on the deployed fixes (WebSocket, chat) (run 41667481824, 20/20)
 - [ ] NO-side order convention probe (needs venue keys on the server; preview only, never an order)
 - [ ] Any strategy passing its backtest gate (needs ≥ 300 holdout trades; data is still accumulating)
 - [ ] Owner account created (needs you: the one-time link in the '2 · Deploy backend' run summary)

@@ -15,7 +15,24 @@ Everything below was run, not assumed. Where a check could not be run, it says s
 | Frontend unit (format honesty, chat renders text not HTML, link safety) | 6 passed | local, CI, and the deploy-frontend button |
 | Deploy-script control flow (fake AWS CLI: Free-plan fallback, rollback cleanup, never deletes a stack that held data) | 7 passed | local, CI |
 | E2E local (desktop + Pixel 7, against a local API with test accounts) | 20 passed, 2 skipped (security headers come from Cloudflare, so they're checked on the live site) | local |
+| **E2E on the live site** (desktop + Pixel 7) | **20 passed, 0 failed, 0 flaky** in 44 s | run 41667481824 |
 | CI run 41633173221 | backend ✅ frontend ✅ secret scan ✅; workflow lint found shellcheck notes → fixed in d43263e | GitHub Actions |
+
+### Live E2E run 41667481824 — what it proved on the deployed system
+
+| Area | Tests |
+|---|---|
+| Sign-in through the real page: member, moderator, admin with 2FA | 3 setup tests |
+| **Kill switch drill** (paper mode): stop all trading, then restart, each confirmed with a fresh 2FA code; both actions logged | desktop |
+| Live switch can't be turned on while its checks fail | desktop |
+| Admin pages load (settings history, Setup & Ops health, logs digest) | desktop |
+| Member: live grid with the **live connection open** (after the WebSocket fix), honest performance page, account security | desktop + phone |
+| Member can't open Bot, Settings or Admin | desktop + phone |
+| Chat: post, seed phrase blocked, delete own message (tap on phone) | desktop + phone |
+| Moderator reaches moderation but not admin-only sections | desktop + phone |
+| Signed-out redirect, legal pages, manifest, security headers, anonymous API refused | desktop + phone |
+
+Test accounts were disabled and their sessions revoked after the run (`E2E_USERS_RETIRED n=6`).
 
 ## 2. Live deployment checks
 
@@ -31,6 +48,8 @@ Everything below was run, not assumed. Where a check could not be run, it says s
 | Security headers (CSP with frame-ancestors 'none', X-Frame-Options DENY, HSTS) | ✅ | E2E public spec against the live site |
 | Anonymous access refused (`/api/auth/me`, `/api/bot` → 401) | ✅ | E2E public spec against the live site |
 | Engine running, heartbeat fresh, database OK | ✅ heartbeat 20 ms | `/api/health/details` |
+| **Dead-man switch drill**: Engine stopped 20 s → watchdog reported the lost heartbeat → Engine restarted, heartbeat back, watchdog reset | ✅ DRILL_DEADMAN_OK, DRILL_RECOVERED_OK, DRILL_RESET_OK (paper mode; would cancel all orders if live) | Safety drill run 41668195400 |
+| **Kill switch drill** through the dashboard with fresh 2FA codes | ✅ | E2E run 41667481824 |
 | Clock offset (chrony, AWS Time Sync) | ✅ 0.000001 ms | health check |
 | Free memory / disk | ✅ 2.5 GB free / 21% used | health check |
 
@@ -60,7 +79,6 @@ validator rejects; rollback needed network access to re-fetch old commits.
 
 | Item | Why | What unblocks it |
 |---|---|---|
-| Live E2E run on the latest deploy | Re-running after the WebSocket and chat fixes | In progress |
 | NO-side order convention | Needs venue keys on the server (preview only, never an order) | Store the Polymarket keys, run **2 · Deploy backend** |
 | Any strategy past its backtest gate | Needs ≥ 300 holdout trades; the recorder has run for under a day | Time — nightly research checks automatically |
 | Live trading | Off by design until a strategy is eligible and you switch it on | Gates + your decision |

@@ -146,3 +146,17 @@ FIX:            accounts use `e2e.ticklock.example.com` (under IANA-reserved exa
                 Verified: local E2E run — member, moderator and admin sign in (13 passed).
 GENERALIZES TO: "reserved" test values must pass the same validation as production input —
                 check them with the real validator before building on them.
+
+## 2026-11-03 — Sent chat messages didn't appear; message actions unreachable on phones
+TRIED:          E2E chat test locally (desktop + Pixel 7).
+OBSERVED:       a posted message never showed while the live connection was down; on the
+                phone project the Delete button was never visible.
+ROOT CAUSE:     the page added messages only from live WebSocket events, ignoring the POST
+                reply (and the live connection was broken — see the WebSocket entry); the
+                actions toolbar was shown only on `:hover`, which touch screens don't have.
+FIX:            the reply is added at once (de-duplicated by id when the live event arrives);
+                edits and deletes update locally; each message is focusable, so a tap shows
+                its actions (`focus-within`). Verified: live E2E run 41667481824 — chat test
+                passes on desktop and phone.
+GENERALIZES TO: never rely on a push channel for the sender's own write; hover-only UI is
+                invisible on phones — test the phone layout, not just its width.
