@@ -1,5 +1,5 @@
 {
   "ref": "",
   "aws_plan": "auto",
-  "reason": "retry: AWS Free plan refuses t3.medium; fall back to c7i-flex.large"
+  "reason": "retry install: SSM runs scripts with sh; now wrapped to run under bash"
 }
