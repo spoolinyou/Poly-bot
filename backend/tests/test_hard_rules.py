@@ -322,3 +322,33 @@ def test_gates_need_samples_and_time() -> None:
     assert hard_rules.GATE_PAPER_MIN_TRADES >= 300
     assert hard_rules.GATE_LIVE_MIN_PAPER_TRADES >= 200 and hard_rules.GATE_LIVE_MIN_PAPER_DAYS >= 14
     assert hard_rules.LIVE_RAMP_FRACTION == Decimal("0.25")
+
+
+# ---------------------------------------------------------------- NO-side probe never places orders
+class _PreviewOnlyClient:
+    """Records calls; create_order must never be reached by the probe."""
+
+    def __init__(self, preview: dict[str, Any]) -> None:
+        self.preview, self.calls = preview, []
+
+    async def preview_order(self, req: OrderRequest, min_qty: Decimal = Decimal("0.01")) -> dict[str, Any]:
+        self.calls.append(("preview", req.intent, req.price))
+        return self.preview
+
+    async def create_order(self, *a: Any, **k: Any) -> dict[str, Any]:   # pragma: no cover - must not run
+        raise AssertionError("the probe placed an order")
+
+
+@pytest.mark.parametrize(("echo", "expected"), [
+    ({"order": {"cumQuantity": "1", "avgPx": {"value": "0.55"}}}, "yes_terms"),    # would trade now
+    ({"order": {"price": {"value": "0.65"}, "cumQuantity": "0"}}, "no_terms"),      # echoed as 1 − 0.35
+    ({"order": {"price": {"value": "0.35"}, "cumQuantity": "0"}}, "unknown"),       # can't tell
+])
+async def test_no_side_probe_only_previews_and_reads_the_echo(echo: dict[str, Any], expected: str) -> None:
+    from ticklock.execution.brokers import LiveBroker
+    client = _PreviewOnlyClient(echo)
+    broker = LiveBroker(client)  # type: ignore[arg-type]
+    res = await broker.probe_no_side_convention("btc-test", Decimal("0.55"))
+    assert res["result"] == expected
+    assert client.calls == [("preview", "ORDER_INTENT_BUY_SHORT", Decimal("0.35"))]   # bid − 20¢, 1 contract, preview only
+    assert broker.no_side_convention == (expected if expected != "unknown" else "unknown")

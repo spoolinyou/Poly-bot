@@ -1,8 +1,9 @@
 # Test report
 
 Date: 2026-11-03 · Live system: https://ticklock.z2jc2n7trs.workers.dev · Server
-`i-02ea801d5089560da` (c7i-flex.large, us-east-1) · Mode: **paper only** (Live switch off,
-no venue keys on the server yet).
+`i-02ea801d5089560da` (c7i-flex.large, us-east-1) · Mode: **paper only** (Live switch off).
+Your Polymarket US keys are on the server (saved and checked at intake, synced on every deploy); they're
+used only for read-only balance checks and the preview-only NO-side probe.
 
 Everything below was run, not assumed. Where a check could not be run, it says so.
 
@@ -79,7 +80,7 @@ validator rejects; rollback needed network access to re-fetch old commits.
 
 | Item | Why | What unblocks it |
 |---|---|---|
-| NO-side order convention | Needs venue keys on the server (preview only, never an order) | Store the Polymarket keys, run **2 · Deploy backend** |
+| NO-side order format | The preview probe existed but was never called (found while writing this report); now wired into the Engine — preview only, never an order | Runs within minutes of this deploy; result shows on Bot → *NO-side order format* and in the logs |
 | Any strategy past its backtest gate | Needs ≥ 300 holdout trades; the recorder has run for under a day | Time — nightly research checks automatically |
 | Live trading | Off by design until a strategy is eligible and you switch it on | Gates + your decision |
 | Email delivery, Stripe, AI buttons with a key | Those secrets were skipped at intake | Add the secrets (README to-do list) |

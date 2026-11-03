@@ -160,3 +160,18 @@ FIX:            the reply is added at once (de-duplicated by id when the live ev
                 passes on desktop and phone.
 GENERALIZES TO: never rely on a push channel for the sender's own write; hover-only UI is
                 invisible on phones — test the phone layout, not just its width.
+
+## 2026-11-03 — The NO-side order-format probe was never run
+TRIED:          writing the final test report: checked what blocks the Live switch.
+OBSERVED:       `LiveBroker.probe_no_side_convention` existed and the Live-switch checklist
+                required its answer, but nothing called it, so the answer stayed "unknown"
+                forever (fail-safe: live trading could never be switched on) while the Bot page
+                said the check "runs automatically".
+ROOT CAUSE:     the probe was written with the broker but never scheduled in the Engine.
+FIX:            Engine task `_probe_convention` (every 60 s, ≤ 1 attempt per 10 min) previews a
+                1-contract NO order on a recognized open market, stores the answer in
+                control_state, re-checks daily and blocks NO orders again if the venue's reading
+                changes. Test `test_no_side_probe_only_previews_and_reads_the_echo` proves it only
+                calls preview and reads the echo correctly.
+GENERALIZES TO: a safety check that gates something must be scheduled and visible — grep for
+                callers of every gate's input, not just its definition.

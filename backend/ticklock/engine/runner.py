@@ -183,6 +183,8 @@ class Engine:
         self._latches_saved: dict[str, Any] = {}
         self._breaker_reset_applied = 0
         self._last_series_sec = 0
+        self._probe_at_ms = 0          # last conclusive NO-side probe
+        self._probe_tried_ms = 0       # last attempt (at most one per 10 minutes)
         self.started_ms = now_ms()
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
@@ -206,7 +208,7 @@ class Engine:
                  self._loop(self._discover, 20.0), self._loop(self._heartbeat, 1.0),
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
-                 self._loop(self._reload_control, 5.0), self._commands()]
+                 self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands()]
         self._tasks = [asyncio.create_task(c) for c in coros]
         await self._stop.wait()
         for t in self._tasks:
@@ -284,6 +286,10 @@ class Engine:
             self._latches_saved = br
             reset = await get_control(s, "breakers_reset", {})
             self._breaker_reset_applied = int(reset.get("at_ms") or 0)
+            conv = await get_control(s, "no_side_convention", {})
+            if conv.get("value") in ("yes_terms", "no_terms"):
+                self.live.no_side_convention = conv["value"]
+                self._probe_at_ms = int(conv.get("at_ms") or 0)
 
     async def _reload_control(self) -> None:
         async with session_scope() as s:
@@ -311,6 +317,46 @@ class Engine:
                 self.strategy_stage[sid] = st
         if cal.get("points") and cal.get("version") != getattr(self.calibrator, "version", None):
             self.calibrator = Calibrator.from_points(cal["points"], version=cal.get("version"))
+
+    async def _probe_convention(self) -> None:
+        """Learn how the venue reads a NO order's price with an order *preview* (validated by the
+        venue, never placed — LiveBroker.probe_no_side_convention). Live NO orders stay blocked
+        until this is known. Re-checked daily; a changed answer blocks NO orders again."""
+        if self.signer is None:
+            return
+        now = now_ms()
+        known = self.live.no_side_convention in ("yes_terms", "no_terms")
+        if (known and now - self._probe_at_ms < 24 * 3600_000) or now - self._probe_tried_ms < 600_000:
+            return
+        ctx = next((c for c in self.markets.values()
+                    if not c.graded and c.book is not None and c.book.best_bid is not None
+                    and c.book.best_bid >= Decimal("0.25") and c.spec.status == RuleStatus.RECOGNIZED
+                    and c.market.window_start_ms <= now < c.market.window_end_ms - 60_000), None)
+        if ctx is None or ctx.book is None or ctx.book.best_bid is None:
+            return
+        self._probe_tried_ms = now
+        before = self.live.no_side_convention
+        res = await self.live.probe_no_side_convention(ctx.slug, ctx.book.best_bid)
+        result = str(res.get("result"))
+        if result not in ("yes_terms", "no_terms"):
+            await events.emit("ORDER", "WARN", f"NO-side order format probe inconclusive ({result})", data=res,
+                              fault=False, fix="Retries every 10 minutes; live NO orders stay blocked meanwhile.")
+            return
+        self._probe_at_ms = now
+        if known and result != before:
+            # The venue's reading changed: block NO orders until a human looks.
+            self.live.no_side_convention = "unknown"
+            await events.emit("RISK", "CRITICAL", "NO-side order format changed at the venue: live NO orders blocked",
+                              data={"before": before, **res},
+                              fix="Check the venue's order docs, then clear control 'no_side_convention'.")
+            async with session_scope() as s:
+                await set_control(s, "no_side_convention", {"value": "unknown", "at_ms": now, "detail": res}, "bot")
+            return
+        async with session_scope() as s:
+            await set_control(s, "no_side_convention", {"value": result, "at_ms": now, "detail": res}, "bot")
+        if not known:
+            await events.emit("ORDER", "INFO", f"NO-side order format confirmed by preview: {result}",
+                              data=res, fault=False)
 
     async def _kill(self, by: str, reason: str) -> None:
         self.client.enable_trading(False)

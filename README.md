@@ -12,6 +12,8 @@ with sample sizes and confidence intervals), and a chat with built-in scam prote
 > **Status:** running on paper. The dashboard is live at
 > **https://ticklock.z2jc2n7trs.workers.dev**. Live trading is **off** and can't turn on until a
 > strategy earns it (see [How a strategy reaches real money](#how-a-strategy-reaches-real-money)).
+> Your Polymarket US keys are on the server, used only to read the balance and to *preview*
+> (never place) one order format check.
 
 ---
 
