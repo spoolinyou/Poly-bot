@@ -8,7 +8,7 @@ import { useApi } from "../lib/hooks";
 import { live } from "../lib/ws";
 
 type Author = { id: number; name: string; role: string; staff_badge: boolean };
-type Msg = {
+export type Msg = {
   id: number; channel: string; user: Author; body: string; created_at: string; edited_at: string | null; deleted: boolean;
   reply_to: { id: number; user: string; body: string } | null; reactions: { emoji: string; count: number; me: boolean }[];
   pinned: boolean; attachments: { id: string; url: string; w: number; h: number }[]; links: { url: string; safe: boolean }[];
@@ -20,7 +20,7 @@ const EMOJI = ["👍", "🔥", "🎯", "😂", "👀", "❤️"];
 const URL_RE = /(https?:\/\/[^\s<>"')]+)/g;
 
 /** Text → React nodes. Never injects HTML: links and mentions are built as elements. */
-function Body({ m, me }: { m: Msg; me: string }) {
+export function Body({ m, me }: { m: Msg; me: string }) {
   const safe = new Map(m.links.map((l) => [l.url, l.safe]));
   const parts: ReactNode[] = [];
   m.body.split(URL_RE).forEach((chunk, i) => {
