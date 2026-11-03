@@ -2,7 +2,8 @@ name: CI
 
 # Every pull request and every push to main or a claude/* branch: lint, types, tests
 # (with real TimescaleDB and Redis), frontend build, workflow lint, template lint,
-# installer idempotency in a clean Ubuntu container, and secret scanning.
+# installer idempotency in a clean Ubuntu container, an offline compose smoke test on
+# recorded venue data (VENUE_MODE=fixtures), and secret scanning.
 
 on:
   pull_request:
@@ -109,6 +110,17 @@ jobs:
             set -e; cp -r /src /opt/repo; cd /opt/repo
             bash infra/install.sh --container-test | tail -3
             bash infra/install.sh --container-test | tail -3'
+
+  compose-smoke:
+    name: Compose smoke (whole stack offline on recorded venue data)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: docker compose up with VENUE_MODE=fixtures on an internal-only network
+        run: bash infra/tests/compose_smoke.sh
 
   secrets:
     name: Secret scan (gitleaks)

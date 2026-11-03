@@ -272,9 +272,12 @@ class VenueClient:
         return result
 
     async def preview_order(self, req: OrderRequest, min_qty: Decimal = Decimal("0.01")) -> dict[str, Any]:
-        """Validates an order with the exchange without placing it."""
+        """Validates an order with the exchange without placing it. Unlike POST /v1/orders (flat body),
+        the preview body wraps the order: {"request": CreateOrderRequest} (docs: Preview Order,
+        checked 2026-11-03; a flat body answers HTTP 400 "Request is required")."""
         validate_order(req, min_qty)
-        result: dict[str, Any] = await self._request("POST", "/v1/order/preview", signed=True, json=req.body())
+        result: dict[str, Any] = await self._request("POST", "/v1/order/preview", signed=True,
+                                                     json={"request": req.body()})
         return result
 
     # ------------------------------------------------------------ signed: order entry
@@ -295,3 +298,13 @@ class VenueClient:
         result: dict[str, Any] = await self._request("POST", "/v1/orders/open/cancel", signed=True,
                                                      json={"slugs": slugs or []})
         return result
+
+
+def make_client(settings: Any, signer: VenueSigner | None = None) -> VenueClient:
+    """The one way services build a venue client. VENUE_MODE=fixtures replays recorded public
+    responses offline and always drops the signer, so nothing can be signed in that mode."""
+    if settings.venue_mode == "fixtures":
+        from ticklock.venue.fixtures import FixtureVenue
+        fx = FixtureVenue(settings.venue_fixtures_dir or None)
+        return VenueClient(settings.venue_gateway_base, settings.venue_api_base, None, transport=fx.transport())
+    return VenueClient(settings.venue_gateway_base, settings.venue_api_base, signer)

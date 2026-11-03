@@ -1,0 +1,22 @@
+# Offline overlay: the whole stack on recorded venue responses, with no internet access.
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.fixtures.yml up
+# Used by infra/tests/compose_smoke.sh (CI). Never used on the server.
+x-fixtures: &fixtures
+  environment:
+    VENUE_MODE: fixtures
+    VENUE_FIXTURES_DIR: /fixtures/venue
+  volumes:
+    - ../backend/tests/fixtures/venue:/fixtures/venue:ro
+
+services:
+  migrate: *fixtures
+  engine: *fixtures
+  watchdog: *fixtures
+  research: *fixtures
+  api:
+    <<: *fixtures
+    ports: !reset []        # reached with `docker compose exec api curl ...`
+
+networks:
+  default:
+    internal: true          # no route to the internet: proves the stack runs offline

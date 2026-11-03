@@ -62,7 +62,7 @@ from ticklock.store import current_settings, get_control, set_control, upsert_ma
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
-from ticklock.venue.client import VenueClient, VenueError
+from ticklock.venue.client import VenueError, make_client
 from ticklock.venue.fees import DEFAULT_TAKER_THETA
 from ticklock.venue.models import Book, IndexPoint, Trade, UpDownMarket
 from ticklock.venue.rules import RuleSpec, RuleStatus, parse_rules
@@ -151,7 +151,7 @@ class Engine:
             events.register_secret_values(self.s.polymarket_key_id.get_secret_value(),
                                           self.s.polymarket_secret_key.get_secret_value())
         self.signer = signer
-        self.client = VenueClient(self.s.venue_gateway_base, self.s.venue_api_base, signer)
+        self.client = make_client(self.s, signer)
         self.history = IndexHistory()
         self.vols: dict[str, IndexVol] = defaultdict(IndexVol.default)
         self.raw: dict[str, RawIndexEstimator] = defaultdict(RawIndexEstimator)
@@ -196,7 +196,8 @@ class Engine:
     # ================================================================== lifecycle
     async def run(self) -> None:
         await self._load_state()
-        exchanges = [e for e in self.runtime.spot_exchanges]
+        # Fixtures mode is offline: no spot-exchange connections.
+        exchanges = [] if self.s.venue_mode == "fixtures" else [e for e in self.runtime.spot_exchanges]
         self.spot = SpotFeeds(exchanges, ["btc", "eth", "sol", "xrp"])
         await events.emit("SYSTEM", "INFO", f"{self.s.engine_name} starting in paper mode"
                           + (" (live switch ON)" if self.live_enabled else ""),
@@ -967,7 +968,8 @@ class Engine:
                 if not c.graded and c.market.window_start_ms - 120_000 <= at <= c.market.window_end_ms + 5000]
         rows.sort(key=lambda r: (r["asset"] != "btc", r["asset"], r["window_end_ms"] - r["window_start_ms"]))
         await self.bus.publish("grid", {"ts": at, "markets": rows}, key=KEY_GRID)
-        for c in self.markets.values():
+        # Snapshot: discovery can add markets while this loop awaits the bus.
+        for c in list(self.markets.values()):
             if c.graded or c.book is None:
                 continue
             detail = {"slug": c.slug, "ts": at,

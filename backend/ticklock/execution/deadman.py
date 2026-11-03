@@ -17,7 +17,7 @@ from ticklock.engine.live import KEY_HEARTBEAT
 from ticklock.settings import get_settings
 from ticklock.timeutil import now_ms
 from ticklock.venue.auth import VenueSigner
-from ticklock.venue.client import VenueClient, VenueError
+from ticklock.venue.client import VenueClient, VenueError, make_client
 
 log = logging.getLogger("ticklock.deadman")
 
@@ -84,8 +84,8 @@ async def main() -> None:
     s = get_settings()
     client = None
     if s.has_venue_keys and s.polymarket_key_id and s.polymarket_secret_key:
-        client = VenueClient(s.venue_gateway_base, s.venue_api_base,
-                             VenueSigner(s.polymarket_key_id.get_secret_value(), s.polymarket_secret_key.get_secret_value()))
+        client = make_client(s, VenueSigner(s.polymarket_key_id.get_secret_value(),
+                                            s.polymarket_secret_key.get_secret_value()))
         events.register_secret_values(s.polymarket_key_id.get_secret_value(), s.polymarket_secret_key.get_secret_value())
     from ticklock.api.state import db_event_sink
     events.register_sink(db_event_sink)

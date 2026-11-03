@@ -72,9 +72,10 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 13. Open (honest status)
 - [x] Live E2E run green on the deployed fixes (WebSocket, chat) (run 41667481824, 20/20)
-- [ ] NO-side order convention probe (needs venue keys on the server; preview only, never an order)
+- [ ] NO-side order convention probe — runs on the server; first runs got HTTP 400 (preview body must be
+      wrapped in `request`); fixed 2026-11-03, waiting for a conclusive result in `5 · Health check`
 - [ ] Any strategy passing its backtest gate (needs ≥ 300 holdout trades; data is still accumulating)
 - [ ] Owner account created (needs you: the one-time link in the '2 · Deploy backend' run summary)
-- [ ] Merge to main so the buttons appear under Actions → Run workflow
-- [ ] Compose smoke test on recorded fixtures (`VENUE_MODE=fixtures` is a setting but not built yet)
+- [x] Merge to main so the buttons appear under Actions → Run workflow (PR #2)
+- [x] Compose smoke test on recorded fixtures (`VENUE_MODE=fixtures`, CI job `compose-smoke`)
 

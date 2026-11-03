@@ -45,6 +45,10 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Fees: exact formula, banker's rounding, schedule examples | `test_venue_basics.py` | Unit |
 | Fair value phases and the final-minute variance | `test_fairvalue.py` | Unit |
 | Market parsing, books, index series from recorded responses | `test_venue_basics.py` (fixtures in `tests/fixtures/venue/`) | Unit |
+| Offline venue (`VENUE_MODE=fixtures`): recorded data only, signed host refused, never signs | `test_venue_fixtures.py`, `test_hard_rules.py::test_fixtures_mode_never_signs_even_with_keys_present` | Unit |
+| Preview body wrapped in `request`, create body flat | `test_hard_rules.py::test_preview_wraps_the_order_and_create_sends_it_flat` | Unit |
+| Engine publish loop survives markets added mid-iteration | `test_engine_publish.py` | Unit |
+| Whole stack offline: services up, heartbeat, discovery, stale-feed halt, no orders, no internet | `infra/tests/compose_smoke.sh` (CI `compose-smoke`) | Integration |
 
 ## Accounts, roles, security
 

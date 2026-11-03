@@ -18,9 +18,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ticklock.db import models as m
 from ticklock.db.session import session_scope
+from ticklock.settings import get_settings
 from ticklock.store import upsert_market
 from ticklock.timeutil import from_ms, now_ms
-from ticklock.venue.client import VenueClient, VenueError
+from ticklock.venue.client import VenueClient, VenueError, make_client
 from ticklock.venue.models import UpDownMarket
 from ticklock.venue.rules import parse_rules
 
@@ -123,7 +124,7 @@ async def backfill_price_points(client: VenueClient, max_markets: int = 3000, ma
 
 async def run_backfill(client: VenueClient | None = None, quick: bool = False) -> dict[str, int]:
     own = client is None
-    client = client or VenueClient()
+    client = client or make_client(get_settings())
     try:
         mk = await backfill_markets(client, days=7 if quick else 40)
         idx = await backfill_index_minutes(client, ["btc", "eth", "sol", "xrp"], days=7 if quick else 40)

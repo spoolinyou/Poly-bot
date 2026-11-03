@@ -80,6 +80,23 @@ def test_venue_client_refuses_unknown_hosts() -> None:
         VenueClient(api_base="https://api.polymarket.example")
 
 
+def test_fixtures_mode_never_signs_even_with_keys_present() -> None:
+    import asyncio
+
+    from ticklock.settings import Settings
+    from ticklock.venue.client import make_client
+    s = Settings(VENUE_MODE="fixtures", POLYMARKET_KEY_ID="key-id", POLYMARKET_SECRET_KEY=TEST_KEY)
+    assert not s.has_venue_keys
+    c = make_client(s, VenueSigner("key-id", TEST_KEY))
+    assert not c.has_keys
+    c.enable_trading(True)
+    assert not c.trading_enabled
+    with pytest.raises(VenueError, match="no API key"):
+        asyncio.run(c.preview_order(order()))
+    with pytest.raises(OrderRefused):
+        asyncio.run(c.create_order(order()))
+
+
 def test_signer_refuses_query_strings() -> None:
     with pytest.raises(ValueError):
         VenueSigner("key-id", TEST_KEY).headers("GET", "/v1/orders/open?limit=5")
@@ -103,6 +120,23 @@ def test_orders_are_limit_orders_with_a_max_price() -> None:
 def test_invalid_orders_are_refused_before_any_network_call(kw: dict[str, Any]) -> None:
     with pytest.raises(OrderRefused):
         validate_order(order(**kw))
+
+
+def test_preview_wraps_the_order_and_create_sends_it_flat() -> None:
+    """Venue docs (2026-11-03): POST /v1/order/preview takes {"request": order}; POST /v1/orders is flat.
+    The live probe got HTTP 400 "Request is required" while preview sent the flat body."""
+    import asyncio
+    import json as _json
+    sent: list[httpx.Request] = []
+    c = VenueClient(signer=VenueSigner("key-id", TEST_KEY),
+                    transport=httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, json={})))
+    asyncio.run(c.preview_order(order()))
+    c.enable_trading(True)
+    asyncio.run(c.create_order(order()))
+    preview, create = (_json.loads(r.content) for r in sent)
+    assert sent[0].url.path == "/v1/order/preview" and set(preview) == {"request"}
+    assert preview["request"] == order().body()
+    assert sent[1].url.path == "/v1/orders" and create == order().body()
 
 
 def test_order_entry_disabled_until_the_live_broker_enables_it() -> None:

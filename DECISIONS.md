@@ -172,3 +172,23 @@ All are on the README to-do list.
 ## D23 — Failed sign-ins are committed before refusing
 - The request transaction rolls back on errors; the failure counter and lockout are
   committed first (found by the lockout test — docs/failures.md).
+
+## D24 — Offline venue mode (`VENUE_MODE=fixtures`)
+- Recorded public responses (`backend/tests/fixtures/venue/`) are served through an httpx
+  mock transport; the image doesn't ship them — `infra/docker-compose.fixtures.yml` mounts
+  them read-only. Only the public gateway is answered; the signed host gets 403, writes 405.
+- In fixtures mode `has_venue_keys` is false and `make_client` drops any signer, so nothing
+  can be signed even if keys are present (hard-rule test). Spot-exchange feeds are off.
+- Recorded settlements are never copied to other markets (only the recorded slug settles).
+- The smoke test runs on a compose network with `internal: true`, so "offline" is proved
+  (the test also checks the venue is unreachable from inside). Recorded index prices are old,
+  so the stale-feed rule halts those markets — the smoke test asserts that halt.
+- Alternative considered: shifting recorded timestamps to "now" so paper trading runs. Rejected
+  for now: it fabricates live-looking data and would exercise strategy paths on fake prices.
+- All services build their venue client through `venue.client.make_client` (one switch).
+
+## D25 — Health check reads engine state read-only
+- `5 · Health check` runs read-only `psql` queries over SSM: the NO-side probe result, its
+  last events (with the venue's error text) and the latest ERROR/CRITICAL events, so a build
+  session can verify the live Engine without a dashboard login. Events are redacted when
+  written (`redact.py`), so the run log carries no secrets.

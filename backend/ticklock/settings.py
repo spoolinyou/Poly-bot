@@ -9,6 +9,7 @@ see ticklock.config_schema — so they can be versioned and reverted.
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,7 +35,8 @@ class Settings(BaseSettings):
     venue_api_base: str = Field("https://api.polymarket.us", alias="VENUE_API_BASE")
     venue_gateway_base: str = Field("https://gateway.polymarket.us", alias="VENUE_GATEWAY_BASE")
     # "fixtures" replays recorded responses (tests, offline smoke); "live" talks to the venue.
-    venue_mode: str = Field("live", alias="VENUE_MODE")
+    venue_mode: Literal["live", "fixtures"] = Field("live", alias="VENUE_MODE")
+    venue_fixtures_dir: str = Field("", alias="VENUE_FIXTURES_DIR")   # default: tests/fixtures/venue
     paper_bankroll_usd: float = Field(1000.0, alias="PAPER_BANKROLL_USD")
 
     # Edge / origin protection (see DECISIONS D6)
@@ -65,6 +67,8 @@ class Settings(BaseSettings):
 
     @property
     def has_venue_keys(self) -> bool:
+        if self.venue_mode == "fixtures":
+            return False            # fixtures mode never signs anything, even if keys are present
         return bool(self.polymarket_key_id and self.polymarket_secret_key
                     and self.polymarket_key_id.get_secret_value()
                     and self.polymarket_secret_key.get_secret_value())
