@@ -175,3 +175,42 @@ FIX:            Engine task `_probe_convention` (every 60 s, ≤ 1 attempt per 1
                 calls preview and reads the echo correctly.
 GENERALIZES TO: a safety check that gates something must be scheduled and visible — grep for
                 callers of every gate's input, not just its definition.
+
+## 2026-11-03 — NO-side probe answered HTTP 400 "Request is required" every 10 minutes
+TRIED:          the Engine's preview-only probe on the live server (deploy 41669216092).
+OBSERVED:       `5 · Health check` (new read-only engine-state section) showed every attempt
+                "inconclusive (error)": `HTTP 400 {"code":3,"message":"Request is required"}`.
+ROOT CAUSE:     `POST /v1/order/preview` takes the order wrapped as `{"request": {...}}`, unlike
+                `POST /v1/orders`, which is flat (venue docs, Preview Order / Create Order). The
+                client sent the flat body to both.
+FIX:            preview wraps the body; create stays flat; test
+                `test_preview_wraps_the_order_and_create_sends_it_flat`. Verified: deploy
+                41676963142, then health check 41677893328 — probe concluded at 16:44 UTC.
+GENERALIZES TO: sibling endpoints of one API can differ in envelope — read each endpoint's
+                schema; a gate that only ever errors must surface its error text somewhere visible.
+
+## 2026-11-03 — Probe decided "yes_terms" from a zero average price
+TRIED:          reviewed the first conclusive probe result before trusting it.
+OBSERVED:       echo `side SELL, price 0.57 (= sent), cumQuantity 0, avgPx "0.0000"`; the code took
+                `avgPx is not None` as "would trade now", so the answer came from a default field.
+ROOT CAUSE:     a preview always echoes avgPx ("0.0000" when nothing matched); the classifier
+                treated presence as a fill. The right evidence (SELL at X on the YES book) was
+                present but unused, and the price-only case was mis-weighted.
+FIX:            a fill needs cum > 0 and avgPx > 0; YES terms = SELL echoed at X; NO terms = echo at
+                1 − X; X = 0.50 is undecidable; anything else stays unknown. Tests cover the live
+                echo shape and the zero-avgPx case (fails on the old code). The stored live answer
+                (yes_terms) is the same under the fixed logic.
+GENERALIZES TO: a gate's conclusion must rest on a field that can only take that value for that
+                reason — check every "is not None" against the API's defaults.
+
+## 2026-11-03 — Engine task _publish crashed: "dictionary changed size during iteration"
+TRIED:          read the latest ERROR events through the health check.
+OBSERVED:       8 crashes in 24 h on the live server (the loop retried, so the dashboard only
+                missed a publish).
+ROOT CAUSE:     `_publish` iterated `self.markets.values()` and awaited the Redis publish inside
+                the loop; the discovery task added markets during those awaits.
+FIX:            iterate a snapshot (`list(...)`); a scan found no other loop over Engine state that
+                awaits inside. `tests/test_engine_publish.py` adds markets during the publish and
+                reproduces the exact RuntimeError without the fix.
+GENERALIZES TO: in asyncio, any `await` inside a loop over shared state is a yield point — loop
+                over a copy.

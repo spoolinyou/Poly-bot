@@ -375,8 +375,13 @@ class _PreviewOnlyClient:
 
 @pytest.mark.parametrize(("echo", "expected"), [
     ({"order": {"cumQuantity": "1", "avgPx": {"value": "0.55"}}}, "yes_terms"),    # would trade now
+    ({"order": {"side": "ORDER_SIDE_SELL", "price": {"value": "0.35"}, "cumQuantity": "0",
+                "avgPx": {"value": "0.0000"}}}, "yes_terms"),                       # live echo shape 2026-11-03
     ({"order": {"price": {"value": "0.65"}, "cumQuantity": "0"}}, "no_terms"),      # echoed as 1 − 0.35
-    ({"order": {"price": {"value": "0.35"}, "cumQuantity": "0"}}, "unknown"),       # can't tell
+    ({"order": {"price": {"value": "0.35"}, "cumQuantity": "0"}}, "unknown"),       # price only, no side: can't tell
+    ({"order": {"side": "ORDER_SIDE_BUY", "price": {"value": "0.35"}, "cumQuantity": "0",
+                "avgPx": {"value": "0.0000"}}}, "unknown"),                         # zero avgPx is not a fill
+    ({"order": {"side": "ORDER_SIDE_SELL", "price": {"value": "0.40"}}}, "unknown"),  # neither reading
 ])
 async def test_no_side_probe_only_previews_and_reads_the_echo(echo: dict[str, Any], expected: str) -> None:
     from ticklock.execution.brokers import LiveBroker

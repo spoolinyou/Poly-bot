@@ -76,11 +76,20 @@ WebSocket connection crashed** (no live updates); own chat messages didn't show 
 connection was down; chat actions unreachable on phones; E2E accounts on a domain the email
 validator rejects; rollback needed network access to re-fetch old commits.
 
+Found after the merge (health check reading engine state, 2026-11-03): the NO-side probe's
+preview body was missing its `request` wrapper (HTTP 400 every 10 min); the probe's classifier
+read a zero average price as a fill; the Engine's publish loop crashed when discovery added
+markets mid-loop. All fixed with regression tests. **NO-side order format: YES terms**, confirmed
+by a live preview (never placed) at 16:44 UTC — health check 41677893328.
+
+Offline compose smoke test (CI job `compose-smoke`, first green in run 41676002303): the whole
+stack on recorded venue data with no internet — services up, heartbeat after a soak, 16 markets
+discovered, stale recorded index data halts trading, zero orders.
+
 ## 4. Not verified yet (and why)
 
 | Item | Why | What unblocks it |
 |---|---|---|
-| NO-side order format | The preview probe existed but was never called (found while writing this report); now wired into the Engine — preview only, never an order | Runs within minutes of this deploy; result shows on Bot → *NO-side order format* and in the logs |
 | Any strategy past its backtest gate | Needs ≥ 300 holdout trades; the recorder has run for under a day | Time — nightly research checks automatically |
 | Live trading | Off by design until a strategy is eligible and you switch it on | Gates + your decision |
 | Email delivery, Stripe, AI buttons with a key | Those secrets were skipped at intake | Add the secrets (README to-do list) |

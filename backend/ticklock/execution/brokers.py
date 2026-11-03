@@ -128,10 +128,13 @@ class LiveBroker:
         return FillReport(qty, avg_side, fee, [(avg_side or Decimal(0), qty)], status, oid)
 
     async def probe_no_side_convention(self, slug: str, best_bid: Decimal) -> dict[str, Any]:
-        """Preview (never places) a 1-contract NO order whose two readings differ, and record what
-        the venue echoes. Price X = best YES bid − 20¢:
-          YES terms → 'sell YES at ≥ X' would trade now (X is below the bid);
-          NO terms  → 'buy NO at ≤ X' = sell YES at ≥ 1 − X, far above the bid, would rest."""
+        """Preview (never places) a 1-contract NO order at X = best YES bid − 20¢ and read how the
+        venue echoes it on the single YES-side book:
+          YES terms → echoed as SELL (YES) at X — or, if a preview ever reports a match, a real fill
+          NO terms  → echoed at 1 − X (the venue converted our NO price to YES terms)
+        Anything else stays 'unknown' (live NO orders blocked). A preview echoes avgPx "0.0000" and
+        cumQuantity 0 for an order that hasn't matched, so a zero avgPx is not evidence of a fill
+        (live probe 2026-11-03: side SELL, price = X, avgPx 0.0000, cum 0)."""
         x = max(Decimal("0.01"), (best_bid - Decimal("0.20")).quantize(Decimal("0.01")))
         req = OrderRequest(slug, "ORDER_INTENT_BUY_SHORT", x, Decimal("1"))
         try:
@@ -142,10 +145,14 @@ class LiveBroker:
         echo_side, echo_px = order.get("side"), (order.get("price") or {}).get("value")
         cum = Decimal(str(order.get("cumQuantity") or 0))
         avg = (order.get("avgPx") or {}).get("value")
+        filled = cum > 0 and avg is not None and Decimal(str(avg)) > 0
+        px = Decimal(str(echo_px)) if echo_px is not None else None
         result = "unknown"
-        if cum > 0 or avg is not None:
-            result = "yes_terms"           # would trade immediately → price read as YES
-        elif echo_px is not None and Decimal(str(echo_px)) == Decimal(1) - x:
+        if x == Decimal(1) - x:
+            result = "unknown"             # X = 0.50 can't tell the two readings apart
+        elif filled or (px == x and echo_side == "ORDER_SIDE_SELL"):
+            result = "yes_terms"           # the YES-book order is SELL at our price
+        elif px == Decimal(1) - x:
             result = "no_terms"            # venue converted our NO price to YES terms
         self.no_side_convention = result if result != "unknown" else self.no_side_convention
         return {"result": result, "probe_price": str(x), "echo_side": echo_side, "echo_price": echo_px,

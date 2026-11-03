@@ -72,8 +72,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 13. Open (honest status)
 - [x] Live E2E run green on the deployed fixes (WebSocket, chat) (run 41667481824, 20/20)
-- [ ] NO-side order convention probe — runs on the server; first runs got HTTP 400 (preview body must be
-      wrapped in `request`); fixed 2026-11-03, waiting for a conclusive result in `5 · Health check`
+- [x] NO-side order convention probe — YES terms, confirmed by live preview 2026-11-03 (health check 41677893328)
 - [ ] Any strategy passing its backtest gate (needs ≥ 300 holdout trades; data is still accumulating)
 - [ ] Owner account created (needs you: the one-time link in the '2 · Deploy backend' run summary)
 - [x] Merge to main so the buttons appear under Actions → Run workflow (PR #2)
