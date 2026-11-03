@@ -62,3 +62,41 @@ FIX:            description without parentheses (cfn-lint E3031 flags it); the d
                 rolled-back first creation. Verified: run 41493526007 created DailySnapshots.
 GENERALIZES TO: AWS resource names and descriptions have per-service character sets —
                 run cfn-lint before deploying; always surface stack events on failure.
+
+## 2026-11-03 — EC2 refused t3.medium: "not eligible for Free Tier"
+TRIED:          create the stack with InstanceType=t3.medium (run 41493526007).
+OBSERVED:       Instance CREATE_FAILED: "The specified instance type is not eligible for
+                Free Tier. For a list of Free Tier instance types, run 'describe-instance-types'
+                with the filter 'free-tier-eligible=true'."
+ROOT CAUSE:     the AWS account is on AWS's Free plan, which only launches
+                free-tier-eligible instance types; t3.medium isn't one.
+FIX:            the deploy script learns the plan from that refusal, stores it in SSM and
+                uses FREE_PLAN_INSTANCE_TYPE=c7i-flex.large (2 vCPU / 4 GB). CPU-credit
+                settings are now conditional on T-family types. Verified: run 41626522847
+                created i-02ea801d5089560da as c7i-flex.large.
+GENERALIZES TO: account-level restrictions surface as resource errors — read the real
+                failure event, then make the fallback automatic and remembered.
+
+## 2026-11-03 — Install died on line 1: "set: Illegal option -o pipefail"
+TRIED:          send the bash install script through SSM AWS-RunShellScript (run 41626522847).
+OBSERVED:       `_script.sh: 1: set: Illegal option -o pipefail`, exit status 2.
+ROOT CAUSE:     AWS-RunShellScript writes the commands into a file and runs it with
+                /bin/sh, which is dash on Ubuntu; dash doesn't support `pipefail`.
+FIX:            ssm_run.sh sends the script base64-encoded and runs it with bash; full
+                output goes to a root-only log, SSM returns the last 150 lines (SSM truncates
+                output at 24,000 characters, which would hide the result markers).
+                Verified: run 41627479750 ran the whole install under bash.
+GENERALIZES TO: "shell script" runners rarely mean bash — invoke the interpreter explicitly.
+
+## 2026-11-03 — Migration failed: "Permission denied: 'pyproject.toml'"
+TRIED:          first full install (run 41627479750).
+OBSERVED:       images built, db and redis healthy, then `alembic upgrade head` raised
+                PermissionError on pyproject.toml; the watchdog crash-looped.
+ROOT CAUSE:     the SSM wrapper's `umask 077` (meant only for its log file) applied to the
+                whole install, so `git checkout` wrote root-only files; Docker COPY kept
+                those modes, and the container user (uid 10001) couldn't read the source.
+FIX:            umask 077 only in a subshell that creates the log; the Dockerfile runs
+                `chmod -R a+rX /app`; setup normalises an existing checkout's modes.
+                Verified: run 41628599083 — TICKLOCK_INSTALL_OK, DEPLOY_OK, HEALTH_OK.
+GENERALIZES TO: process-wide settings (umask, cwd, env) leak into everything a wrapper
+                runs — scope them to the one command that needs them.
