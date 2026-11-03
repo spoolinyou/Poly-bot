@@ -6,7 +6,8 @@ import importlib
 
 from fastapi import FastAPI
 
-MODULES = ["bot", "strategies", "settings_routes", "performance", "chat", "admin", "logs", "ai", "plans", "markets"]
+MODULES = ["bot", "strategies", "settings_routes", "performance", "chat", "admin", "logs", "ai", "plans", "markets",
+           "notifications"]
 
 
 def register(app: FastAPI) -> None:

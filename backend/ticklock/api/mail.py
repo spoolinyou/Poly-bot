@@ -54,3 +54,14 @@ async def send_verification(session: AsyncSession, user: m.User) -> None:
     url = f"{get_settings().public_url.rstrip('/')}/verify-email?token={token}"
     await send(user.email, f"Confirm your {get_settings().app_name} email",
                f"Hi {user.display_name},\n\nConfirm your email: {url}\n\nIf you didn't sign up, ignore this email.\n")
+
+
+async def send_reset(session: AsyncSession, user: m.User) -> bool:
+    if not email_enabled():
+        return False
+    token = await one_time_token(session, "reset", user.email, hours=2)
+    url = f"{get_settings().public_url.rstrip('/')}/reset?token={token}"
+    return await send(user.email, "Reset your TickLock password",
+                      f"Someone (hopefully you) asked to reset your TickLock password.\n\n"
+                      f"Choose a new one here (valid 2 hours):\n{url}\n\n"
+                      "If it wasn't you, ignore this email — your password stays the same.")

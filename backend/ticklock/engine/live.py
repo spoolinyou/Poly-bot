@@ -24,6 +24,8 @@ KEY_BOT = "ticklock:live:bot"
 KEY_MARKET = "ticklock:live:market:{slug}"
 KEY_HEARTBEAT = "ticklock:engine:heartbeat"
 KEY_STATUS = "ticklock:engine:status"
+KEY_FAIR_SERIES = "ticklock:fv:{slug}"     # list of "[ms, p_up, mid]", one per second, for the market charts
+FAIR_SERIES_MAX = 5000
 
 
 def _default(o: Any) -> Any:
@@ -68,6 +70,23 @@ class LiveBus:
             self.errors += 1
             if self.errors % 50 == 1:
                 log.warning("heartbeat write failed: %s", exc)
+
+    async def append_series(self, points: dict[str, list[Any]]) -> None:
+        """One fair-value point per market per second (kept 2 h) so charts survive page reloads."""
+        if not points:
+            return
+        try:
+            pipe = self.redis.pipeline()
+            for slug, pt in points.items():
+                key = KEY_FAIR_SERIES.format(slug=slug)
+                pipe.rpush(key, dumps(pt))
+                pipe.ltrim(key, -FAIR_SERIES_MAX, -1)
+                pipe.expire(key, 7200)
+            await pipe.execute()
+        except Exception as exc:
+            self.errors += 1
+            if self.errors % 50 == 1:
+                log.warning("series append failed: %s", exc)
 
     async def get(self, key: str) -> Any:
         raw = await self.redis.get(key)

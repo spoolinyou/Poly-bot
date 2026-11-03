@@ -32,7 +32,7 @@ from ticklock.settings import get_settings
 log = logging.getLogger("ticklock.ws")
 router = APIRouter()
 
-ADMIN_TOPICS = {"bot", "event"}
+ADMIN_TOPICS = {"bot", "event", "notice"}
 PUBLIC_TOPICS = {"grid", "feeds", "signal", "market", "chat", "notice", "presence"}
 
 

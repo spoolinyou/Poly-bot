@@ -100,3 +100,23 @@ FIX:            umask 077 only in a subshell that creates the log; the Dockerfil
                 Verified: run 41628599083 — TICKLOCK_INSTALL_OK, DEPLOY_OK, HEALTH_OK.
 GENERALIZES TO: process-wide settings (umask, cwd, env) leak into everything a wrapper
                 runs — scope them to the one command that needs them.
+
+## 2026-11-03 — Account lockout never triggered after 5 wrong passwords
+TRIED:          API test: 5 wrong passwords, then the right one (tests/api/test_api.py).
+OBSERVED:       the 6th sign-in succeeded (HTTP 200) instead of 423 Locked.
+ROOT CAUSE:     the failure counter and lock time were written to the request's DB session,
+                then the route raised HTTPException(401); the `db` dependency rolls back on
+                any exception, so the counter and the lock were never saved.
+FIX:            commit the failure bookkeeping before raising. Verified:
+                test_login_lockout_after_repeated_failures passes (423 on attempt 6).
+GENERALIZES TO: state that must survive a refusal (counters, audit, lockouts) can't share a
+                transaction that the refusal rolls back — commit it first or write it elsewhere.
+
+## 2026-11-03 — A truncated PEM private key would not be redacted from logs
+TRIED:          hard-rule test: contains_secret("-----BEGIN PRIVATE KEY-----").
+OBSERVED:       False — the pattern required the matching END line.
+ROOT CAUSE:     log lines get cut at length limits, so a PEM block can arrive without its
+                END marker; the regex then matched nothing and the key body would be logged.
+FIX:            a BEGIN ... PRIVATE KEY line now redacts through END or, if there is none,
+                to the end of the text. Verified: test_secrets_are_redacted_at_write_time.
+GENERALIZES TO: redaction patterns must match partial secrets, not only well-formed ones.

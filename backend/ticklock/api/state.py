@@ -7,9 +7,7 @@ import logging
 import redis.asyncio as aioredis
 
 from ticklock import events
-from ticklock.db.session import session_scope
 from ticklock.settings import get_settings
-from ticklock.store import insert_event
 
 log = logging.getLogger(__name__)
 
@@ -24,9 +22,21 @@ def redis() -> aioredis.Redis:
     return _redis
 
 
+async def publish(kind: str, data: object) -> None:
+    """Push to every dashboard via the WebSocket hub (same channel the Engine uses)."""
+    from ticklock.engine.live import CHANNEL, dumps
+    await redis().publish(CHANNEL, dumps({"type": kind, "data": data}))
+
+
 async def db_event_sink(rec: events.EventRecord) -> None:
+    from ticklock.eventsink import store_and_notify
+    await store_and_notify(rec, publish)
+
+
+async def poke_engine() -> None:
+    """Ask the Engine to reload controls now (it also polls the database every 5 s)."""
+    from ticklock.engine.live import CMD_CHANNEL
     try:
-        async with session_scope() as s:
-            await insert_event(s, rec)
+        await redis().publish(CMD_CHANNEL, '{"cmd":"reload"}')
     except Exception as exc:
-        log.error("event write failed: %s", exc)
+        log.warning("couldn't reach the Engine's command channel (%s); it picks the change up within 5 s", exc)

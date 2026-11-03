@@ -395,6 +395,7 @@ class WebAuthnCredential(Base):
     transports: Mapped[list[Any]] = mapped_column(JSONB, default=list)
     name: Mapped[str] = mapped_column(String(60), default="Passkey")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Invite(Base):
@@ -409,6 +410,7 @@ class Invite(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(String(80), default="", server_default="")
 
 
 class OneTimeToken(Base):

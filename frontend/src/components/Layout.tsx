@@ -37,7 +37,7 @@ function FeedPill() {
 function Bell() {
   const { data, reload } = useApi<{ notifications: Notif[]; unread: number }>("/api/notifications");
   const [open, setOpen] = useState(false);
-  useEffect(() => live.on("notice", () => reload()), [reload]);
+  useEffect(() => { live.subscribe(["notice"]); return live.on("notice", () => reload()); }, [reload]);
   return (
     <div className="relative">
       <button className="btn-ghost relative px-2 py-1" aria-label="Notifications" onClick={() => setOpen(!open)}>

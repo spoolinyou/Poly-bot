@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from sqlalchemy import text
 
 from ticklock import __version__
-from ticklock.api.deps import require_role
 from ticklock.api.state import redis
 from ticklock.db.session import session_scope
 from ticklock.engine.live import KEY_HEARTBEAT, KEY_STATUS
@@ -46,8 +45,3 @@ async def details() -> dict[str, Any]:
     except Exception as exc:
         out["redis"], out["ok"] = f"error: {type(exc).__name__}", False
     return out
-
-
-@router.get("/api/admin/health", dependencies=[Depends(require_role("admin"))])
-async def admin_health() -> dict[str, Any]:
-    return await details()

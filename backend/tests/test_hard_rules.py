@@ -1,0 +1,324 @@
+"""One test per hard safety rule (CLAUDE.md § Hard safety rules): each proves the rule blocks.
+
+These are pure unit tests (no network, no database). The API-level rules — 2FA re-confirmation,
+member can't reach admin, kill-switch replay protection, settings bounds through the API — are
+covered again end to end in tests/api/test_api.py.
+"""
+
+from __future__ import annotations
+
+import inspect
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from ticklock import hard_rules
+from ticklock.config_schema import Limits, RuntimeSettings
+from ticklock.feeds.base import FeedMonitor
+from ticklock.redact import contains_secret, redact_text
+from ticklock.risk.engine import (
+    ClosedTrade,
+    OrderRateLimiter,
+    Position,
+    SpoofFilter,
+    SystemHealth,
+    breakers_block,
+    evaluate_breakers,
+    exposure_check,
+    halt_reasons,
+)
+from ticklock.risk.sizing import size_trade
+from ticklock.signals.engine import Conditions, MarketCall, State, evaluate
+from ticklock.venue.auth import VenueSigner
+from ticklock.venue.client import OrderRefused, OrderRequest, VenueClient, VenueError, validate_order
+from ticklock.venue.models import Book, Level
+
+NOW = 1_800_000_000_000
+TEST_KEY = "nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A="       # RFC 8032 test vector 1 secret (public test data)
+
+
+def book(bids: list[tuple[str, str]], asks: list[tuple[str, str]], slug: str = "btc-test") -> Book:
+    return Book(slug, [Level(Decimal(p), Decimal(q)) for p, q in bids], [Level(Decimal(p), Decimal(q)) for p, q in asks],
+                "MARKET_STATE_OPEN", NOW, NOW)
+
+
+def order(**kw: Any) -> OrderRequest:
+    base: dict[str, Any] = {"market_slug": "btc-test", "intent": "ORDER_INTENT_BUY_LONG", "price": Decimal("0.55"),
+                            "quantity": Decimal("10")}
+    return OrderRequest(**(base | kw))
+
+
+# ---------------------------------------------------------------- keys, funds, signing
+def test_venue_client_has_no_withdraw_transfer_or_account_settings_calls() -> None:
+    names = {n.lower() for n, _ in inspect.getmembers(VenueClient, inspect.isfunction)}
+    for bad in ("withdraw", "transfer", "deposit", "settings", "approve", "wallet"):
+        assert not any(bad in n for n in names), f"VenueClient exposes a {bad} call"
+
+
+def test_signed_requests_only_to_allowlisted_endpoints() -> None:
+    assert hard_rules.ALLOWED_SIGNED_HOSTS == frozenset({"api.polymarket.us"})
+    for method, path in hard_rules.ALLOWED_SIGNED_ENDPOINTS:
+        assert "withdraw" not in path and "transfer" not in path, (method, path)
+
+    async def call() -> None:
+        c = VenueClient(signer=VenueSigner("key-id", TEST_KEY), transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+        await c._request("POST", "/v1/account/withdrawals", signed=True)
+
+    import asyncio
+    with pytest.raises(VenueError, match="not an allowlisted signed endpoint"):
+        asyncio.run(call())
+
+
+def test_venue_client_refuses_unknown_hosts() -> None:
+    with pytest.raises(ValueError, match="allowlisted"):
+        VenueClient(gateway_base="https://gateway.polymarket.us.evil.example")
+    with pytest.raises(ValueError, match="allowlisted"):
+        VenueClient(api_base="https://api.polymarket.example")
+
+
+def test_signer_refuses_query_strings() -> None:
+    with pytest.raises(ValueError):
+        VenueSigner("key-id", TEST_KEY).headers("GET", "/v1/orders/open?limit=5")
+
+
+def test_signer_never_shows_the_secret() -> None:
+    s = VenueSigner("key-id", TEST_KEY)
+    assert TEST_KEY not in repr(s) and TEST_KEY not in str(s)
+
+
+# ---------------------------------------------------------------- orders
+def test_orders_are_limit_orders_with_a_max_price() -> None:
+    b = order().body()
+    assert b["type"] == "ORDER_TYPE_LIMIT" and b["price"]["value"] == "0.55"
+    assert "MARKET" not in str(b["type"])
+
+
+@pytest.mark.parametrize("kw", [{"price": Decimal("0")}, {"price": Decimal("1.00")}, {"price": Decimal("0.555")},
+                                {"quantity": Decimal("0")}, {"intent": "ORDER_INTENT_WITHDRAW"},
+                                {"tif": "TIME_IN_FORCE_MARKET"}])
+def test_invalid_orders_are_refused_before_any_network_call(kw: dict[str, Any]) -> None:
+    with pytest.raises(OrderRefused):
+        validate_order(order(**kw))
+
+
+def test_order_entry_disabled_until_the_live_broker_enables_it() -> None:
+    import asyncio
+    sent: list[httpx.Request] = []
+    c = VenueClient(signer=VenueSigner("key-id", TEST_KEY), transport=httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200)))
+    with pytest.raises(OrderRefused, match="disabled"):
+        asyncio.run(c.create_order(order()))
+    assert sent == []                                          # refused locally, nothing sent
+
+
+def test_cancels_are_always_allowed() -> None:
+    import asyncio
+    sent: list[httpx.Request] = []
+    c = VenueClient(signer=VenueSigner("key-id", TEST_KEY),
+                    transport=httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, json={"canceledOrderIds": []})))
+    asyncio.run(c.cancel_all())                                # trading disabled, cancel still goes out
+    assert sent and sent[0].url.path == "/v1/orders/open/cancel"
+
+
+def test_max_slippage_and_20_percent_of_visible_depth() -> None:
+    bk = book(bids=[("0.40", "100")], asks=[("0.50", "100"), ("0.51", "100"), ("0.52", "100"), ("0.60", "5000")])
+    d = size_trade(side="UP", book=bk, balance=Decimal("1000000"), p_cal=0.95, theta=Decimal("0.05"),
+                   risk_fraction=Decimal("0.03"), kelly_fraction=Decimal("0.5"), size_multiplier=Decimal(1),
+                   min_edge=Decimal("0.02"), preset_name="custom")
+    assert d is not None
+    assert d.max_price <= Decimal("0.50") + hard_rules.MAX_SLIPPAGE_TICKS * Decimal("0.01")   # never chases to 0.60
+    assert d.contracts <= Decimal("300") * hard_rules.MAX_DEPTH_FRACTION                        # 20% of 0.50–0.52 depth
+
+
+def test_order_rate_limits_well_under_venue_limit() -> None:
+    assert hard_rules.MAX_ORDERS_PER_MINUTE / 60 < 25
+    rl = OrderRateLimiter()
+    for i in range(hard_rules.MAX_ORDERS_PER_MARKET_PER_MINUTE):
+        assert rl.check("m1", NOW + i) is None
+        rl.record("m1", NOW + i)
+    assert "per-market" in (rl.check("m1", NOW + 10) or "")
+    for i in range(hard_rules.MAX_ORDERS_PER_MINUTE):
+        rl.record(f"m{i % 50 + 2}", NOW + 20)
+    assert "rate limit" in (rl.check("other", NOW + 30) or "")
+    assert rl.check("other", NOW + 61_000) is None             # window rolls
+
+
+def test_entry_timing_has_random_jitter() -> None:
+    lo, hi = hard_rules.ENTRY_JITTER_MS
+    assert 0 < lo < hi <= 1000
+
+
+# ---------------------------------------------------------------- halts
+def feed(name: str = "index:btc", every: int = 1000, last: int | None = NOW) -> FeedMonitor:
+    f = FeedMonitor(name, every, required=True)
+    f.connected = True
+    f.last_update_ms = last
+    return f
+
+
+def test_halt_on_feed_stale_beyond_cadence_plus_500ms() -> None:
+    f = feed(every=1000, last=NOW)
+    assert halt_reasons(feeds=[f], health=SystemHealth(), at_ms=NOW + 1500, rule_ok=True) == []
+    assert halt_reasons(feeds=[f], health=SystemHealth(), at_ms=NOW + 1501, rule_ok=True)
+
+
+def test_halt_on_clock_drift_over_100ms() -> None:
+    assert halt_reasons(feeds=[], health=SystemHealth(clock_drift_ms=100), at_ms=NOW, rule_ok=True) == []
+    assert halt_reasons(feeds=[], health=SystemHealth(clock_drift_ms=-101), at_ms=NOW, rule_ok=True)
+
+
+def test_halt_on_crossed_book() -> None:
+    crossed = book(bids=[("0.60", "10")], asks=[("0.55", "10")])
+    assert any("crossed" in r for r in halt_reasons(feeds=[], health=SystemHealth(), at_ms=NOW, rule_ok=True, book=crossed))
+
+
+def test_halt_on_api_error_spike_position_mismatch_unexpected_fill_and_kill_switch() -> None:
+    n, _ = hard_rules.API_ERROR_SPIKE
+    for health in (SystemHealth(api_errors_recent=n), SystemHealth(position_mismatch="venue 10 vs local 0"),
+                   SystemHealth(unexpected_fill="fill on unknown order"), SystemHealth(kill_switch=True),
+                   SystemHealth(engine_heartbeat_ok=False)):
+        assert halt_reasons(feeds=[], health=health, at_ms=NOW, rule_ok=True), health
+
+
+def test_unknown_or_changed_rule_text_means_no_trade() -> None:
+    reasons = halt_reasons(feeds=[], health=SystemHealth(), at_ms=NOW, rule_ok=False, rule_reason="text changed")
+    assert reasons
+    from ticklock.config_schema import Thresholds
+    sig = evaluate(MarketCall("btc-test"), now_ms=NOW, fv=None, p_cal_up=0.99, book=None, theta=Decimal("0.05"),
+                   cond=Conditions(halt_reasons=reasons), th=Thresholds())
+    assert sig.state == State.HALTED
+
+
+# ---------------------------------------------------------------- breakers and exposure
+def test_daily_loss_breaker_pauses_until_next_utc_day() -> None:
+    now = datetime(2026, 11, 3, 15, tzinfo=UTC)
+    st = evaluate_breakers([ClosedTrade(now - timedelta(hours=1), Decimal("-31"))], now=now, balance=Decimal("969"),
+                           peak_balance=Decimal("1000"), limits=Limits())
+    assert breakers_block(st, now, live=False) and st.paused_until == datetime(2026, 11, 4, tzinfo=UTC)
+
+
+def test_weekly_loss_breaker_latches_until_reset() -> None:
+    now = datetime(2026, 11, 5, 15, tzinfo=UTC)
+    trades = [ClosedTrade(now - timedelta(days=d), Decimal("-21")) for d in (1, 2, 3)]
+    st = evaluate_breakers(trades, now=now, balance=Decimal("937"), peak_balance=Decimal("1000"), limits=Limits())
+    assert st.weekly_latched and breakers_block(st, now, live=False)
+    later = evaluate_breakers([], now=now + timedelta(days=10), balance=Decimal("937"), peak_balance=Decimal("937"),
+                              limits=Limits(), latched_weekly=True)
+    assert later.weekly_latched                                 # stays latched until a deliberate reset
+
+
+def test_drawdown_breaker_forces_paper_only() -> None:
+    now = datetime(2026, 11, 3, tzinfo=UTC)
+    st = evaluate_breakers([], now=now, balance=Decimal("899"), peak_balance=Decimal("1000"), limits=Limits())
+    assert st.drawdown_latched
+    assert breakers_block(st, now, live=True)                   # live blocked
+    assert breakers_block(st, now, live=False) is None          # paper continues
+
+
+def test_five_losses_in_a_row_halve_the_size() -> None:
+    now = datetime(2026, 11, 3, 18, tzinfo=UTC)
+    trades = [ClosedTrade(now - timedelta(minutes=5 * i), Decimal("-1")) for i in range(5)]
+    st = evaluate_breakers(trades, now=now, balance=Decimal("995"), peak_balance=Decimal("1000"), limits=Limits())
+    assert st.size_multiplier == Decimal("0.5")
+
+
+def test_exposure_caps_per_coin_group_and_total() -> None:
+    lim, bal = Limits(), Decimal("1000")
+    assert exposure_check([], asset="btc", add_usd=Decimal("50"), balance=bal, limits=lim) is None
+    assert "BTC" in (exposure_check([], asset="btc", add_usd=Decimal("51"), balance=bal, limits=lim) or "")
+    majors = [Position("e", "eth", NOW, Decimal("45")), Position("s", "sol", NOW, Decimal("30"))]
+    assert "majors" in (exposure_check(majors, asset="btc", add_usd=Decimal("10"), balance=bal, limits=lim) or "")
+    alts = [Position(f"a{i}", f"alt{i}", NOW, Decimal("40")) for i in range(2)]
+    assert "total" in (exposure_check(alts, asset="doge", add_usd=Decimal("21"), balance=bal, limits=lim) or "")
+
+
+@pytest.mark.parametrize("bad", [
+    {"sizing": {"preset": "custom", "custom_risk": "0.031"}},
+    {"sizing": {"preset": "custom", "custom_kelly": "0.51"}},
+    {"limits": {"daily_loss": "0.031"}},
+    {"limits": {"weekly_loss": "0.061"}},
+    {"limits": {"max_drawdown": "0.11"}},
+    {"limits": {"per_coin": "0.051"}},
+    {"limits": {"per_group": "0.081"}},
+    {"limits": {"total": "0.11"}},
+    {"thresholds": {"min_edge": "0.009"}},
+    {"thresholds": {"locked_confidence": 0.89}},
+    {"thresholds": {"locked_sigma": 1.9}},
+    {"spot_exchanges": ["binance"]},                            # not US-accessible
+])
+def test_dashboard_settings_cannot_loosen_hard_limits(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        RuntimeSettings.model_validate(bad)
+
+
+# ---------------------------------------------------------------- other bots and manipulation
+def test_spoof_like_liquidity_is_ignored_for_sizing() -> None:
+    sf = SpoofFilter()
+    b1 = book(bids=[("0.40", "10")], asks=[("0.50", "10"), ("0.51", "9000")])
+    sf.observe(b1, NOW)
+    b2 = book(bids=[("0.40", "10")], asks=[("0.50", "10")])     # the 9000 vanished after 200 ms
+    sf.observe(b2, NOW + 200)
+    assert sf.recently_spoofed("btc-test") == 1
+    b3 = book(bids=[("0.40", "10")], asks=[("0.50", "10"), ("0.51", "9000")])
+    sf.observe(b3, NOW + 2000)
+    aged = sf.aged(b3, NOW + 2100)
+    assert all(lv.price != Decimal("0.51") for lv in aged.asks)  # flagged level never counts
+
+
+# ---------------------------------------------------------------- dead-man switch
+class _FakeRedis:
+    def __init__(self, value: str | None) -> None:
+        self.value = value
+
+    async def get(self, _key: str) -> str | None:
+        return self.value
+
+
+class _FakeClient:
+    has_keys = True
+
+    def __init__(self) -> None:
+        self.cancels = 0
+
+    async def cancel_all(self) -> dict[str, list[str]]:
+        self.cancels += 1
+        return {"canceledOrderIds": ["o1"]}
+
+
+async def test_dead_man_switch_cancels_all_orders_when_heartbeat_is_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ticklock import events
+    from ticklock.execution import deadman
+    emitted: list[str] = []
+
+    async def fake_emit(cat: str, sev: str, summary: str, **_: Any) -> None:
+        emitted.append(f"{sev} {summary}")
+    monkeypatch.setattr(events, "emit", fake_emit)
+    client = _FakeClient()
+    dm = deadman.DeadMan("redis://unused", client)  # type: ignore[arg-type]
+    dm.redis = _FakeRedis(str(deadman.now_ms() - 60_000))  # type: ignore[assignment]
+
+    async def live_on() -> bool:
+        return True
+    monkeypatch.setattr(dm, "live_switch_on", live_on)
+    assert await dm.check_once() == "tripped"
+    assert client.cancels == 1 and emitted and emitted[0].startswith("CRITICAL")
+    assert await dm.check_once() == "lost"                      # trips once, no cancel storm
+    dm.redis = _FakeRedis(str(deadman.now_ms()))  # type: ignore[assignment]
+    assert await dm.check_once() == "reset"
+
+
+# ---------------------------------------------------------------- secrets never reach logs
+def test_secrets_are_redacted_at_write_time() -> None:
+    samples = ["sk-ant-api03-" + "a" * 40, "ghp_" + "b" * 36, "sk_live_" + "c" * 24, "-----BEGIN PRIVATE KEY-----"]
+    for s in samples:
+        assert contains_secret(s), s
+        assert s not in redact_text(f"value={s}")
+
+
+def test_gates_need_samples_and_time() -> None:
+    assert hard_rules.GATE_PAPER_MIN_TRADES >= 300
+    assert hard_rules.GATE_LIVE_MIN_PAPER_TRADES >= 200 and hard_rules.GATE_LIVE_MIN_PAPER_DAYS >= 14
+    assert hard_rules.LIVE_RAMP_FRACTION == Decimal("0.25")

@@ -33,6 +33,7 @@ from ticklock.engine.live import (
     LiveBus,
 )
 from ticklock.engine.recorder import Recorder
+from ticklock.eventsink import store_and_notify
 from ticklock.execution.brokers import Entry, LiveBroker, PaperBroker
 from ticklock.feeds.base import FeedMonitor
 from ticklock.feeds.index import IndexFeed, IndexHistory
@@ -57,7 +58,7 @@ from ticklock.risk.engine import (
 from ticklock.risk.sizing import shrink, size_trade
 from ticklock.settings import Settings, get_settings
 from ticklock.signals.engine import LABELS, Conditions, MarketCall, Signal, State, apply, evaluate, resolve
-from ticklock.store import current_settings, get_control, insert_event, upsert_market
+from ticklock.store import current_settings, get_control, set_control, upsert_market
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
@@ -177,6 +178,11 @@ class Engine:
         self.paper_start = Decimal(str(self.s.paper_bankroll_usd))
         self.live_closed: list[ClosedTrade] = []
         self.live_peak = Decimal(0)
+        self.live_weekly_latched = False
+        self.live_drawdown_latched = False
+        self._latches_saved: dict[str, Any] = {}
+        self._breaker_reset_applied = 0
+        self._last_series_sec = 0
         self.started_ms = now_ms()
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
@@ -225,14 +231,7 @@ class Engine:
             await asyncio.sleep(max(0.01, every_s - elapsed))
 
     async def _event_sink(self, rec: events.EventRecord) -> None:
-        try:
-            async with session_scope() as s:
-                await insert_event(s, rec)
-        except Exception as exc:
-            log.error("event write failed: %s", exc)
-        if rec.severity in ("WARN", "ERROR", "CRITICAL") or rec.category in ("TRADE", "RISK", "ORDER"):
-            await self.bus.publish("event", {"id": rec.id, "ts": rec.ts.isoformat(), "category": rec.category,
-                                             "severity": rec.severity, "summary": rec.summary})
+        await store_and_notify(rec, self.bus.publish)
 
     # ================================================================== state / control
     async def _load_state(self) -> None:
@@ -279,6 +278,12 @@ class Engine:
                 if sid in self.paper_books:
                     self.paper_books[sid].weekly_latched = bool(b.get("weekly"))
                     self.paper_books[sid].drawdown_latched = bool(b.get("drawdown"))
+            live_br = br.get("live", {})
+            self.live_weekly_latched = bool(live_br.get("weekly"))
+            self.live_drawdown_latched = bool(live_br.get("drawdown"))
+            self._latches_saved = br
+            reset = await get_control(s, "breakers_reset", {})
+            self._breaker_reset_applied = int(reset.get("at_ms") or 0)
 
     async def _reload_control(self) -> None:
         async with session_scope() as s:
@@ -287,6 +292,8 @@ class Engine:
             kill = await get_control(s, "kill_switch", {"on": False})
             stages = await get_control(s, "strategy_stages", {})
             cal = await get_control(s, "calibration", {})
+            reset = await get_control(s, "breakers_reset", {})
+        await self._apply_breaker_reset(reset)
         if ver != self.settings_version:
             self.runtime, self.settings_version = runtime, ver
             await events.emit("ADMIN", "INFO", f"Engine loaded settings version {ver}",
@@ -295,6 +302,9 @@ class Engine:
             self.health.kill_switch = bool(kill.get("on"))
             if self.health.kill_switch:
                 await self._kill(kill.get("by", "dashboard"), kill.get("reason", ""))
+            else:
+                await events.emit("RISK", "WARN", "Kill switch off: trading restarted", actor=kill.get("by", "dashboard"),
+                                  reason=kill.get("reason", ""), fault=False)
         self.live_enabled = bool(ctl.get("enabled"))
         for sid, st in stages.items():
             if sid in self.strategy_stage:
@@ -589,8 +599,39 @@ class Engine:
         bal = self.live_balance or {}
         equity = bal.get("equity", Decimal(0))
         self.live_peak = max(self.live_peak, equity)
-        st = evaluate_breakers(self.live_closed, now=now, balance=equity, peak_balance=self.live_peak, limits=lim)
+        st = evaluate_breakers(self.live_closed, now=now, balance=equity, peak_balance=self.live_peak, limits=lim,
+                               latched_weekly=self.live_weekly_latched, latched_drawdown=self.live_drawdown_latched)
+        self.live_weekly_latched, self.live_drawdown_latched = st.weekly_latched, st.drawdown_latched
         return equity, bal.get("buying_power", Decimal(0)), st
+
+    def _latches(self) -> dict[str, Any]:
+        return {"paper": {sid: {"weekly": b.weekly_latched, "drawdown": b.drawdown_latched}
+                          for sid, b in self.paper_books.items() if b.weekly_latched or b.drawdown_latched},
+                "live": {"weekly": self.live_weekly_latched, "drawdown": self.live_drawdown_latched}}
+
+    async def _save_latches(self) -> None:
+        """Latched breakers survive restarts: only a deliberate reset clears them."""
+        cur = self._latches()
+        if cur != self._latches_saved:
+            async with session_scope() as s:
+                await set_control(s, "breakers", cur, "bot")
+            self._latches_saved = cur
+
+    async def _apply_breaker_reset(self, reset: dict[str, Any]) -> None:
+        at = int(reset.get("at_ms") or 0)
+        if at <= self._breaker_reset_applied:
+            return
+        self._breaker_reset_applied = at
+        for b in self.paper_books.values():
+            b.weekly_latched = b.drawdown_latched = False
+            b.peak = b.equity           # drawdown is measured from here on
+        self.live_weekly_latched = self.live_drawdown_latched = False
+        if self.live_balance:
+            self.live_peak = self.live_balance.get("equity", self.live_peak)
+        await self._save_latches()
+        await events.emit("RISK", "WARN", "Breakers reset", actor=str(reset.get("by") or "dashboard"),
+                          reason=str(reset.get("reason") or ""), fault=False,
+                          fix="Daily-loss pauses still clear at the next UTC day.")
 
     def _mode_for(self, spec: StrategySpec) -> tuple[str, str]:
         stage = self.strategy_stage.get(spec.id, "research")
@@ -615,7 +656,12 @@ class Engine:
                 continue
             mode, stage = self._mode_for(spec)
             equity, buying_power, br = self._account(mode, spec.id)
+            if mode == "live" and br.drawdown_latched:
+                # Hard rule: past the max drawdown the account goes paper-only (until a deliberate reset)
+                mode = "paper"
+                equity, buying_power, br = self._account(mode, spec.id)
             block = breakers_block(br, datetime.now(UTC), live=(mode == "live"))
+            await self._save_latches()
             if block:
                 continue
             p_market = float(sig.price) if sig.price is not None else None
@@ -895,6 +941,18 @@ class Engine:
                                          "heartbeat_ms": self.venue_feed.heartbeat_interval_ms}, key=KEY_FEEDS)
         if int(at / 500) % 2 == 0:
             await self.bus.publish("bot", self._bot_snapshot(at), key=KEY_BOT)
+        sec = at // 1000
+        if sec != self._last_series_sec:
+            self._last_series_sec = sec
+            pts: dict[str, list[Any]] = {}
+            for c in self.markets.values():
+                if c.graded or c.fv is None or c.fv.p_up is None:
+                    continue
+                bid = c.book.best_bid if c.book else None
+                ask = c.book.best_ask if c.book else None
+                mid = float((bid + ask) / 2) if bid is not None and ask is not None else None
+                pts[c.slug] = [at, round(c.fv.p_up, 5), mid]
+            await self.bus.append_series(pts)
 
     def _bot_snapshot(self, at: int) -> dict[str, Any]:
         now = datetime.now(UTC)

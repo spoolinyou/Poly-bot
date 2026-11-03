@@ -186,6 +186,9 @@ async def login(body: LoginIn, request: Request, response: Response,
                                   actor=f"user:{user.id}", data={"ip": client_ip(request)})
         await events.emit("AUTH", "WARN", "Failed sign-in", actor="system", fault=False,
                           data={"ip": client_ip(request)})
+        # Save the failure count before refusing: the request's transaction rolls back on errors,
+        # which would otherwise undo the counter and the lockout.
+        await session.commit()
         raise HTTPException(401, "Email or password is wrong.")
     user.failed_logins = 0
     sess = await start_session(session, response, request, user, mfa_verified=not user.totp_enabled)
@@ -412,6 +415,7 @@ async def passkey_login_verify(request: Request, response: Response, session: As
     except Exception as exc:
         raise HTTPException(401, f"Passkey sign-in failed: {type(exc).__name__}") from exc
     row.sign_count = ver.new_sign_count
+    row.last_used_at = datetime.now(UTC)
     user = await session.get(m.User, row.user_id)
     if user is None or not user.is_active or user.banned:
         raise HTTPException(401, "Account unavailable.")
@@ -427,3 +431,68 @@ async def public_settings(session: AsyncSession = Depends(db)) -> dict[str, Any]
     cfg = get_settings()
     return {"app_name": cfg.app_name, "open_signup": s.open_signup, "paid_plans_enabled": s.paid_plans_enabled,
             "email_enabled": bool(cfg.smtp_host), "stripe_enabled": bool(cfg.stripe_secret_key)}
+
+
+# ---------------------------------------------------------------- account extras
+class EmailIn(BaseModel):
+    email: EmailStr
+
+
+class ProfileIn(BaseModel):
+    display_name: str = Field(min_length=2, max_length=40)
+
+
+@router.post("/reset/request", dependencies=[Depends(limited("reset-request", 5, 3600))])
+async def reset_request(body: EmailIn, session: AsyncSession = Depends(db)) -> dict[str, str]:
+    """Same answer whether or not the account exists (no account discovery)."""
+    from ticklock.api.mail import email_enabled, send_reset
+    if not email_enabled():
+        return {"message": "Email isn't set up on this TickLock yet. Ask the owner or an admin for a one-time "
+                           "reset link (Admin → Users → Reset link)."}
+    user = (await session.execute(select(m.User).where(m.User.email == _norm(body.email)))).scalar_one_or_none()
+    if user and user.is_active and not user.banned:
+        await send_reset(session, user)
+    return {"message": "If that email has an account, a reset link is on its way (valid 2 hours)."}
+
+
+@router.post("/verify-email/resend", dependencies=[Depends(csrf), Depends(limited("verify-resend", 5, 3600))])
+async def verify_resend(auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, str]:
+    from ticklock.api.mail import email_enabled, send_verification
+    if auth.user.email_verified:
+        return {"message": "Your email is already verified."}
+    if not email_enabled():
+        return {"message": "Email isn't set up on this TickLock yet, so verification emails can't be sent."}
+    await send_verification(session, auth.user)
+    return {"message": f"Verification email sent to {auth.user.email}."}
+
+
+@router.get("/passkeys")
+async def passkeys(auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, Any]:
+    rows = (await session.execute(select(m.WebAuthnCredential).where(m.WebAuthnCredential.user_id == auth.user.id)
+                                  .order_by(m.WebAuthnCredential.created_at))).scalars().all()
+    return {"passkeys": [{"id": r.id, "name": r.name, "created_at": r.created_at.isoformat(),
+                          "last_used": r.last_used_at.isoformat() if r.last_used_at else None} for r in rows]}
+
+
+@router.delete("/passkeys/{pid}", dependencies=[Depends(csrf)])
+async def delete_passkey(pid: int, auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, bool]:
+    row = await session.get(m.WebAuthnCredential, pid)
+    if row is None or row.user_id != auth.user.id:
+        raise HTTPException(404, "Passkey not found.")
+    await session.delete(row)
+    await events.emit("AUTH", "INFO", "Passkey removed", actor=auth.actor, fault=False)
+    return {"ok": True}
+
+
+@router.put("/profile", dependencies=[Depends(csrf)])
+async def profile(body: ProfileIn, auth: Auth = Depends(require_user)) -> dict[str, Any]:
+    from ticklock.chat_safety import clean, domain_problem
+    name = clean(body.display_name)
+    if len(name) < 2 or "@" in name or "http" in name.lower() or (domain_problem(name) is not None and "." in name):
+        raise HTTPException(400, "Pick a plain display name (no links or @).")
+    staffish = {"admin", "moderator", "support", "ticklock", "owner", "staff", "polymarket"}
+    if not auth.user.staff_badge and any(w in name.lower().replace(" ", "") for w in staffish):
+        raise HTTPException(400, "That name looks like staff — pick another so members aren't misled.")
+    auth.user.display_name = name
+    return {"user": user_out(auth.user, auth.session)}
+

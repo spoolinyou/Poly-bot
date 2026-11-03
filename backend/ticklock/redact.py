@@ -27,7 +27,8 @@ SECRET_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),                      # GitHub tokens
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-~+/]{16,}=*"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+    # PEM private keys; a block cut off before its END line (truncated logs) is redacted to the end
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*)"),
     re.compile(r"\b0x[a-fA-F0-9]{64}\b"),                             # raw 32-byte hex keys
     re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{86,88}={0,2}(?![A-Za-z0-9+/=])"),  # 64-byte base64 (Ed25519)
     re.compile(r"(?i)(password|passwd|secret|token|api_key)\s*[=:]\s*['\"]?[^\s'\",;]{6,}"),
