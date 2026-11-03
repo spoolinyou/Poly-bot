@@ -86,7 +86,7 @@ jobs:
           SSM_OUTPUT_FILE=/tmp/deploy.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/deploy.sh 2400 | grep -v OWNER_SETUP_LINK_BEGIN
           rc=${PIPESTATUS[0]}
           aws ssm delete-parameter --name /ticklock/deploy/git-token >/dev/null 2>&1
-          exit $rc
+          exit "$rc"
       - name: Summary
         if: always()
         run: |

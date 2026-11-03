@@ -52,7 +52,7 @@ jobs:
           echo "$resp" | jq -e '.success' >/dev/null || { echo "$resp" | jq '.errors'; echo "::error::Cloudflare refused the custom domain."; exit 1; }
           echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
           aws ssm put-parameter --region "$AWS_REGION" --name /ticklock/config/PUBLIC_URL --type String --value "https://$host" --overwrite >/dev/null
-          for i in $(seq 1 30); do curl -fsS -o /dev/null "https://$host/" && break; sleep 10; done
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null "https://$host/" && break; sleep 10; done
           echo "✅ Dashboard now at https://$host (certificate issued by Cloudflare)." | tee -a "$GITHUB_STEP_SUMMARY"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 

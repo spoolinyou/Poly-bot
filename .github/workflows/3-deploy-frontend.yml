@@ -45,15 +45,18 @@ jobs:
         run: bash infra/scripts/settings.sh
       - name: Check keys and Node.js
         run: |
-          [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Cloudflare keys are missing. Run '0 · Check my setup'."; exit 1; }
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Cloudflare keys are missing. Run '0 · Check my setup'."; exit 1
+          fi
           v="$(node -p 'process.versions.node')"; echo "Node.js $v"
-          node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=12)||(a===20&&b>=19)?0:1)' \
-            || { echo "::error::Node.js $v is too old for Vite 8 (needs 20.19+ or 22.12+)."; exit 1; }
+          if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=12)||(a===20&&b>=19)?0:1)'; then
+            echo "::error::Node.js $v is too old for Vite 8 (needs 20.19+ or 22.12+)."; exit 1
+          fi
       - name: Read the server's address and edge secret (SSM)
         run: |
           echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
           origin="$(aws ssm get-parameter --region "$AWS_REGION" --name /ticklock/config/API_ORIGIN --query Parameter.Value --output text 2>/dev/null || true)"
-          [ -n "$origin" ] && [ "$origin" != "None" ] || { echo "::error::No server yet. Run '1 · Set up server' first."; exit 1; }
+          if [ -z "$origin" ] || [ "$origin" = "None" ]; then echo "::error::No server yet. Run '1 · Set up server' first."; exit 1; fi
           edge="$(aws ssm get-parameter --region "$AWS_REGION" --name /ticklock/generated/ORIGIN_SECRET_WORKER --with-decryption --query Parameter.Value --output text)"
           echo "::add-mask::$edge"
           echo "API_ORIGIN=$origin" >> "$GITHUB_ENV"
@@ -75,7 +78,7 @@ jobs:
         run: |
           url="$(aws ssm get-parameter --name /ticklock/config/PUBLIC_URL --query Parameter.Value --output text)"
           echo "PUBLIC_URL=$url" >> "$GITHUB_ENV"
-          for i in $(seq 1 20); do
+          for _ in $(seq 1 20); do
             page="$(curl -s -o /dev/null -w '%{http_code}' "$url/")"
             api="$(curl -s "$url/api/health/details" || true)"
             if [ "$page" = 200 ] && echo "$api" | grep -q '"ok":true'; then echo "Site and API answer through the edge"; exit 0; fi

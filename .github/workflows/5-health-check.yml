@@ -121,7 +121,7 @@ jobs:
             echo ""
             echo "### Server"
             echo '```'
-            cat /tmp/server.out 2>/dev/null | head -80 || echo "not checked"
+            head -80 /tmp/server.out 2>/dev/null || echo "not checked"
             echo '```'
             echo "Reading the latency lines: 'connect' is the network round trip; 401 from api.polymarket.us is expected (no key sent); 451 from api.binance.com means US IPs are blocked (TickLock never uses it)."
           } >> "$GITHUB_STEP_SUMMARY"

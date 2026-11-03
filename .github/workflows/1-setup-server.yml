@@ -98,7 +98,7 @@ jobs:
           bash infra/scripts/cfn_deploy.sh
       - name: Wait for the server to check in with Systems Manager
         run: |
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             s="$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE_ID" \
                  --query 'InstanceInformationList[0].PingStatus' --output text 2>/dev/null || true)"
             [ "$s" = "Online" ] && { echo "SSM agent online"; exit 0; }
