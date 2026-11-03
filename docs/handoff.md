@@ -21,13 +21,13 @@ DONE (this session):
   heartbeat after a 35 s soak, 16 markets discovered, stale-feed halt, zero orders, no internet.
 - Tests: backend 105 unit (was 93) + 17 API, all passing locally and in CI; failures ledger
   +3 entries; DECISIONS D24–D25; market mechanics updated.
-- Deploys: backend run 41676963142 (probe body + publish fix). See IN PROGRESS for the last one.
+- Deploys: backend 41676963142 (probe body + publish fix), 41680011131 (classifier fix).
+- CI pulls retry on registry rate limits (ECR Public 'toomanyrequests' failed run 41678693695).
 
 IN PROGRESS:
-- Deploying the probe-classifier commit (609c53c and the request-file commit after it) once CI
-  is green; then a health check. Check the latest "2 · Deploy backend" run on this branch: if
-  it's green, the server's stored answer stays `yes_terms` (same under the fixed logic) and the
-  Engine re-checks daily.
+- Nothing mid-flight. Last deploy: backend run 41680011131 (probe classifier fix), verified by
+  health check 41680342186 — HEALTH_OK, `no_side_convention = yes_terms`, no `_publish` crash
+  since 16:10 UTC. CI green on run 41679316085.
 
 NEXT STEP:
 - Run `5 · Health check` (edit `ops/requests/health-check.json`) a few hours after the last
