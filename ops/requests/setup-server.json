@@ -1,5 +1,5 @@
 {
   "ref": "",
   "aws_plan": "auto",
-  "reason": "retry install: SSM runs scripts with sh; now wrapped to run under bash"
+  "reason": "retry install: source files were unreadable by the service user (umask)"
 }

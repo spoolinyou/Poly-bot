@@ -25,7 +25,9 @@ COPY alembic.ini pyproject.toml ./
 COPY migrations ./migrations
 COPY ticklock ./ticklock
 
-RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin ticklock \
+# Source must be readable by the service user whatever umask the build host used.
+RUN chmod -R a+rX /app \
+ && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin ticklock \
  && mkdir -p /var/lib/ticklock/uploads /var/lib/ticklock/data \
  && chown -R 10001:10001 /var/lib/ticklock
 

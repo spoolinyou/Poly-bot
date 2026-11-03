@@ -10,8 +10,11 @@
 set -Eeuo pipefail
 iid="$1"; script="$2"; timeout="${3:-3600}"
 b64="$(base64 -w0 < "$script")"
-wrapper="umask 077; mkdir -p /var/log/ticklock/ssm; log=/var/log/ticklock/ssm/\$(date -u +%Y%m%dT%H%M%SZ)-\$\$.log; \
-f=\$(mktemp /tmp/ticklock-ssm.XXXXXX) && echo '$b64' | base64 -d > \"\$f\" && bash \"\$f\" > \"\$log\" 2>&1; rc=\$?; \
+# Only the log is private (umask in a subshell); the script itself runs with the normal umask 022,
+# so files it creates (the git checkout, built images) stay readable by the service users.
+wrapper="umask 022; log=/var/log/ticklock/ssm/\$(date -u +%Y%m%dT%H%M%SZ)-\$\$.log; \
+(umask 077; mkdir -p /var/log/ticklock/ssm; : > \"\$log\"); \
+f=\$(mktemp /tmp/ticklock-ssm.XXXXXX) && echo '$b64' | base64 -d > \"\$f\" && bash \"\$f\" >> \"\$log\" 2>&1; rc=\$?; \
 rm -f \"\$f\"; tail -n 150 \"\$log\"; echo \"(full log on the server: \$log)\"; \
 ls -1t /var/log/ticklock/ssm/*.log 2>/dev/null | tail -n +31 | xargs -r rm -f; exit \$rc"
 params="$(jq -n --arg c "$wrapper" --arg t "$timeout" '{commands: [$c], executionTimeout: [$t]}')"

@@ -123,6 +123,7 @@ jobs:
           fi
           git -C /opt/ticklock/app -c "http.extraheader=\$auth" fetch --force --depth 50 origin $REF
           git -C /opt/ticklock/app checkout --force --detach FETCH_HEAD
+          chmod -R go+rX,go-w /opt/ticklock/app   # source is not secret; secrets live in /etc/ticklock (root-only)
           bash /opt/ticklock/app/infra/install.sh
           bash /opt/ticklock/bin/backup.sh || true
           /opt/ticklock/bin/healthcheck.sh || true
