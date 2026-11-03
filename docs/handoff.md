@@ -1,91 +1,73 @@
-# Handoff — 2026-11-03
+# Handoff — 2026-11-03 (session 2)
 
 === HANDOFF ===
 
-DONE:
-- **Server on AWS**: CloudFormation stack `ticklock`, instance `i-02ea801d5089560da`
-  (c7i-flex.large — the account is on AWS's Free plan), EIP 100.27.155.1, CloudFront
-  `d27lcoms2px15w.cloudfront.net`. Evidence: run 41626522847 (created), 41628599083
-  (TICKLOCK_INSTALL_OK, DEPLOY_OK, BACKUP_OK, HEALTH_OK).
-- **Live site**: https://ticklock.z2jc2n7trs.workers.dev (Worker → CloudFront → EC2:8080).
-  Backend `1a7682b` deployed (run 41667166162), frontend deployed (run 41667166349).
-- **Live E2E 20/20** (desktop + Pixel 7): sign-in for every role, kill-switch drill with fresh
-  2FA codes, live switch refusal, chat anti-scam, role restrictions, WebSocket connected,
-  security headers. Run 41667481824.
-- **Lockdown verified from GitHub's runners**: IP:8080 no answer, port 22 closed, CloudFront
-  alone → 404. Health checks 41633333853, 41667481987 (all services, heartbeat, clock, backup).
-- **Dead-man drill on the live server**: Engine stopped 20 s → watchdog reported → recovered
-  (run 41668195400).
-- **Tests**: backend 93 unit + 17 API/WebSocket (TimescaleDB + Redis in CI), frontend 6 vitest,
-  7 deploy-script tests; CI green on PR #2 (runs 41667491529, 41668511663 and later).
-- **Docs**: README (beginner), docs/ARCHITECTURE.md, TEST-MATRIX.md, TEST-REPORT.md,
-  DECISIONS D1–D23, docs/failures.md (16 entries, root causes).
+DONE (this session):
+- **PR #2 merged** into main (14c99b1). Work continues on `claude/new-session-j7j0a7`, restarted
+  from main (no PR open for it yet).
+- **`5 · Health check` reads engine state** (read-only psql over SSM): NO-side probe result and
+  its last events with the venue's error text, 24 h ERROR/CRITICAL counts and the latest 12.
+  This is how a session verifies the live Engine without a dashboard login (D25).
+- **NO-side order format = YES terms**, confirmed by a live preview (never placed) at 16:44 UTC:
+  BUY_SHORT @ 0.57 echoed `ORDER_SIDE_SELL @ 0.57` on the YES book. Health check 41677893328.
+  Getting there fixed two bugs: preview body needs `{"request": …}` (HTTP 400 before), and the
+  classifier read a zero `avgPx` as a fill (now decides on the SELL-at-X echo).
+- **Engine `_publish` crash** ("dictionary changed size", 8× in 24 h) fixed with a snapshot loop
+  and a regression test that reproduces the exact error.
+- **`VENUE_MODE=fixtures`** (`backend/ticklock/venue/fixtures.py`, `make_client`): recorded public
+  responses, signed host refused, keys ignored (hard-rule test), spot feeds off (D24).
+- **Compose smoke test** `infra/tests/compose_smoke.sh` + `infra/docker-compose.fixtures.yml`,
+  CI job `compose-smoke` (green, run 41676002303): internal-only network, services up,
+  heartbeat after a 35 s soak, 16 markets discovered, stale-feed halt, zero orders, no internet.
+- Tests: backend 105 unit (was 93) + 17 API, all passing locally and in CI; failures ledger
+  +3 entries; DECISIONS D24–D25; market mechanics updated.
+- Deploys: backend run 41676963142 (probe body + publish fix). See IN PROGRESS for the last one.
 
 IN PROGRESS:
-- **Merging PR #2 into main** (merge commit) — approved at intake. Waiting for CI on the head
-  commit, then merge. Check https://github.com/spoolinyou/Poly-bot/pull/2: if still open and
-  CI is green, merge it.
-- **NO-side order-format probe** (`backend/ticklock/engine/runner.py: Engine._probe_convention`,
-  calls `LiveBroker.probe_no_side_convention` — preview only). Wired in and deployed with this
-  handoff's commit (request file `ops/requests/deploy-backend.json`). Its first result
-  (`yes_terms` / `no_terms`) appears in Admin → Logs ("NO-side order format …") and on the Bot
-  page. Not yet observed on the live system.
+- Deploying the probe-classifier commit (609c53c and the request-file commit after it) once CI
+  is green; then a health check. Check the latest "2 · Deploy backend" run on this branch: if
+  it's green, the server's stored answer stays `yes_terms` (same under the fixed logic) and the
+  Engine re-checks daily.
 
 NEXT STEP:
-- Confirm PR #2 is merged and the probe logged a conclusive result (Admin → Logs, or the E2E
-  admin account), then build `VENUE_MODE=fixtures` (`backend/ticklock/venue/client.py` +
-  Engine discovery) so `docker compose up` runs offline on `backend/tests/fixtures/venue/`,
-  and add that compose smoke test to `.github/workflows/ci.yml`.
+- Run `5 · Health check` (edit `ops/requests/health-check.json`) a few hours after the last
+  deploy and confirm there are no new "Engine task _publish failed" events since 16:43 UTC.
+- Then open a PR from `claude/new-session-j7j0a7` to main (owner asked for merges via PR).
+- After that: TODO.md §12 "Final report", and anything in TODO §13 still open (owner account,
+  strategy gates — both wait on the owner/time).
 
 DECISIONS (not visible in code):
 - Live trading stays off until the owner asks; `auto_promote` stays false.
-- E2E and the safety drill run on demand only (no schedule) so the owner doesn't get surprise
-  CRITICAL notifications; run them after big changes.
-- The AWS plan is the owner's call: stay on the Free plan (c7i-flex.large, ~$62/month of
-  credit) or upgrade and run "1 · Set up server" with `aws_plan: paid` (t3.medium, ~$30).
-- After PR #2 merges, follow-up work restarts `claude/new-session-j7j0a7` from main (session
-  rule for merged PRs) and goes through a new PR.
+- E2E and the safety drill run on demand only (no schedule).
+- AWS plan is the owner's call (Free plan c7i-flex.large vs paid t3.medium).
+- Fixtures mode does not time-shift recordings to "now" (would fabricate live-looking prices).
 
 BLOCKED ON:
-- **Owner account**: nobody can sign in as owner until the owner opens the one-time link in
-  the latest "2 · Deploy backend" run summary (valid 7 days; any later deploy re-shows it while
-  no owner exists).
-- **Strategies past their gates**: need ≥ 300 holdout trades; the recorder has run < 1 day.
-  Nightly research (07:00 UTC) re-checks by itself. No win rate/edge can be claimed yet.
-- Optional secrets skipped at intake: ANTHROPIC_API_KEY (AI buttons fall back to Copy prompt),
-  SMTP_* (no emails; admins create reset links), STRIPE_* (paid plans off),
-  TICKLOCK_GH_TOKEN (dashboard can't press buttons). Cloudflare secrets are saved as
-  `CLOUDFARE_*` (typo) — workflows read both names.
+- **Owner account**: owner must open the one-time link in the latest "2 · Deploy backend" run
+  summary (valid 7 days; a later deploy re-shows it while no owner exists).
+- **Strategies past their gates**: need ≥ 300 holdout trades; no win rate/edge can be claimed.
+- Optional secrets skipped at intake: ANTHROPIC_API_KEY, SMTP_*, STRIPE_*, TICKLOCK_GH_TOKEN.
+  Cloudflare secrets are saved as `CLOUDFARE_*` (typo) — workflows read both names.
 
 DO NOT:
-- Don't call `workflow_dispatch` through the GitHub MCP (403); change a file in
-  `ops/requests/` on the `claude/*` branch instead (D2). Only owner pushes press buttons (D18).
-- Don't install actionlint/gitleaks locally (the auto-mode classifier blocks it); CI builds them.
-- Don't use `.invalid` emails for test accounts (EmailStr rejects them) — use
-  `@e2e.ticklock.example.com`.
-- Don't sign test accounts in per test (rate limits: 10/15 min per email, 20/5 min per IP) —
-  use the Playwright `setup` project's saved sessions.
-- Don't put `umask 077` around whole SSM scripts (it made the checkout unreadable) and don't
-  assume AWS-RunShellScript is bash (it's dash) — use `infra/scripts/ssm_run.sh`.
-- Don't run the backend API tests against a database another process is using: the API test
-  session drops and recreates the `public` schema.
-- Don't `pkill -f` with a pattern that appears in your own command line (it kills your shell).
-- Don't delete a stack in DELETE_FAILED/UPDATE_ROLLBACK_FAILED or its volumes automatically —
-  it may hold data (the deploy script refuses on purpose).
+- Don't call `workflow_dispatch` through the GitHub MCP (403); change a file in `ops/requests/`
+  on the `claude/*` branch (D2). Only owner pushes press buttons (D18).
+- Don't install actionlint/gitleaks locally; CI builds them.
+- Don't use `.invalid` emails for test accounts — use `@e2e.ticklock.example.com`.
+- Don't sign test accounts in per test (rate limits) — use the Playwright `setup` project.
+- Don't put `umask 077` around whole SSM scripts; AWS-RunShellScript is dash — use `ssm_run.sh`.
+- Don't run the backend API tests against a database another process uses (drops `public`).
+- Don't `pkill -f` with a pattern from your own command line.
+- Don't delete a stack in DELETE_FAILED/UPDATE_ROLLBACK_FAILED automatically.
+- Don't do multi-line source edits with `str.replace` scripts where the search text may be empty
+  — it corrupted brokers.py once this session (restored from git); use the Edit tool.
+- Local Docker: start `dockerd` yourself; build with
+  `--secret id=extra_ca,src=/root/.ccr/ca-bundle.crt`; Docker Hub may answer 429 — retry.
 
-FILES TOUCHED (this session, main areas):
-- `.github/workflows/` — 0–5 buttons, update-everything, rollback, backup-now, ask-claude,
-  fix-with-claude, e2e, safety-drill, ci; `.github/dependabot.yml`
-- `infra/` — aws/ticklock.yaml, scripts/cfn_deploy.sh, scripts/ssm_run.sh, bin/deploy.sh,
-  tests/cfn_deploy_test.sh + fake-aws, ci/requirements-lint.*
-- `backend/ticklock/` — api/routes/{bot,strategies,settings_routes,performance,markets,chat,
-  admin,logs,ai,plans,notifications}.py, api/{guards,state,ws}.py, routes/auth.py,
-  chat_safety.py, data/bip39_english.txt, eventsink.py, engine/{runner,live}.py, redact.py,
-  research/nightly.py, tools/e2e_users.py, db/models.py, migrations/versions/0004_*.py, Dockerfile
-- `backend/tests/` — test_hard_rules.py, test_chat_safety.py, test_redaction.py,
-  api/{conftest,test_api,test_ws}.py
-- `frontend/` — src/pages/* (all), src/components/{Chart,ui,Layout}.tsx, src/lib/types.ts,
-  src/index.css, tests/*, e2e/*, playwright.config.ts
-- Docs — README.md, CLAUDE.md, DECISIONS.md, TODO.md, docs/{ARCHITECTURE,TEST-MATRIX,
-  TEST-REPORT,failures,handoff}.md; `ops/README.md`, `ops/requests/*`, `.gitignore`,
-  `.gitleaks.toml`, `.gitleaksignore`, `config/deploy.env`
+FILES TOUCHED (this session):
+- `.github/workflows/{5-health-check,ci}.yml`, `ops/requests/{health-check,deploy-backend}.json`
+- `backend/ticklock/venue/{fixtures,client}.py`, `settings.py`, `engine/runner.py`,
+  `execution/{brokers,deadman}.py`, `api/routes/bot.py`, `research/backfill.py`
+- `backend/tests/{test_venue_fixtures,test_engine_publish,test_hard_rules}.py`
+- `infra/docker-compose.fixtures.yml`, `infra/tests/compose_smoke.sh`
+- `DECISIONS.md`, `TODO.md`, `docs/{market-mechanics,failures,TEST-MATRIX,TEST-REPORT,handoff}.md`

@@ -24,6 +24,8 @@ cleanup() {
 trap cleanup EXIT
 psql_q() { "${C[@]}" exec -T db psql -U ticklock -d ticklock -At -c "$1"; }
 
+# Registries rate-limit shared runners ("toomanyrequests"): pull with retries first.
+for i in 1 2 3 4 5; do "${C[@]}" pull -q db redis && break; sleep $((i * 15)); done
 "${C[@]}" build ${SMOKE_BUILD_ARGS:-}
 "${C[@]}" up -d
 

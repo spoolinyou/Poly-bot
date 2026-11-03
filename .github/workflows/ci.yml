@@ -106,6 +106,8 @@ jobs:
           /tmp/lint/bin/cfn-lint infra/aws/ticklock.yaml
       - name: Installer runs twice in a clean Ubuntu 24.04 container (idempotent)
         run: |
+          # Registries rate-limit shared runners ("toomanyrequests"): pull with retries first.
+          for i in 1 2 3 4 5; do docker pull -q public.ecr.aws/lts/ubuntu:24.04 && break; sleep $((i * 15)); done
           docker run --rm -v "$PWD:/src:ro" public.ecr.aws/lts/ubuntu:24.04 bash -c '
             set -e; cp -r /src /opt/repo; cd /opt/repo
             bash infra/install.sh --container-test | tail -3
