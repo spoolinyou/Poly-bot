@@ -32,7 +32,10 @@ trader in Indiana, USA, who wants hands-off automation that is honest about resu
 
 The Claude GitHub App can't call `workflow_dispatch` (no Actions *write* permission).
 Each button workflow therefore also runs when its request file in `ops/requests/`
-changes on a `claude/*` branch. See `ops/README.md`.
+changes on a `claude/*` branch. See `ops/README.md`. A request-file push presses a button
+only when the repository owner is the actor (DECISIONS D18), so bots such as Fix with
+Claude can never deploy. Verify a deploy with the run's result *and* `5 · Health check`;
+browser checks run through the `E2E tests` button with throwaway test accounts only.
 
 ## Hard safety rules (live in code; the dashboard can't change them)
 

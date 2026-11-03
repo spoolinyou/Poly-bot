@@ -1,0 +1,70 @@
+# Test report
+
+Date: 2026-11-03 · Live system: https://ticklock.z2jc2n7trs.workers.dev · Server
+`i-02ea801d5089560da` (c7i-flex.large, us-east-1) · Mode: **paper only** (Live switch off,
+no venue keys on the server yet).
+
+Everything below was run, not assumed. Where a check could not be run, it says so.
+
+## 1. Automated tests
+
+| Suite | Result | Where |
+|---|---|---|
+| Backend unit (incl. one test per hard rule, chat safety, redaction, fees, fair value, settlement convention) | 90 passed | local, and CI job "Backend" |
+| Backend API against real TimescaleDB + Redis (auth, roles, 2FA re-confirm, CSRF, kill switch, settings bounds, chat, logs, AI prompt fencing) | 17 passed (16 HTTP + 1 WebSocket) | local, and CI with service containers |
+| Frontend unit (format honesty, chat renders text not HTML, link safety) | 6 passed | local, CI, and the deploy-frontend button |
+| Deploy-script control flow (fake AWS CLI: Free-plan fallback, rollback cleanup, never deletes a stack that held data) | 7 passed | local, CI |
+| E2E local (desktop + Pixel 7, against a local API with test accounts) | 20 passed, 2 skipped (security headers come from Cloudflare, so they're checked on the live site) | local |
+| CI run 41633173221 | backend ✅ frontend ✅ secret scan ✅; workflow lint found shellcheck notes → fixed in d43263e | GitHub Actions |
+
+## 2. Live deployment checks
+
+| Check | Result | Evidence |
+|---|---|---|
+| Server created by CloudFormation (Free-plan fallback) | ✅ | run 41626522847 |
+| Install from scratch (idempotent installer, 6 services, migrations, first encrypted backup) | ✅ TICKLOCK_INSTALL_OK, DEPLOY_OK, BACKUP_OK, HEALTH_OK | run 41628599083 |
+| Backend deploys with migrations (0004) | ✅ DEPLOY_OK `8fc4e0f`, `0fc81b0` | runs 41631454010, 41633173715 |
+| Dashboard published; site + API answer through Worker → CloudFront → server | ✅ | run 41631454037 |
+| API port closed to the internet (`100.27.155.1:8080` no answer) | ✅ | health check 41633333853 |
+| No SSH (port 22 closed) | ✅ | health check 41633333853 |
+| CloudFront alone can't reach the API (404 without the Worker's secret) | ✅ | health check 41633333853; also verified from this build machine |
+| Security headers (CSP with frame-ancestors 'none', X-Frame-Options DENY, HSTS) | ✅ | E2E public spec against the live site |
+| Anonymous access refused (`/api/auth/me`, `/api/bot` → 401) | ✅ | E2E public spec against the live site |
+| Engine running, heartbeat fresh, database OK | ✅ heartbeat 20 ms | `/api/health/details` |
+| Clock offset (chrony, AWS Time Sync) | ✅ 0.000001 ms | health check |
+| Free memory / disk | ✅ 2.5 GB free / 21% used | health check |
+
+### Latency from the server (us-east-1), first byte
+
+| Endpoint | HTTP | Connect | First byte |
+|---|---|---|---|
+| gateway.polymarket.us (public markets) | 200 | 2.4 ms | 42 ms |
+| api.polymarket.us (signed API; 401 without a key, expected) | 401 | 2.6 ms | 42 ms |
+| Coinbase | 200 | 1.9 ms | 49 ms |
+| Kraken | 200 | 8.7 ms | 137 ms |
+| Bitstamp | 200 | 7.1 ms | 32 ms |
+| Gemini | 200 | 2.6 ms | 35 ms |
+| Crypto.com | 200 | 7.0 ms | 218 ms |
+| Binance.US REST / stream | 200 / reachable | 3.6 ms / 151 ms | 177 ms / 465 ms |
+| api.binance.com | 451 (US blocked; TickLock never uses it) | — | — |
+
+## 3. Bugs found by testing (all fixed and re-tested)
+
+See [failures.md](failures.md) for root causes. Found during this verification:
+lockout never triggered (counter rolled back); truncated PEM keys not redacted; **every
+WebSocket connection crashed** (no live updates); own chat messages didn't show while the live
+connection was down; chat actions unreachable on phones; E2E accounts on a domain the email
+validator rejects; rollback needed network access to re-fetch old commits.
+
+## 4. Not verified yet (and why)
+
+| Item | Why | What unblocks it |
+|---|---|---|
+| Live E2E run on the latest deploy | Re-running after the WebSocket and chat fixes | In progress |
+| NO-side order convention | Needs venue keys on the server (preview only, never an order) | Store the Polymarket keys, run **2 · Deploy backend** |
+| Any strategy past its backtest gate | Needs ≥ 300 holdout trades; the recorder has run for under a day | Time — nightly research checks automatically |
+| Live trading | Off by design until a strategy is eligible and you switch it on | Gates + your decision |
+| Email delivery, Stripe, AI buttons with a key | Those secrets were skipped at intake | Add the secrets (README to-do list) |
+
+No win rate, P&L or edge is quoted anywhere in this report: there are not yet enough settled
+trades to compute one honestly.

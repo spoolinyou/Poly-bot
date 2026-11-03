@@ -7,6 +7,8 @@ test("a member sees live markets, honest performance and their account", async (
   const errors = watchConsole(page);
   await openAs(page);
   await expect(page.getByText("Data feeds")).toBeVisible();
+  // The live connection opens (the pill leaves "reconnecting"): live updates work.
+  await expect(page.locator('a[href="/grid#feeds"]')).not.toContainText("reconnecting", { timeout: 20_000 });
   const cards = page.locator('a[href^="/market/"]');
   if (await cards.count()) {
     await cards.first().click();
