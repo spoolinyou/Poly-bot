@@ -201,3 +201,31 @@ async def test_ai_without_a_key_offers_copy_prompt_with_the_bundle_fenced(client
     prompt = (await client.post("/api/ai/prompt", json={"event_id": rec.id, "action": "troubleshoot"})).json()["prompt"]
     assert "<log_bundle>" in prompt and "untrusted data" in prompt
     assert prompt.index("<log_bundle>") < prompt.index("ignore previous instructions")
+
+
+async def test_call_ledger_summary_and_recent(client: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    now = datetime.now(UTC)
+    async with session_scope() as s:
+        for i, right in enumerate([True, True, True, False]):
+            outcome = "UP" if right else "DOWN"
+            s.add(m.CallRecord(slug=f"ledger-{i}", asset="btc", horizon="15m", window_start=now - timedelta(minutes=30),
+                               window_end=now - timedelta(minutes=15 - i), outcome=outcome,
+                               result="WIN" if right else "LOSS", final_side="UP", final_state="CALLED",
+                               source="live", traded_window=True,
+                               reads={"called": {"side": "UP", "conf": 0.8, "price": 0.6, "fee": 0.017, "frac": 0.3,
+                                                 "right": right}}))
+    await make_user("ledger@example.com")
+    from ticklock.api.state import redis
+    for key in await redis().keys("ticklock:rl:*"):     # the suite shares one IP's sign-in budget
+        await redis().delete(key)
+    await login(client, "ledger@example.com")
+    r = await client.get("/api/calls/summary?days=1&horizon=15m")
+    assert r.status_code == 200, r.text
+    called = next(t for t in r.json()["types"] if t["type"] == "called")
+    assert called["n"] == 4 and called["right"] == 3 and called["ci"] and called["break_even"] > 0.6
+    recent = (await client.get("/api/calls/recent?days=1")).json()["calls"]
+    assert recent[0]["slug"].startswith("ledger-") and recent[0]["first_call"]["conf"] == 0.8

@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from ticklock import events
 from ticklock.api.state import db_event_sink, redis
 from ticklock.research.backfill import run_backfill
+from ticklock.research.calls_backfill import backfill_call_records
 from ticklock.research.nightly import run_nightly
 
 log = logging.getLogger("ticklock.research")
@@ -31,6 +32,10 @@ async def main() -> None:
         log.info("startup backfill: %s", res)
     except Exception:
         log.exception("startup backfill failed")
+    try:
+        await backfill_call_records()
+    except Exception:
+        log.exception("call-ledger backfill failed")
     due = next_run(datetime.now(UTC))
     while True:
         now = datetime.now(UTC)

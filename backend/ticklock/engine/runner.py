@@ -59,6 +59,7 @@ from ticklock.risk.engine import (
 from ticklock.risk.sizing import shrink, size_trade
 from ticklock.settings import Settings, get_settings
 from ticklock.signals.engine import LABELS, Conditions, MarketCall, Signal, State, apply, evaluate, resolve
+from ticklock.signals.ledger import CallLedger
 from ticklock.store import current_settings, get_control, set_control, upsert_market
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
@@ -93,6 +94,7 @@ class MarketCtx:
     graded: bool = False
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
+    ledger: CallLedger = field(default_factory=CallLedger)
 
     @property
     def slug(self) -> str:
@@ -488,6 +490,8 @@ class Engine:
 
     async def _grade(self, ctx: MarketCtx, outcome: str | None) -> None:
         ctx.graded = True
+        final_state = ctx.call.state.value
+        final_conf = ctx.signal.confidence if ctx.signal is not None else None
         side, result = resolve(ctx.call, outcome, now_ms())
         # Self-check of the settlement convention against our own index recording.
         mk = ctx.market
@@ -508,6 +512,11 @@ class Engine:
                                 reason=f"{result} (outcome {outcome or 'none'})",
                                 inputs={"outcome": outcome, "result": result, "history": ctx.call.history[-30:]},
                                 trace_id=trace_for(mk.slug)))
+            row = ctx.ledger.row(outcome=outcome, result=result, final_side=side, final_state=final_state,
+                                 final_conf=final_conf)
+            await s.merge(m.CallRecord(slug=mk.slug, asset=mk.asset, horizon=mk.horizon,
+                                       window_start=from_ms(mk.window_start_ms), window_end=from_ms(mk.window_end_ms),
+                                       source="live", traded_window=mk.horizon in self.runtime.windows, **row))
         if side and mk.horizon in self.runtime.windows:
             await events.emit("SIGNAL", "INFO", f"{mk.slug}: call {side} → {result}", actor="bot",
                               trace_id=trace_for(mk.slug), data={"outcome": outcome})
@@ -655,6 +664,9 @@ class Engine:
             prev = ctx.call.state
             changed = apply(ctx.call, sig, at)
             ctx.signal = sig
+            if at >= mk.window_start_ms:
+                ctx.ledger.observe(sig, (at - mk.window_start_ms) / max(1, mk.window_end_ms - mk.window_start_ms),
+                                   ctx.book, theta)
             if changed:
                 await self._log_signal(ctx, sig, prev)
             if mk.horizon in self.runtime.windows:
