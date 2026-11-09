@@ -86,6 +86,15 @@ Offline compose smoke test (CI job `compose-smoke`, first green in run 416760023
 stack on recorded venue data with no internet — services up, heartbeat after a soak, 16 markets
 discovered, stale recorded index data halts trading, zero orders.
 
+Found on 2026-11-09 by the health check's new engine-state section: the Engine's CPU grew with
+uptime (spoof filter scanned every market ever seen on each book message) until it hit 100% and
+the index feed went "stale" ~3,100 times a day; and the spoof flag never expired, so 20% of
+markets were blocked for the rest of their window. Both fixed with regression tests that fail on
+the old code; Engine CPU 100% → ~18%, memory 448 → 156 MB, loop lag ~3 ms right after deploy
+(health check 42563819632). Paper data from ≈ 2026-11-04 → 2026-11-09 04:27 UTC was taken under
+the degraded Engine: those trades count toward no gate, and research no longer uses our own
+recording of any market whose feeds were degraded (DECISIONS D26).
+
 ## 4. Not verified yet (and why)
 
 | Item | Why | What unblocks it |

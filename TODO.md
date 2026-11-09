@@ -77,4 +77,5 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [ ] Owner account created (needs you: the one-time link in the '2 · Deploy backend' run summary)
 - [x] Merge to main so the buttons appear under Actions → Run workflow (PR #2)
 - [x] Compose smoke test on recorded fixtures (`VENUE_MODE=fixtures`, CI job `compose-smoke`)
-
+- [ ] Engine CPU fix holds over hours (deploys 42561827149, 42563286221; follow-up check scheduled 2026-11-09 10:51 UTC)
+- [ ] PR from `claude/new-session-j7j0a7` to main (waiting for the owner's go-ahead)

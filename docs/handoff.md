@@ -1,8 +1,33 @@
-# Handoff — 2026-11-03 (session 2)
+# Handoff — 2026-11-09 (session 2, continued)
 
 === HANDOFF ===
 
-DONE (this session):
+DONE (2026-11-09):
+- 6-day check found the Engine at **100% CPU**, index feed "stale" ~3,100×/day, venue WS dropping
+  every minute. Measured from the server: the venue publishes each 1 s candle ~0.1–0.6 s into its
+  second and never revises it, so the lateness was ours.
+- Root cause: `SpoofFilter` scanned every market ever seen on each book message (12.8 µs → 2,319 µs
+  per message after 6 days). Fixed: per-market state, pruned with the market (`_forget_market`).
+  Heartbeat now carries `loop_lag_ms`, `loop_lag_max_ms`, `spoof_state`.
+- Spoof flag never expired (20% of markets blocked for the rest of their window). Now 60 s
+  (`hard_rules.SPOOF_RECENT_MS`). Research ignores our recording of a market whose feeds were
+  degraded during its window (D26). Paper trades from 11-04 → 11-09 04:27 UTC count toward no gate.
+- `5 · Health check` gained index-feed diagnostics, a direct venue-timing probe, engine resources,
+  engine status from Redis, signal-state and paper-trade counts per day (all read-only).
+- Tests: 110 unit + 17 API pass; CI green (runs 42561464454, 42562971824). Deploys 42561827149,
+  42563286221; post-deploy health check 42563819632: CPU 17.7%, 156 MB, lag 2.9 ms, spoof_state 816.
+- Failures ledger +2, DECISIONS D26, market mechanics (index timing), TEST-MATRIX, TEST-REPORT.
+
+IN PROGRESS:
+- Proving the CPU fix holds over hours: this session has a follow-up scheduled for 10:51 UTC
+  (scheduled task "Re-check Engine CPU fix after 6 h"). Pass = CPU and spoof_state flat, FEED
+  stale errors since 04:43 near zero, spoof NO_TRADE_RISK well below ~1,300/h.
+
+NEXT STEP:
+- After that check passes: open the PR `claude/new-session-j7j0a7` → main once the owner says go
+  (asked; not yet answered), then TODO §12 "Final report".
+
+EARLIER (2026-11-03):
 - **PR #2 merged** into main (14c99b1). Work continues on `claude/new-session-j7j0a7`, restarted
   from main (no PR open for it yet).
 - **`5 · Health check` reads engine state** (read-only psql over SSM): NO-side probe result and
@@ -24,12 +49,12 @@ DONE (this session):
 - Deploys: backend 41676963142 (probe body + publish fix), 41680011131 (classifier fix).
 - CI pulls retry on registry rate limits (ECR Public 'toomanyrequests' failed run 41678693695).
 
-IN PROGRESS:
-- Nothing mid-flight. Last deploy: backend run 41680011131 (probe classifier fix), verified by
+EARLIER STATUS (2026-11-03):
+- Nothing mid-flight then. Last deploy: backend run 41680011131 (probe classifier fix), verified by
   health check 41680342186 — HEALTH_OK, `no_side_convention = yes_terms`, no `_publish` crash
   since 16:10 UTC. CI green on run 41679316085.
 
-NEXT STEP:
+EARLIER NEXT STEP (done 2026-11-09):
 - Run `5 · Health check` (edit `ops/requests/health-check.json`) a few hours after the last
   deploy and confirm there are no new "Engine task _publish failed" events since 16:43 UTC.
 - Then open a PR from `claude/new-session-j7j0a7` to main (owner asked for merges via PR).
@@ -61,6 +86,8 @@ DO NOT:
 - Don't delete a stack in DELETE_FAILED/UPDATE_ROLLBACK_FAILED automatically.
 - Don't do multi-line source edits with `str.replace` scripts where the search text may be empty
   — it corrupted brokers.py once this session (restored from git); use the Edit tool.
+- Don't judge Engine performance from a local run without venue keys: it uses the 2 s REST book
+  poll, while the server streams books over the WebSocket (the CPU bug only showed there).
 - Local Docker: start `dockerd` yourself; build with
   `--secret id=extra_ca,src=/root/.ccr/ca-bundle.crt`; Docker Hub may answer 429 — retry.
 
