@@ -48,6 +48,8 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Offline venue (`VENUE_MODE=fixtures`): recorded data only, signed host refused, never signs | `test_venue_fixtures.py`, `test_hard_rules.py::test_fixtures_mode_never_signs_even_with_keys_present` | Unit |
 | Preview body wrapped in `request`, create body flat | `test_hard_rules.py::test_preview_wraps_the_order_and_create_sends_it_flat` | Unit |
 | Engine publish loop survives markets added mid-iteration | `test_engine_publish.py` | Unit |
+| Spoof filter: per-market state, cost independent of ended markets, pruned with the market, flags expire after 60 s | `test_spoof_filter_bounded.py` | Unit |
+| Research ignores our recording of a market when a required feed was degraded in its window | `test_spoof_filter_bounded.py::test_research_skips_our_recording_when_a_feed_was_degraded` | Unit |
 | Whole stack offline: services up, heartbeat, discovery, stale-feed halt, no orders, no internet | `infra/tests/compose_smoke.sh` (CI `compose-smoke`) | Integration |
 
 ## Accounts, roles, security

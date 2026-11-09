@@ -192,3 +192,17 @@ All are on the README to-do list.
   last events (with the venue's error text) and the latest ERROR/CRITICAL events, so a build
   session can verify the live Engine without a dashboard login. Events are redacted when
   written (`redact.py`), so the run log carries no secrets.
+
+## D26 — Spoof flags expire; degraded recordings don't feed backtests
+- A flagged level counts as spoof-like for `SPOOF_RECENT_MS` = 60 s (hard_rules, not a dashboard
+  setting). Within that window the size is ignored for sizing and ≥ 3 flags mean NO_TRADE_RISK, as
+  before. Alternatives: keep flags for the market's life (blocked 20% of markets for good) or drop
+  the NO_TRADE_RISK check (the hard rule only requires ignoring the size) — the 60 s window keeps
+  the conservative pause while it means "recent".
+- Research uses our own recording of a market only if every `feed_health` sample of `index:<asset>`
+  and `venue:markets` during its window was ok; otherwise the venue's backfill (or nothing).
+  Reason: while the Engine was CPU-starved (≈ 2026-11-04 → 2026-11-09 04:27 UTC) book snapshots
+  were stamped seconds late against a correctly-timed index — a fake, tradable-looking lag.
+- Paper trades from that period (all research-stage, 1,443) count toward no gate (gates only count
+  trades since a strategy's `paper_since`, and none has passed the backtest gate). They stay in
+  the database and on the performance page; this note is their caveat.

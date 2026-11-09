@@ -214,3 +214,34 @@ FIX:            iterate a snapshot (`list(...)`); a scan found no other loop ove
                 reproduces the exact RuntimeError without the fix.
 GENERALIZES TO: in asyncio, any `await` inside a loop over shared state is a yield point — loop
                 over a copy.
+
+## 2026-11-09 — Engine CPU grew with uptime until the index feed went "stale" ~3,100×/day
+TRIED:          6-day health check; added read-only diagnostics (arrival delay, batching, missing
+                seconds), timed the venue's candles directly from the server, `docker stats`.
+OBSERVED:       FEED stale events per day 23 → 533 → 1,680 → 2,948 → 3,107 → 3,132 since the
+                11-03 restart; recorded index arrival p50 0.73 s / p99 3.4 s / max 7.3 s in batches
+                of up to 5, no missing seconds; the venue itself published each candle ~0.1 s into
+                its second, never revised; Engine container at 100% CPU, venue WS dropping every
+                minute on keepalive ping timeouts. A fresh local Engine used ~25% CPU — but in REST
+                mode (no keys), so it never exercised the WebSocket book stream.
+ROOT CAUSE:     `SpoofFilter.observe` ran on every book message and looped over one flat dict of
+                (slug, side, price) for every market ever seen; entries of ended markets were never
+                removed. Benchmark: 12.8 µs per message at start, 2,319 µs after 6 days of ended
+                windows. The starved loop answered pings late, so the WS reconnected, adding load.
+FIX:            per-market state, dropped when the Engine prunes the market (`_forget_market`, also
+                the recorder's per-market cache): ~15–22 µs flat. Heartbeat carries `loop_lag_ms`
+                and `spoof_state`; the health check reads them. Tests fail on the old code
+                (17 → 2,441 µs). Verified: deploy 42561827149, Engine CPU 100% → 16–19%, memory
+                448 → 166 MB, loop lag ~4 ms, no WS drops.
+GENERALIZES TO: per-event work must be O(that event), never O(history) — key state by entity and
+                drop it with the entity; reproduce load in the mode production runs (WS vs REST).
+
+## 2026-11-09 — A market stayed NO_TRADE_RISK for the rest of its window after 3 spoof flags
+TRIED:          checked what the never-shrinking spoof `flagged` set did to trading.
+OBSERVED:       `recently_spoofed(slug) >= 3` → NO_TRADE_RISK; flags never expired, so 1,847 of
+                9,220 markets (20%) in a week were blocked for good once flagged (~30–42k state
+                entries a day).
+ROOT CAUSE:     "recently" had no time window; ordinary one-tick flicker accumulates flags.
+FIX:            flags count (and the flagged size is ignored for sizing, the hard rule) for
+                `SPOOF_RECENT_MS` = 60 s, then expire. Test `test_spoof_flag_is_recent_not_forever`.
+GENERALIZES TO: a name like "recent" is a requirement — give it a window and a test.

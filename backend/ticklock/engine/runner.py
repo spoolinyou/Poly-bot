@@ -551,7 +551,7 @@ class Engine:
                 continue
             if t - ev.before_min * 60_000 <= at <= t + ev.after_min * 60_000:
                 cond.risk_reasons.append(f"macro event: {ev.name}")
-        if self.spoof.recently_spoofed(mk.slug) >= 3:
+        if self.spoof.recently_spoofed(mk.slug, at) >= 3:
             cond.risk_reasons.append("spoof-like liquidity")
         return cond
 
@@ -586,6 +586,7 @@ class Engine:
         bounded however long the Engine runs."""
         self.markets.pop(slug, None)
         self.spoof.forget(slug)
+        self.recorder.forget(slug)
         self.last_halt_logged.pop(slug, None)
 
     async def _tick(self) -> None:

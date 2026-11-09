@@ -60,6 +60,9 @@ class Recorder:
             "bids": _levels(b.bids), "asks": _levels(b.asks), "state": b.state or None,
         })
 
+    def forget(self, slug: str) -> None:
+        self._last_book.pop(slug, None)
+
     def trade(self, t: Trade) -> None:
         self._trades.append({"ts": from_ms(t.local_ms), "slug": t.slug, "exchange_ms": t.exchange_ms,
                              "price": t.price, "qty": t.qty, "taker_side": t.taker_side or None})

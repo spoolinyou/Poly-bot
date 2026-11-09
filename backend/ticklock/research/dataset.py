@@ -6,6 +6,8 @@ otherwise the venue backfill (1-minute prices + 1-minute index).
 
 from __future__ import annotations
 
+import bisect
+import logging
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -17,6 +19,27 @@ from ticklock.db.session import session_scope
 from ticklock.research.backtest import MarketData, Snapshot
 from ticklock.venue.fees import DEFAULT_TAKER_THETA
 from ticklock.venue.models import Book, Level
+
+log = logging.getLogger(__name__)
+
+
+def degraded_slugs(markets: list[tuple[str, str, int, int]], bad: dict[str, list[int]]) -> set[str]:
+    """Markets whose window [start_s, end_s] holds a non-ok sample of a feed it depends on
+    (`index:<asset>` or `venue:markets`). Our recording of such a market isn't trusted: when the
+    Engine was starved (2026-11-04..09), book snapshots were stamped seconds late against a
+    correctly-timed index, which a backtest would read as a tradable lag. Those markets use the
+    venue's own backfill instead. `markets`: (slug, asset, start_s, end_s); `bad`: feed -> sorted
+    epoch seconds of non-ok samples."""
+    out = set()
+    for slug, asset, start, end in markets:
+        for feed in (f"index:{asset}", "venue:markets"):
+            ts = bad.get(feed)
+            if ts:
+                i = bisect.bisect_left(ts, start)
+                if i < len(ts) and ts[i] <= end:
+                    out.add(slug)
+                    break
+    return out
 
 
 def _levels(raw: list[list[str]] | None, reverse: bool) -> list[Level]:
@@ -46,6 +69,18 @@ async def load_markets(days: int = 45, horizons: tuple[str, ...] = ("5m", "15m",
         slugs = [r.slug for r in rows]
         recorded = set((await s.execute(select(m.BookSnapshot.slug).where(m.BookSnapshot.slug.in_(slugs))
                                         .distinct())).scalars())
+        bad: dict[str, list[int]] = defaultdict(list)
+        feeds = ["venue:markets"] + [f"index:{a}" for a in sorted({r.asset for r in rows})]
+        for feed, ts in (await s.execute(select(m.FeedHealth.feed, m.FeedHealth.ts).where(
+                m.FeedHealth.feed.in_(feeds), m.FeedHealth.status != "ok", m.FeedHealth.ts >= lo,
+                m.FeedHealth.ts <= hi).order_by(m.FeedHealth.ts))).all():
+            bad[feed].append(int(ts.timestamp()))
+        degraded = degraded_slugs([(r.slug, r.asset, int(r.window_start.timestamp()), int(r.window_end.timestamp()))
+                                   for r in rows if r.slug in recorded], bad)
+        if degraded:
+            log.info("%d recorded markets had a degraded feed during their window; using venue backfill",
+                     len(degraded))
+        recorded -= degraded
         points: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = defaultdict(list)
         for slug, ts, lp, sp in (await s.execute(select(m.PricePoint.slug, m.PricePoint.ts, m.PricePoint.long_price,
                                                        m.PricePoint.short_price).where(m.PricePoint.slug.in_(slugs))

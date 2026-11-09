@@ -63,3 +63,33 @@ async def test_engine_prune_forgets_spoof_state() -> None:
     await eng._tick()
     assert mk.slug not in eng.markets and mk.slug not in eng.spoof.seen and mk.slug not in eng.last_halt_logged
     await eng.client.close()
+
+
+def test_spoof_flag_is_recent_not_forever() -> None:
+    """A market used to stay NO_TRADE_RISK for the rest of its window once 3 levels had ever been
+    flagged (1,847 of 9,220 markets in a week). Flags now count only for SPOOF_RECENT_MS; within
+    that time the flagged size is still ignored for sizing (hard rule)."""
+    from ticklock import hard_rules
+    sf = SpoofFilter()
+    for k in range(3):                                       # three flickering levels
+        sf.observe(_book("m", k * 300, shift=k), k * 300)
+    t_flag = 900
+    sf.observe(_book("m", t_flag), t_flag)
+    assert sf.recently_spoofed("m", t_flag) >= 3
+    soon = t_flag + 10_000
+    flagged_level = next(iter(sf.flagged["m"]))
+    probe = _book("m", soon)
+    assert flagged_level not in {(s, lv.price) for s, lvs in (("bid", sf.aged(probe, soon).bids),
+                                                               ("ask", sf.aged(probe, soon).asks)) for lv in lvs}
+    later = t_flag + hard_rules.SPOOF_RECENT_MS + 1
+    assert sf.recently_spoofed("m", later) == 0
+    sf.observe(_book("m", later), later)
+    assert not sf.flagged["m"]                               # expired flags are dropped, state stays small
+
+
+def test_research_skips_our_recording_when_a_feed_was_degraded() -> None:
+    from ticklock.research.dataset import degraded_slugs
+    markets = [("ok", "btc", 1000, 1900), ("idx", "btc", 2000, 2900), ("venue", "eth", 3000, 3900),
+               ("other-asset", "eth", 2000, 2900)]
+    bad = {"index:btc": [2500], "venue:markets": [3100]}
+    assert degraded_slugs(markets, bad) == {"idx", "venue"}

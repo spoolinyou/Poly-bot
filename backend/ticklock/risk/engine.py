@@ -185,25 +185,32 @@ class SpoofFilter:
     docs/failures.md, 2026-11-09.)"""
 
     seen: dict[str, dict[tuple[str, Decimal], int]] = field(default_factory=dict)  # slug -> (side, price) -> first ms
-    flagged: dict[str, set[tuple[str, Decimal]]] = field(default_factory=dict)     # slug -> {(side, price)}
+    flagged: dict[str, dict[tuple[str, Decimal], int]] = field(default_factory=dict)  # slug -> (side, price) -> flagged ms
 
     def observe(self, book: Book, at_ms: int) -> None:
         current = {("bid", lv.price) for lv in book.bids[:5]} | {("ask", lv.price) for lv in book.asks[:5]}
         seen = self.seen.setdefault(book.slug, {})
         for key in [k for k in seen if k not in current]:
             if at_ms - seen[key] < hard_rules.SPOOF_VANISH_MS:
-                self.flagged.setdefault(book.slug, set()).add(key)
+                self.flagged.setdefault(book.slug, {})[key] = at_ms
             del seen[key]
         for key in current:
             seen.setdefault(key, at_ms)
+        flagged = self.flagged.get(book.slug)
+        if flagged:           # "recent" means within SPOOF_RECENT_MS; older flags expire
+            for key in [k for k, t in flagged.items() if at_ms - t > hard_rules.SPOOF_RECENT_MS]:
+                del flagged[key]
 
-    def recently_spoofed(self, slug: str) -> int:
-        return len(self.flagged.get(slug, ()))
+    def recently_spoofed(self, slug: str, at_ms: int | None = None) -> int:
+        flagged = self.flagged.get(slug, {})
+        if at_ms is None:
+            return len(flagged)
+        return sum(1 for t in flagged.values() if at_ms - t <= hard_rules.SPOOF_RECENT_MS)
 
     def aged(self, book: Book, at_ms: int, min_age_ms: int = hard_rules.SPOOF_VANISH_MS) -> Book:
         """The book with liquidity younger than min_age_ms removed (sizing ignores it)."""
         seen = self.seen.get(book.slug, {})
-        flagged = self.flagged.get(book.slug, set())
+        flagged = {k for k, t in self.flagged.get(book.slug, {}).items() if at_ms - t <= hard_rules.SPOOF_RECENT_MS}
 
         def keep(side: str, levels: list) -> list:  # type: ignore[type-arg]
             out = []

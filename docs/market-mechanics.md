@@ -115,3 +115,10 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 | US resolution: BRTI 60-obs average vs Chainlink (conflicting) | BRTI family, 60-sample last-minute average, ties Up. Chainlink is international/metals only |
 | US taker Θ = 0.06, maker −0.0125 | Θ = 0.0695 since 2026-10-19; maker rebate 0 at our volume tier |
 | International rules (Chainlink, Binance candle) | Reference only; not traded |
+
+## Index publication timing (measured 2026-11-09 from the server, us-east-1)
+- `GET /v1/asset-prices/history` (1S buckets) serves the candle stamped `T` about 0.1–0.6 s after
+  `T` begins (first seen 856–254 ms before `T+1`, 4 runs × 30 s, 250 ms polls); 0 of 118 candles
+  changed after first being served. So a 1 s candle is final when it appears, and the feed's 1 s
+  cadence + 500 ms stale rule has ~0.5 s of real headroom. ✅ measured (health checks 42560242008,
+  42560541826, 42562269344, 42562519187)
