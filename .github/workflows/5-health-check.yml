@@ -158,6 +158,10 @@ jobs:
           psql_q "SELECT count(DISTINCT slug) FILTER (WHERE reason LIKE '%spoof-like%'), count(DISTINCT slug) FROM signal_events WHERE ts > now() - interval '7 days'"
           echo "Closed paper trades per day (7 d): day | trades"
           psql_q "SELECT date_trunc('day', closed_at)::date, count(*) FROM bot_trades WHERE mode='paper' AND closed_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1"
+          echo "Owner account (no secrets): real owners | unused setup link expires at"
+          psql_q "SELECT (SELECT count(*) FROM users WHERE role='owner' AND NOT is_test), (SELECT max(expires_at) FROM one_time_tokens WHERE purpose='owner_setup' AND used_at IS NULL AND expires_at > now())"
+          echo "FEED stale errors since the CPU fix (2026-11-09 04:43 UTC): errors | recovered"
+          psql_q "SELECT count(*) FILTER (WHERE severity='ERROR'), count(*) FILTER (WHERE summary LIKE '%recovered') FROM events WHERE category='FEED' AND ts > '2026-11-09 04:43+00'"
           echo "Engine container resources:"
           docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' 2>&1 | grep -E 'engine|api|research|watchdog'
           echo "Engine log, last 2 h — slow/exception lines:"
