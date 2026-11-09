@@ -177,38 +177,51 @@ class OrderRateLimiter:
 
 @dataclass
 class SpoofFilter:
-    """Ignore size that appears and vanishes within SPOOF_VANISH_MS."""
+    """Ignore size that appears and vanishes within SPOOF_VANISH_MS.
 
-    seen: dict[tuple[str, str, Decimal], int] = field(default_factory=dict)   # (slug, side, price) -> first ms
-    flagged: set[tuple[str, str, Decimal]] = field(default_factory=set)
+    State is kept per market, so a book message costs O(levels of that market) however many
+    markets have come and gone; the Engine calls forget(slug) when it drops a market. (A single
+    flat dict scanned on every message grew with uptime and saturated the live Engine's CPU —
+    docs/failures.md, 2026-11-09.)"""
+
+    seen: dict[str, dict[tuple[str, Decimal], int]] = field(default_factory=dict)  # slug -> (side, price) -> first ms
+    flagged: dict[str, set[tuple[str, Decimal]]] = field(default_factory=dict)     # slug -> {(side, price)}
 
     def observe(self, book: Book, at_ms: int) -> None:
-        current = {(book.slug, "bid", lv.price) for lv in book.bids[:5]} | \
-                  {(book.slug, "ask", lv.price) for lv in book.asks[:5]}
-        for key in list(self.seen):
-            if key[0] != book.slug:
-                continue
-            if key not in current:
-                if at_ms - self.seen[key] < hard_rules.SPOOF_VANISH_MS:
-                    self.flagged.add(key)
-                del self.seen[key]
+        current = {("bid", lv.price) for lv in book.bids[:5]} | {("ask", lv.price) for lv in book.asks[:5]}
+        seen = self.seen.setdefault(book.slug, {})
+        for key in [k for k in seen if k not in current]:
+            if at_ms - seen[key] < hard_rules.SPOOF_VANISH_MS:
+                self.flagged.setdefault(book.slug, set()).add(key)
+            del seen[key]
         for key in current:
-            self.seen.setdefault(key, at_ms)
+            seen.setdefault(key, at_ms)
 
     def recently_spoofed(self, slug: str) -> int:
-        return sum(1 for k in self.flagged if k[0] == slug)
+        return len(self.flagged.get(slug, ()))
 
     def aged(self, book: Book, at_ms: int, min_age_ms: int = hard_rules.SPOOF_VANISH_MS) -> Book:
         """The book with liquidity younger than min_age_ms removed (sizing ignores it)."""
+        seen = self.seen.get(book.slug, {})
+        flagged = self.flagged.get(book.slug, set())
+
         def keep(side: str, levels: list) -> list:  # type: ignore[type-arg]
             out = []
             for lv in levels:
-                first = self.seen.get((book.slug, side, lv.price))
-                if first is not None and at_ms - first >= min_age_ms and (book.slug, side, lv.price) not in self.flagged:
+                first = seen.get((side, lv.price))
+                if first is not None and at_ms - first >= min_age_ms and (side, lv.price) not in flagged:
                     out.append(lv)
             return out
         return Book(book.slug, keep("bid", book.bids), keep("ask", book.asks), book.state,
                     book.exchange_ms, book.local_ms, book.last_trade)
 
     def clear(self, slug: str) -> None:
-        self.flagged = {k for k in self.flagged if k[0] != slug}
+        self.flagged.pop(slug, None)
+
+    def forget(self, slug: str) -> None:
+        """Drop everything about a market the Engine no longer tracks."""
+        self.seen.pop(slug, None)
+        self.flagged.pop(slug, None)
+
+    def size(self) -> int:
+        return sum(len(v) for v in self.seen.values()) + sum(len(v) for v in self.flagged.values())

@@ -186,6 +186,9 @@ class Engine:
         self._probe_at_ms = 0          # last conclusive NO-side probe
         self._probe_tried_ms = 0       # last attempt (at most one per 10 minutes)
         self.started_ms = now_ms()
+        self._hb_loop_t: float | None = None
+        self.loop_lag_ms: float | None = None
+        self.loop_lag_max_ms = 0.0
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
         self._feed_alerted: dict[str, str] = {}
@@ -578,13 +581,20 @@ class Engine:
                               raw_now=raw_now, raw_past=raw_past, sigma=sigma, est_error=err)
         return fair_value(inp)
 
+    def _forget_market(self, slug: str) -> None:
+        """Drop all per-market state an hour after grading, so memory and per-message work stay
+        bounded however long the Engine runs."""
+        self.markets.pop(slug, None)
+        self.spoof.forget(slug)
+        self.last_halt_logged.pop(slug, None)
+
     async def _tick(self) -> None:
         at = now_ms()
         for ctx in list(self.markets.values()):
             mk = ctx.market
             if ctx.graded:
                 if at - mk.window_end_ms > 3600_000:
-                    self.markets.pop(ctx.slug, None)
+                    self._forget_market(ctx.slug)
                 continue
             if at < mk.window_start_ms - 120_000 or at > mk.window_end_ms + 1000:
                 continue
@@ -918,10 +928,21 @@ class Engine:
                     await events.emit("FEED", "WARN", f"Optional feed {mon.name} is {st}", data=mon.snapshot(at))
 
     async def _heartbeat(self) -> None:
+        # Event-loop lag: how late this 1 s task runs. A starved loop delays feeds and cancels,
+        # so it is published with the heartbeat and read by '5 · Health check'.
+        loop_t = asyncio.get_running_loop().time()
+        if self._hb_loop_t is not None:
+            lag = max(0.0, (loop_t - self._hb_loop_t - 1.0) * 1000)
+            self.loop_lag_ms = lag if self.loop_lag_ms is None else 0.9 * self.loop_lag_ms + 0.1 * lag
+            self.loop_lag_max_ms = max(self.loop_lag_max_ms, lag)
+        self._hb_loop_t = loop_t
         await self.bus.heartbeat(now_ms(), {"mode": "live" if self.live_enabled else "paper",
                                             "kill": self.health.kill_switch, "markets": len(self.markets),
                                             "recorder_rows": self.recorder.rows_written,
                                             "recorder_errors": self.recorder.write_errors,
+                                            "loop_lag_ms": round(self.loop_lag_ms or 0.0, 1),
+                                            "loop_lag_max_ms": round(self.loop_lag_max_ms, 1),
+                                            "spoof_state": self.spoof.size(),
                                             "started_ms": self.started_ms, "commit": self.s.git_commit})
 
     # ================================================================== publishing
