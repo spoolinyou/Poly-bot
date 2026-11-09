@@ -17,6 +17,7 @@ GROUPS = {
     "limits": "Loss limits and exposure caps",
     "markets": "Which markets and coins",
     "exits": "Selling before settlement",
+    "strategies": "Strategy fine-tuning",
     "promotion": "Strategy promotion",
     "members": "Members and plans",
     "ai": "AI helpers",
@@ -59,6 +60,36 @@ HELP: dict[str, dict[str, Any]] = {
         "group": "sizing", "label": "CALLED size vs LOCKED", "unit": "pct",
         "what": "CALLED trades use this share of the size a LOCKED trade would get, because CALLED calls can still flip.",
         "higher": "Bigger CALLED trades.", "lower": "Smaller CALLED trades; 0% means only LOCKED calls are traded."},
+    # ------------------------------------------------------------------ strategies
+    "strategy_params.early_edge_max_frac_elapsed": {
+        "group": "strategies", "label": "Early value: latest entry", "unit": "pct",
+        "what": "Early value only buys in the first part of the window — up to this share of the window gone (50% = first half).",
+        "higher": "More chances to enter, but later entries pay prices that have already moved.",
+        "lower": "Only very early entries: best prices, least information."},
+    "strategy_params.early_edge_min_confidence": {
+        "group": "strategies", "label": "Early value: minimum confidence", "unit": "pct",
+        "what": "How sure the model must be (probability of the side it picks) before Early value buys.",
+        "higher": "Fewer early trades, right more often.", "lower": "More early trades, wrong more often — check the Calls page for accuracy at 10–50% of the window."},
+    "strategy_params.early_edge_min_edge": {
+        "group": "strategies", "label": "Early value: minimum edge", "unit": "cents",
+        "what": "How much cheaper than fair value the side must be, after fees, for Early value to buy. Can't go below the hard floor.",
+        "higher": "Fewer trades with more margin for model error.", "lower": "More trades on thinner margins."},
+    "strategy_params.late_window_max_frac_left": {
+        "group": "strategies", "label": "Late window: entry zone", "unit": "pct",
+        "what": "Late-window mispricing only enters when at most this share of the window is left (33% = last third).",
+        "higher": "Enter earlier in the window.", "lower": "Only the very end of the window."},
+    "strategy_params.feed_lag_min_lead": {
+        "group": "strategies", "label": "Spot leads index: minimum lead", "unit": "pct",
+        "what": "How far the spot-based fair value must be ahead of the index-only fair value (in probability) before this strategy enters.",
+        "higher": "Only big, clear leads.", "lower": "Act on smaller leads (more noise)."},
+    "strategy_params.feed_lag_min_book_age_ms": {
+        "group": "strategies", "label": "Spot leads index: stale-book time", "unit": "count",
+        "what": "Milliseconds the order book must have gone unchanged (it hasn't caught up yet) before this strategy enters.",
+        "higher": "Only books that are clearly stale.", "lower": "Act on fresher books (less likely to be behind)."},
+    "strategy_params.cross_window_min_gap": {
+        "group": "strategies", "label": "Cross-window: minimum gap", "unit": "pct",
+        "what": "How much cheaper (in probability) a side must be than in sibling windows that end at the same time.",
+        "higher": "Only large inconsistencies.", "lower": "Act on small inconsistencies (more noise)."},
     # ------------------------------------------------------------------ risk filters
     "thresholds.max_spread": {
         "group": "risk", "label": "Maximum spread", "unit": "cents",

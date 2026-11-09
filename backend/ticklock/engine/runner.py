@@ -61,7 +61,7 @@ from ticklock.settings import Settings, get_settings
 from ticklock.signals.engine import LABELS, Conditions, MarketCall, Signal, State, apply, evaluate, resolve
 from ticklock.signals.ledger import CallLedger
 from ticklock.store import current_settings, get_control, set_control, upsert_market
-from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
+from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.client import VenueError, make_client
@@ -748,12 +748,12 @@ class Engine:
         return "paper", stage
 
     async def _maybe_trade(self, ctx: MarketCtx, sig: Signal, at: int) -> None:
-        if sig.state not in (State.CALLED, State.LOCKED) or sig.side is None or ctx.book is None or ctx.fv is None:
+        if not may_enter(sig) or sig.side is None or ctx.book is None or ctx.fv is None:
             return
         th = self.runtime.thresholds
         mk = ctx.market
         theta = mk.fee_coefficient or DEFAULT_TAKER_THETA
-        for spec in CANDIDATES:
+        for spec in specs_for(self.runtime):
             key = (spec.id, mk.slug)
             ectx = EntryContext(sig, mk.horizon, ctx.fv.seconds_left, mk.window_s, key in self.positions,
                                 ctx.p_spot, ctx.p_index_only,
@@ -833,8 +833,10 @@ class Engine:
                                            self.runtime.config_hash(), spec.version)
         await asyncio.sleep(random.uniform(*hard_rules.ENTRY_JITTER_MS) / 1000)
         book = ctx.book
-        if book is None or ctx.signal is None or ctx.signal.state not in (State.CALLED, State.LOCKED) \
-                or ctx.signal.side != sig.side:
+        still_ok = ctx.signal is not None and (
+            may_enter(ctx.signal) if spec.id.startswith("early_edge")
+            else ctx.signal.state in (State.CALLED, State.LOCKED))
+        if book is None or ctx.signal is None or not still_ok or ctx.signal.side != sig.side:
             self.positions.pop(key, None)
             return
         broker = self.live if mode == "live" else self.paper

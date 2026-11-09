@@ -49,6 +49,18 @@ class Thresholds(BaseModel):
         return self
 
 
+class StrategyParams(BaseModel):
+    """Tunable parameters of the candidate strategies (see ticklock.strategies)."""
+
+    late_window_max_frac_left: float = Field(0.33, ge=0.05, le=1.0)
+    feed_lag_min_lead: float = Field(0.05, ge=0.01, le=0.30)
+    feed_lag_min_book_age_ms: int = Field(400, ge=0, le=5000)
+    cross_window_min_gap: float = Field(0.03, ge=0.005, le=0.30)
+    early_edge_max_frac_elapsed: float = Field(0.50, ge=0.05, le=1.0)
+    early_edge_min_confidence: float = Field(0.65, ge=0.5, le=0.99)
+    early_edge_min_edge: Decimal = Field(Decimal("0.04"), ge=hard_rules.MIN_EDGE_FLOOR, le=Decimal("0.30"))
+
+
 class Sizing(BaseModel):
     preset: PresetName = "conservative"
     custom_risk: Decimal = Field(Decimal("0.005"), gt=0, le=hard_rules.MAX_RISK_PER_TRADE)
@@ -82,6 +94,7 @@ class RuntimeSettings(BaseModel):
     record_windows: list[str] = Field(default_factory=lambda: ["5m", "15m", "1h", "1d"])
     coins: Literal["all"] | list[str] = "all"
     thresholds: Thresholds = Field(default_factory=Thresholds)
+    strategy_params: StrategyParams = Field(default_factory=StrategyParams)
     sizing: Sizing = Field(default_factory=Sizing)
     limits: Limits = Field(default_factory=Limits)
     auto_promote: bool = False

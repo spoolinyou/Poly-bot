@@ -47,12 +47,32 @@ def _state_scale(sig: Signal, called_fraction: float) -> float:
     return 1.0 if sig.state == State.LOCKED else called_fraction
 
 
+# States in which no strategy may enter (system/risk problems, flips, settled).
+NO_ENTRY = {State.HALTED, State.NO_TRADE_RISK, State.WATCHING, State.FLIPPED, State.LOCKED_AT_RISK, State.RESOLVED}
+# States the early-value strategy may enter from (it uses its own confidence and edge bars).
+EARLY_STATES = {State.UNDECIDED, State.LEAN, State.CALLED, State.NO_TRADE_NO_EDGE, State.LOCKED}
+
+
+def may_enter(sig: Signal) -> bool:
+    return sig.side is not None and sig.state not in NO_ENTRY
+
+
 def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Intent | None:
     sig = ctx.signal
-    if sig.side is None or ctx.has_position or sig.state not in (State.CALLED, State.LOCKED):
+    if sig.side is None or ctx.has_position or not may_enter(sig):
         return None
     frac_left = ctx.seconds_left / max(ctx.window_s, 1)
     p = spec.params
+    if spec.id.startswith("early_edge"):
+        elapsed = 1 - frac_left
+        conf, edge = sig.confidence or 0.0, sig.edge
+        if (sig.state in EARLY_STATES and elapsed <= p.get("max_frac_elapsed", 0.5)
+                and conf >= p.get("min_confidence", 0.65) and edge is not None and edge >= float(p.get("min_edge", 0.04))):
+            return Intent(sig.side, _state_scale(sig, called_fraction),
+                          f"early value: {conf:.0%} sure at {elapsed:.0%} of the window, edge {edge * 100:.1f}¢")
+        return None
+    if sig.state not in (State.CALLED, State.LOCKED):
+        return None
     if spec.id == "late_window":
         if frac_left <= p.get("max_frac_left", 0.33):
             return Intent(sig.side, _state_scale(sig, called_fraction), f"late window ({frac_left:.0%} left)")
@@ -94,11 +114,29 @@ CANDIDATES: list[StrategySpec] = [
     StrategySpec("cross_window", "Cross-window consistency", 1,
                  "Windows ending at the same time share the same close value; buy the side that is "
                  "cheap relative to its sibling windows.", {"min_gap": 0.03}),
+    StrategySpec("early_edge", "Early value", 1,
+                 "Buy the model's side early in the window (before the market has priced the move in) when "
+                 "its confidence and the edge after fees both clear their own bars — not waiting for CALLED.",
+                 {"max_frac_elapsed": 0.5, "min_confidence": 0.65, "min_edge": 0.04}),
 ]
 
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),
 # complete-set gaps can't exist on a one-book venue (DECISIONS D16), Kalshi cross-venue is off.
 RESEARCH_ONLY = ["maker_quotes", "complete_set", "kalshi_cross_venue"]
+
+
+def specs_for(runtime: Any) -> list[StrategySpec]:
+    """The candidates with the tunable parameters from the runtime settings applied."""
+    sp = runtime.strategy_params
+    over = {
+        "late_window": {"max_frac_left": sp.late_window_max_frac_left},
+        "feed_lag": {"min_lead": sp.feed_lag_min_lead, "min_book_age_ms": sp.feed_lag_min_book_age_ms},
+        "cross_window": {"min_gap": sp.cross_window_min_gap},
+        "early_edge": {"max_frac_elapsed": sp.early_edge_max_frac_elapsed,
+                       "min_confidence": sp.early_edge_min_confidence, "min_edge": float(sp.early_edge_min_edge)},
+    }
+    return [StrategySpec(c.id, c.name, c.version, c.description, {**c.params, **over.get(c.id, {})})
+            for c in CANDIDATES]
 
 
 def by_id(sid: str) -> StrategySpec | None:

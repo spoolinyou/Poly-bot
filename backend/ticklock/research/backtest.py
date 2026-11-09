@@ -23,8 +23,9 @@ from ticklock.config_schema import Thresholds
 from ticklock.model.calibration import Calibrator
 from ticklock.model.fairvalue import FairValueInputs, fair_value
 from ticklock.model.rawindex import raw_from_a
-from ticklock.signals.engine import Conditions, MarketCall, State, apply, evaluate
-from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
+from ticklock.signals.engine import Conditions, MarketCall, apply, evaluate, resolve
+from ticklock.signals.ledger import CallLedger
+from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter
 from ticklock.venue.fees import exact_fee, round_fee
 from ticklock.venue.models import Book, Level
 
@@ -145,10 +146,13 @@ def _fill(md: MarketData, side: str, i: int, contracts_usd: Decimal) -> tuple[De
 
 def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list[StrategySpec],
                     siblings: dict[tuple[str, int], dict[int, tuple[float, float]]] | None = None,
-                    sample_preds: list[tuple[float, int, str]] | None = None) -> list[SimTrade]:
-    """Run every strategy over one settled market; return its simulated trades."""
+                    sample_preds: list[tuple[float, int, str]] | None = None,
+                    ledger_out: list[dict[str, Any]] | None = None) -> list[SimTrade]:
+    """Run every strategy over one settled market; return its simulated trades. With ledger_out,
+    also append the market's call-ledger row (same call types as the live ledger)."""
     trades: list[SimTrade] = []
     call = MarketCall(md.slug)
+    ledger = CallLedger() if ledger_out is not None else None
     taken: set[str] = set()
     outcome_up = 1 if md.outcome == "UP" else 0
     for i, snap in enumerate(md.snapshots):
@@ -175,7 +179,9 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
         sig = evaluate(call, now_ms=snap.t * 1000, fv=fv, p_cal_up=p_cal, book=book, theta=md.theta,
                        cond=cond, th=th)
         apply(call, sig, snap.t * 1000)
-        if sig.state not in (State.CALLED, State.LOCKED) or sig.side is None:
+        if ledger is not None:
+            ledger.observe(sig, (snap.t - md.open_s) / max(1, md.close_s - md.open_s), book, md.theta)
+        if not may_enter(sig) or sig.side is None:
             continue
         gap = None
         if siblings is not None:
@@ -202,6 +208,13 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
             trades.append(SimTrade(spec.id, md.slug, md.asset, md.horizon, snap.t, sig.side, sig.state.value,
                                    sig.confidence or 0.0, avg, qty, fee, slip, pnl, win, md.fidelity))
             taken.add(spec.id)
+    if ledger is not None and ledger_out is not None:
+        final_state = call.state.value                 # before resolve() marks it RESOLVED
+        final_side, result = resolve(call, md.outcome, md.close_s * 1000)
+        conf = (ledger.reads.get("locked") or ledger.reads.get("called") or {}).get("conf")
+        ledger_out.append({"slug": md.slug, "asset": md.asset, "horizon": md.horizon,
+                           **ledger.row(outcome=md.outcome, result=result, final_side=final_side,
+                                        final_state=final_state, final_conf=conf)})
     return trades
 
 
