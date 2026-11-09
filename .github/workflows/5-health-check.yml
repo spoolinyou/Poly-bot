@@ -98,7 +98,7 @@ jobs:
           echo "---- engine state (read-only) ----"
           SRC="$(readlink -f /opt/ticklock/current-src)"
           psql_q() { docker compose --env-file /etc/ticklock/compose.env -f "$SRC/infra/docker-compose.yml" \
-                       exec -T db psql -U ticklock -d ticklock -At -F ' | ' -c "$1" 2>&1 | head -20; }
+                       exec -T db psql -U ticklock -d ticklock -At -F ' | ' -c "$1" 2>&1 | head -30; }
           echo "NO-side order format (control_state):"
           psql_q "SELECT coalesce(value->>'value','unset'), to_timestamp((value->>'at_ms')::bigint/1000.0), updated_by FROM control_state WHERE key='no_side_convention'"
           echo "Last NO-side probe events:"
@@ -107,6 +107,15 @@ jobs:
           psql_q "SELECT category, severity, count(*) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') GROUP BY 1,2 ORDER BY 3 DESC"
           echo "Latest ERROR/CRITICAL events (summary, reason; logs are redacted when written):"
           psql_q "SELECT ts, category, severity, left(summary, 120), left(reason, 200) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') ORDER BY ts DESC LIMIT 12"
+          echo "---- index feed diagnostics ----"
+          echo "FEED stale events per day (7 d): day | errors | recovered"
+          psql_q "SELECT date_trunc('day', ts)::date, count(*) FILTER (WHERE severity='ERROR'), count(*) FILTER (WHERE summary LIKE '%recovered') FROM events WHERE category='FEED' AND ts > now() - interval '7 days' GROUP BY 1 ORDER BY 1"
+          echo "Index arrival delay, last 6 h: asset | seconds | missing | p50 | p90 | p99 | max delay ms (received - end of second)"
+          psql_q "SELECT asset, count(*), (max(extract(epoch from ts)) - min(extract(epoch from ts)) + 1 - count(*))::int, percentile_disc(0.5) WITHIN GROUP (ORDER BY d), percentile_disc(0.9) WITHIN GROUP (ORDER BY d), percentile_disc(0.99) WITHIN GROUP (ORDER BY d), max(d) FROM (SELECT asset, ts, received_ms - (extract(epoch from ts)::bigint + 1) * 1000 AS d FROM index_ticks WHERE ts > now() - interval '6 hours') x GROUP BY 1 ORDER BY 1"
+          echo "Index arrival batching, last 1 h (seconds that arrived in the same poll): asset | batch size | polls"
+          psql_q "SELECT asset, n, count(*) FROM (SELECT asset, received_ms, count(*) AS n FROM index_ticks WHERE ts > now() - interval '1 hour' GROUP BY 1, 2) x GROUP BY 1, 2 ORDER BY 1, 2"
+          echo "Missing-second runs, last 6 h (btc): gap seconds | count"
+          psql_q "SELECT g, count(*) FROM (SELECT (extract(epoch from ts) - extract(epoch from lag(ts) OVER (ORDER BY ts)))::int - 1 AS g FROM index_ticks WHERE asset='btc' AND ts > now() - interval '6 hours') x WHERE g > 0 GROUP BY 1 ORDER BY 1"
           echo "---- latency from the server ----"
           for u in https://gateway.polymarket.us/v1/markets?limit=1 https://api.polymarket.us/v1/account/balances \
                    https://ws-feed.exchange.coinbase.com https://api.kraken.com/0/public/Time \
