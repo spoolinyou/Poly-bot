@@ -18,14 +18,26 @@ DONE (2026-11-09):
   42563286221; post-deploy health check 42563819632: CPU 17.7%, 156 MB, lag 2.9 ms, spoof_state 816.
 - Failures ledger +2, DECISIONS D26, market mechanics (index timing), TEST-MATRIX, TEST-REPORT.
 
+REVIEW FIXES (2026-11-09, later):
+- Independent review found the stored NO-side "yes_terms" rested on an echo that fits both
+  readings. Withdrawn; the probe now uses post-only previews with resting + crossing controls.
+  Live result: previews accept even a crossing post-only order, so previews can't settle it —
+  NO-side format is UNVERIFIED, live NO entries stay blocked, probe retries daily. Settling it
+  needs another method (e.g. a 1-contract live post-only order): the owner's decision.
+- Health check output bounded (marker repeated last); research needs an `engine:loop` sample in
+  every minute; fixtures mode refused in prod; spoof-window hard-rule test; smoke-test fixes.
+- One `_publish` "dictionary changed size" at 10:05 UTC on the build with the 11-03 fix; cause not
+  proven. Failure events now carry `data.where` (last 4 frames) — read it on the next one.
+- Deploys 42599708823, 42601103669; CI 42599193698, 42600658919 green; 137 backend tests.
+
 IN PROGRESS:
-- Proving the CPU fix holds over hours: this session has a follow-up scheduled for 10:51 UTC
-  (scheduled task "Re-check Engine CPU fix after 6 h"). Pass = CPU and spoof_state flat, FEED
-  stale errors since 04:43 near zero, spoof NO_TRADE_RISK well below ~1,300/h.
+- PR `claude/new-session-j7j0a7` → main opened at the owner's request (2026-11-09); review and
+  merge are the owner's. A scheduled check fires 10:51 UTC ("Re-check Engine CPU fix after 6 h").
 
 NEXT STEP:
-- After that check passes: open the PR `claude/new-session-j7j0a7` → main once the owner says go
-  (asked; not yet answered), then TODO §12 "Final report".
+- Read the 10:51 check; if a `_publish` failure recurs, use its `data.where` to fix the cause.
+- Owner: create the account from the newest "2 · Deploy backend" run summary (link valid until
+  2026-11-10 11:36 UTC; a deploy after that issues a new one while no owner exists).
 
 EARLIER (2026-11-03):
 - **PR #2 merged** into main (14c99b1). Work continues on `claude/new-session-j7j0a7`, restarted
