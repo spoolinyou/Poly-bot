@@ -94,79 +94,71 @@ jobs:
       - name: Server checks (through Systems Manager)
         run: |
           cat > /tmp/server.sh <<'EOF'
-          /opt/ticklock/bin/healthcheck.sh
-          echo "---- engine state (read-only) ----"
+          # Output must stay well under ssm_run.sh's 150-line tail; the marker is repeated last.
+          hc="$(/opt/ticklock/bin/healthcheck.sh)"; echo "$hc"
+          marker="$(echo "$hc" | grep -E '^HEALTH_(OK|ATTENTION)$' | tail -1)"
+          echo "---- engine state (read-only; events are redacted when written) ----"
           SRC="$(readlink -f /opt/ticklock/current-src)"
-          psql_q() { docker compose --env-file /etc/ticklock/compose.env -f "$SRC/infra/docker-compose.yml" \
-                       exec -T db psql -U ticklock -d ticklock -At -F ' | ' -c "$1" 2>&1 | head -30; }
-          echo "NO-side order format (control_state):"
-          psql_q "SELECT coalesce(value->>'value','unset'), to_timestamp((value->>'at_ms')::bigint/1000.0), updated_by FROM control_state WHERE key='no_side_convention'"
+          dc() { docker compose --env-file /etc/ticklock/compose.env -f "$SRC/infra/docker-compose.yml" "$@"; }
+          psql_q() { dc exec -T db psql -U ticklock -d ticklock -At -F ' | ' -c "$1" 2>&1 | head -"${2:-8}"; }
+          one() { echo "regexp_replace(left($1, $2), '\s+', ' ', 'g')"; }   # one line, bounded length
+          echo "NO-side order format (control_state): value | at | method"
+          psql_q "SELECT coalesce(value->>'value','unset'), to_timestamp((value->>'at_ms')::bigint/1000.0), coalesce(value->>'method','-') FROM control_state WHERE key='no_side_convention'" 2
           echo "Last NO-side probe events:"
-          psql_q "SELECT ts, severity, summary, left(coalesce(data->>'detail', data::text), 300) FROM events WHERE summary LIKE 'NO-side order format%' ORDER BY ts DESC LIMIT 3"
-          echo "ERROR/CRITICAL events in the last 24 h by category:"
-          psql_q "SELECT category, severity, count(*) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') GROUP BY 1,2 ORDER BY 3 DESC"
-          echo "Latest ERROR/CRITICAL events (summary, reason; logs are redacted when written):"
-          psql_q "SELECT ts, category, severity, left(summary, 120), left(reason, 200) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') ORDER BY ts DESC LIMIT 12"
-          echo "---- index feed diagnostics ----"
-          echo "FEED stale events per day (7 d): day | errors | recovered"
-          psql_q "SELECT date_trunc('day', ts)::date, count(*) FILTER (WHERE severity='ERROR'), count(*) FILTER (WHERE summary LIKE '%recovered') FROM events WHERE category='FEED' AND ts > now() - interval '7 days' GROUP BY 1 ORDER BY 1"
-          echo "Index arrival delay, last 6 h: asset | seconds | missing | p50 | p90 | p99 | max delay ms (received - end of second)"
-          psql_q "SELECT asset, count(*), (max(extract(epoch from ts)) - min(extract(epoch from ts)) + 1 - count(*))::int, percentile_disc(0.5) WITHIN GROUP (ORDER BY d), percentile_disc(0.9) WITHIN GROUP (ORDER BY d), percentile_disc(0.99) WITHIN GROUP (ORDER BY d), max(d) FROM (SELECT asset, ts, received_ms - (extract(epoch from ts)::bigint + 1) * 1000 AS d FROM index_ticks WHERE ts > now() - interval '6 hours') x GROUP BY 1 ORDER BY 1"
-          echo "Index arrival batching, last 1 h (seconds that arrived in the same poll): asset | batch size | polls"
-          psql_q "SELECT asset, n, count(*) FROM (SELECT asset, received_ms, count(*) AS n FROM index_ticks WHERE ts > now() - interval '1 hour' GROUP BY 1, 2) x GROUP BY 1, 2 ORDER BY 1, 2"
-          echo "Missing-second runs, last 6 h (btc): gap seconds | count"
-          psql_q "SELECT g, count(*) FROM (SELECT (extract(epoch from ts) - extract(epoch from lag(ts) OVER (ORDER BY ts)))::int - 1 AS g FROM index_ticks WHERE asset='btc' AND ts > now() - interval '6 hours') x WHERE g > 0 GROUP BY 1 ORDER BY 1"
-          echo "Venue publish delay seen directly from the server (30 s, poll every 250 ms): first-seen ms after end of second"
+          psql_q "SELECT ts, severity, $(one summary 90), $(one "coalesce(data->>'detail', data::text)" 220) FROM events WHERE summary LIKE '%NO-side order format%' ORDER BY ts DESC LIMIT 3" 3
+          echo "ERROR/CRITICAL events, last 24 h: category | severity | count"
+          psql_q "SELECT category, severity, count(*) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') GROUP BY 1,2 ORDER BY 3 DESC" 6
+          echo "Latest ERROR/CRITICAL events:"
+          psql_q "SELECT ts, category, severity, $(one summary 100), $(one reason 120) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') ORDER BY ts DESC LIMIT 6" 6
+          echo "FEED stale errors, last 6 h | last 24 h"
+          psql_q "SELECT count(*) FILTER (WHERE ts > now() - interval '6 hours'), count(*) FROM events WHERE category='FEED' AND severity='ERROR' AND ts > now() - interval '24 hours'" 1
+          echo "Index arrival delay, last 1 h: asset | seconds | missing | p50 | p99 | max ms after the second ends"
+          psql_q "SELECT asset, count(*), (max(extract(epoch from ts)) - min(extract(epoch from ts)) + 1 - count(*))::int, percentile_disc(0.5) WITHIN GROUP (ORDER BY d), percentile_disc(0.99) WITHIN GROUP (ORDER BY d), max(d) FROM (SELECT asset, ts, received_ms - (extract(epoch from ts)::bigint + 1) * 1000 AS d FROM index_ticks WHERE ts > now() - interval '1 hour') x GROUP BY 1 ORDER BY 1" 4
+          echo "Venue index publish timing from the server (20 s, 2 polls/s): first seen, ms after the second ends"
           python3 - <<'PY'
           import json, time, urllib.request
-          seen, first, polls, val0, val1 = set(), {}, 0, {}, {}
+          seen, first, polls, errors, val0, val1 = set(), {}, 0, {}, {}, {}
           url = "https://gateway.polymarket.us/v1/asset-prices/history?assets=crypto:btc&from={}&to=0&bucket=ASSET_PRICE_BUCKET_1S"
-          end = time.time() + 30
+          end = time.time() + 20
           while time.time() < end:
               t0 = time.time()
               try:
-                  with urllib.request.urlopen(url.format(int(t0) - 10), timeout=5) as r:
+                  req = urllib.request.Request(url.format(int(t0) - 10), headers={"User-Agent": "TickLock-health"})
+                  with urllib.request.urlopen(req, timeout=5) as r:
                       data = json.load(r)
                   now = time.time()
                   polls += 1
                   for s in data.get("series", []):
                       for c in s.get("candles", []):
                           ts = int(c["timestamp"])
-                          val0.setdefault(ts, (c.get("close"), c.get("tickCount"))); val1[ts] = (c.get("close"), c.get("tickCount"))
+                          val0.setdefault(ts, c.get("close")); val1[ts] = c.get("close")
                           if ts not in seen:
                               seen.add(ts)
                               if polls > 1:   # the first poll only marks what already exists
                                   first[ts] = (now - (ts + 1)) * 1000
               except Exception as e:
-                  print("poll error", type(e).__name__)
-              time.sleep(max(0, 0.25 - (time.time() - t0)))
+                  errors[type(e).__name__] = errors.get(type(e).__name__, 0) + 1
+              time.sleep(max(0, 0.5 - (time.time() - t0)))
           d = sorted(first.values())
+          rev = sum(1 for t in first if val0[t] != val1[t])
           if d:
               q = lambda p: round(d[min(len(d) - 1, int(p * len(d)))])
-              print(f"seconds={len(d)} p50={q(0.5)} p90={q(0.9)} p99={q(0.99)} max={round(d[-1])}")
-          rev = [t for t in first if val0[t] != val1[t]]
-          print(f"revised after first seen: {len(rev)} of {len(first)}; examples (close, tickCount first -> last):",
-                [(t, val0[t], val1[t]) for t in rev[:3]])
+              print(f"seconds={len(d)} p50={q(0.5)} p99={q(0.99)} max={round(d[-1])} revised={rev} poll_errors={errors or 0}")
+          else:
+              print(f"no data; poll_errors={errors or 0}")
           PY
-          echo "Engine state size: paper trades closed | open | signal events | markets rows | engine status"
-          psql_q "SELECT count(*) FILTER (WHERE closed_at IS NOT NULL), count(*) FILTER (WHERE closed_at IS NULL), (SELECT count(*) FROM signal_events), (SELECT count(*) FROM markets) FROM bot_trades WHERE mode='paper'"
-          echo "Engine status (heartbeat): loop lag, spoof-filter state, markets in memory"
-          docker compose --env-file /etc/ticklock/compose.env -f "$SRC/infra/docker-compose.yml" exec -T redis redis-cli get ticklock:engine:status
-          echo "Signal states entered per day (7 d): day | NO_TRADE_RISK for spoof | NO_TRADE_RISK other | HALTED | CALLED | LOCKED"
-          psql_q "SELECT date_trunc('day', ts)::date, count(*) FILTER (WHERE state='NO_TRADE_RISK' AND reason LIKE '%spoof-like%'), count(*) FILTER (WHERE state='NO_TRADE_RISK' AND reason NOT LIKE '%spoof-like%'), count(*) FILTER (WHERE state='HALTED'), count(*) FILTER (WHERE state='CALLED'), count(*) FILTER (WHERE state='LOCKED') FROM signal_events WHERE ts > now() - interval '7 days' GROUP BY 1 ORDER BY 1"
-          echo "Share of markets (7 d) that ever hit the spoof flag | markets with signal events"
-          psql_q "SELECT count(DISTINCT slug) FILTER (WHERE reason LIKE '%spoof-like%'), count(DISTINCT slug) FROM signal_events WHERE ts > now() - interval '7 days'"
+          echo "State size: paper trades closed | open | signal events | markets rows"
+          psql_q "SELECT count(*) FILTER (WHERE closed_at IS NOT NULL), count(*) FILTER (WHERE closed_at IS NULL), (SELECT count(*) FROM signal_events), (SELECT count(*) FROM markets) FROM bot_trades WHERE mode='paper'" 1
+          echo "Engine status (heartbeat): markets in memory, loop lag, spoof-filter state"
+          dc exec -T redis redis-cli get ticklock:engine:status 2>&1 | head -c 600; echo
           echo "Closed paper trades per day (7 d): day | trades"
-          psql_q "SELECT date_trunc('day', closed_at)::date, count(*) FROM bot_trades WHERE mode='paper' AND closed_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1"
+          psql_q "SELECT date_trunc('day', closed_at)::date, count(*) FROM bot_trades WHERE mode='paper' AND closed_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1" 8
           echo "Owner account (no secrets): real owners | unused setup link expires at"
-          psql_q "SELECT (SELECT count(*) FROM users WHERE role='owner' AND NOT is_test), (SELECT max(expires_at) FROM one_time_tokens WHERE purpose='owner_setup' AND used_at IS NULL AND expires_at > now())"
-          echo "FEED stale errors since the CPU fix (2026-11-09 04:43 UTC): errors | recovered"
-          psql_q "SELECT count(*) FILTER (WHERE severity='ERROR'), count(*) FILTER (WHERE summary LIKE '%recovered') FROM events WHERE category='FEED' AND ts > '2026-11-09 04:43+00'"
-          echo "Engine container resources:"
-          docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' 2>&1 | grep -E 'engine|api|research|watchdog'
-          echo "Engine log, last 2 h — slow/exception lines:"
-          docker compose --env-file /etc/ticklock/compose.env -f "$SRC/infra/docker-compose.yml" logs --since 2h engine 2>&1 \
-            | grep -iE 'index poll|failed|slow|exception|warning' | tail -8
+          psql_q "SELECT (SELECT count(*) FROM users WHERE role='owner' AND NOT is_test), (SELECT max(expires_at) FROM one_time_tokens WHERE purpose='owner_setup' AND used_at IS NULL AND expires_at > now())" 1
+          echo "Container resources:"
+          docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' 2>&1 | grep -E 'engine|api|research|watchdog' | head -4
+          echo "Engine feed warnings, last 2 h (venue WS / index poll only):"
+          dc logs --since 2h engine 2>&1 | grep -E 'venue ws (error|silent)|index poll (failed|crashed)' | cut -c1-200 | tail -5
           echo "---- latency from the server ----"
           for u in https://gateway.polymarket.us/v1/markets?limit=1 https://api.polymarket.us/v1/account/balances \
                    https://ws-feed.exchange.coinbase.com https://api.kraken.com/0/public/Time \
@@ -175,6 +167,7 @@ jobs:
                    https://api.binance.us/api/v3/time https://stream.binance.us:9443/ https://api.binance.com/api/v3/time; do
             curl -s -o /dev/null -m 10 -w "%{http_code} connect=%{time_connect}s first_byte=%{time_starttransfer}s $u\n" "$u" || echo "000 unreachable $u"
           done
+          echo "$marker"
           EOF
           set +e
           SSM_OUTPUT_FILE=/tmp/server.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/server.sh 300
@@ -193,7 +186,7 @@ jobs:
             echo ""
             echo "### Server"
             echo '```'
-            head -120 /tmp/server.out 2>/dev/null || echo "not checked"
+            cat /tmp/server.out 2>/dev/null || echo "not checked"
             echo '```'
             echo "Reading the latency lines: 'connect' is the network round trip; 401 from api.polymarket.us is expected (no key sent); 451 from api.binance.com means US IPs are blocked (TickLock never uses it)."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -79,8 +79,10 @@ validator rejects; rollback needed network access to re-fetch old commits.
 Found after the merge (health check reading engine state, 2026-11-03): the NO-side probe's
 preview body was missing its `request` wrapper (HTTP 400 every 10 min); the probe's classifier
 read a zero average price as a fill; the Engine's publish loop crashed when discovery added
-markets mid-loop. All fixed with regression tests. **NO-side order format: YES terms**, confirmed
-by a live preview (never placed) at 16:44 UTC — health check 41677893328.
+markets mid-loop. All fixed with regression tests. ~~NO-side order format: YES terms~~ —
+**withdrawn 2026-11-09**: that preview echo can't tell the two readings apart (review finding). The
+NO-side format is UNVERIFIED again; a post-only probe now decides it, and live NO orders stay
+blocked until it confirms twice.
 
 Offline compose smoke test (CI job `compose-smoke`, first green in run 41676002303): the whole
 stack on recorded venue data with no internet — services up, heartbeat after a soak, 16 markets

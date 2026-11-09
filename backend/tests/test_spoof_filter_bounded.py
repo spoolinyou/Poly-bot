@@ -28,12 +28,12 @@ def test_state_is_per_market_and_forget_drops_it() -> None:
     sf.observe(_book("a", 0), 0)
     sf.observe(_book("b", 0), 0)
     sf.observe(_book("a", 100, shift=1), 100)       # a's levels moved within 100 ms → flagged
-    assert sf.recently_spoofed("a") > 0 and sf.recently_spoofed("b") == 0
+    assert sf.recently_spoofed("a", 100) > 0 and sf.recently_spoofed("b", 100) == 0
     before_b = dict(sf.seen["b"])
     sf.observe(_book("a", 200), 200)
     assert sf.seen["b"] == before_b                  # another market's message never touches b
     sf.forget("a")
-    assert "a" not in sf.seen and "a" not in sf.flagged and sf.recently_spoofed("a") == 0
+    assert "a" not in sf.seen and "a" not in sf.flagged and sf.recently_spoofed("a", 200) == 0
 
 
 def test_cost_does_not_grow_with_markets_that_came_and_went() -> None:
@@ -44,7 +44,7 @@ def test_cost_does_not_grow_with_markets_that_came_and_went() -> None:
         t0 = time.perf_counter()
         for k in range(500):
             sf.observe(_book("live", 10**6 + k, k % 3), 10**6 + k)
-            sf.recently_spoofed("live")
+            sf.recently_spoofed("live", 10**6 + k)
         return (time.perf_counter() - t0) / 500 * 1e6
     small, big = per_msg_us(10), per_msg_us(10_000)
     assert big < small * 5 + 50, (small, big)        # was ~180x slower at 10k markets
@@ -88,8 +88,20 @@ def test_spoof_flag_is_recent_not_forever() -> None:
 
 
 def test_research_skips_our_recording_when_a_feed_was_degraded() -> None:
-    from ticklock.research.dataset import degraded_slugs
-    markets = [("ok", "btc", 1000, 1900), ("idx", "btc", 2000, 2900), ("venue", "eth", 3000, 3900),
-               ("other-asset", "eth", 2000, 2900)]
-    bad = {"index:btc": [2500], "venue:markets": [3100]}
-    assert degraded_slugs(markets, bad) == {"idx", "venue"}
+    from ticklock.research.dataset import HISTORY_S, degraded_slugs
+    markets = [("ok", "btc", 10_000, 10_900), ("idx", "btc", 20_000, 20_900), ("venue", "eth", 30_000, 30_900),
+               ("loop", "eth", 40_000, 40_900), ("gap", "btc", 50_000, 50_900)]
+    covered = {t - t % 60 for t in range(0, 60_000, 60)} - {50_400 - 50_400 % 60}   # one minute unsampled
+    bad = {"index:btc": [20_500], "venue:markets": [30_100], "engine:loop": [40_000 - HISTORY_S + 5]}
+    assert degraded_slugs(markets, bad, covered) == {"idx", "venue", "loop", "gap"}
+    assert degraded_slugs([("pre", "btc", 10_000, 10_900)], {"index:btc": [10_000 - HISTORY_S - 1]}, covered) == set()
+
+
+def test_engine_loop_sample_marks_lag_over_the_stale_slack() -> None:
+    from ticklock import hard_rules
+    from ticklock.engine.recorder import Recorder
+    r = Recorder()
+    r.engine_health(3.0, 1_000)
+    r.engine_health(float(hard_rules.FEED_STALE_SLACK_MS), 2_000)
+    assert [h["status"] for h in r._health] == ["ok", "stale"]
+    assert {h["feed"] for h in r._health} == {"engine:loop"}

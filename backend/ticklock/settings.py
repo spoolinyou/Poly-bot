@@ -11,7 +11,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -64,6 +64,18 @@ class Settings(BaseSettings):
 
     uploads_dir: str = Field("/var/lib/ticklock/uploads", alias="UPLOADS_DIR")
     data_dir: str = Field("/var/lib/ticklock/data", alias="DATA_DIR")
+
+    @model_validator(mode="after")
+    def _fixtures_never_in_prod(self) -> Settings:
+        # Fixtures mode drops the signer, so the kill switch and dead-man couldn't cancel real orders.
+        if self.venue_mode == "fixtures" and self.environment == "prod":
+            raise ValueError("VENUE_MODE=fixtures is refused with TICKLOCK_ENV=prod")
+        return self
+
+    def secret_values(self) -> list[str]:
+        """Key material to redact from logs, whatever the venue mode."""
+        return [v.get_secret_value() for v in (self.polymarket_key_id, self.polymarket_secret_key)
+                if v is not None and v.get_secret_value()]
 
     @property
     def has_venue_keys(self) -> bool:

@@ -206,3 +206,18 @@ All are on the README to-do list.
 - Paper trades from that period (all research-stage, 1,443) count toward no gate (gates only count
   trades since a strategy's `paper_since`, and none has passed the backtest gate). They stay in
   the database and on the performance page; this note is their caveat.
+
+## D27 — Review fixes before the second PR
+- NO-side probe: post-only previews with a resting and a crossing control (method
+  `postonly-control-v2`), book bid in [0.15, 0.45] and < 2 s old, X = bid − 10¢. Same conclusive
+  answer twice (≥ 10 min apart) before it counts; older stored answers discarded; a changed answer
+  stores `changed` and stops probing until a human clears `no_side_convention`. Alternative:
+  trust the docs' "price refers to the YES side" — rejected, docs aren't behaviour (CLAUDE.md rule 2).
+- `VENUE_MODE=fixtures` is refused with `TICKLOCK_ENV=prod` (it drops the signer, so cancels
+  couldn't reach the venue). Key values are registered for redaction in every mode.
+- The Engine writes an `engine:loop` feed-health sample every 10 s (stale if the loop ran ≥ 500 ms
+  late). Research trusts our recording only if every minute from 40 min before a window to its end
+  has an `engine:loop` sample and all required samples are ok. Recordings from before this sample
+  existed fall back to the venue backfill.
+- The health check keeps its output under ~100 lines (bounded queries, one-line text, the result
+  marker repeated last) so `HEALTH_OK` always reaches the 150-line SSM tail.

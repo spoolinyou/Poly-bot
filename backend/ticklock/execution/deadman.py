@@ -83,10 +83,10 @@ async def main() -> None:
     events.configure_logging()
     s = get_settings()
     client = None
+    events.register_secret_values(*s.secret_values())
     if s.has_venue_keys and s.polymarket_key_id and s.polymarket_secret_key:
         client = make_client(s, VenueSigner(s.polymarket_key_id.get_secret_value(),
                                             s.polymarket_secret_key.get_secret_value()))
-        events.register_secret_values(s.polymarket_key_id.get_secret_value(), s.polymarket_secret_key.get_secret_value())
     from ticklock.api.state import db_event_sink
     events.register_sink(db_event_sink)
     dm = DeadMan(s.redis_url, client)

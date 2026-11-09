@@ -9,8 +9,10 @@ never finds an open window to trade (paper or otherwise).
 
 from __future__ import annotations
 
+import copy
 import json
 import re
+from collections import deque
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,7 +35,7 @@ class FixtureVenue:
         if missing:
             raise FileNotFoundError(f"venue fixtures missing in {self.dir}: {', '.join(missing)}")
         self._data: dict[str, Any] = {f: json.loads((self.dir / f).read_text()) for f in _FILES}
-        self.calls: list[str] = []
+        self.calls: deque[str] = deque(maxlen=1000)    # recent requests only (bounded)
 
     def _markets(self, closed: bool) -> list[dict[str, Any]]:
         key = "markets_crypto_closed_updown.json" if closed else "markets_crypto_open.json"
@@ -63,10 +65,13 @@ class FixtureVenue:
             return httpx.Response(404, json={"message": "market not found"})
         if m := re.fullmatch(r"/v1/markets/([^/]+)/(book|bbo|settlement)", path):
             slug, kind = m.groups()
-            if kind == "book":
-                return httpx.Response(200, json=self._data["market_book.json"])
-            if kind == "bbo":
-                return httpx.Response(200, json=self._data["market_bbo.json"])
+            if kind in ("book", "bbo"):
+                # one recorded book/BBO, re-labelled with the requested market so each market gets its own
+                body = copy.deepcopy(self._data[f"market_{kind}.json"])
+                md = body.get("marketData")
+                if isinstance(md, dict) and "marketSlug" in md:
+                    md["marketSlug"] = slug
+                return httpx.Response(200, json=body)
             rec = self._data["market_settlement.json"]
             if rec.get("slug") == slug:
                 return httpx.Response(200, json=rec)

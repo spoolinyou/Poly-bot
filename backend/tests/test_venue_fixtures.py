@@ -59,3 +59,17 @@ def test_missing_fixture_dir_fails_loudly(tmp_path: Path) -> None:
 def test_unknown_venue_mode_is_rejected() -> None:
     with pytest.raises(ValueError):
         Settings(VENUE_MODE="replay")
+
+
+async def test_each_market_gets_its_own_book(client) -> None:  # type: ignore[no-untyped-def]
+    a, b = (await client.list_updown_markets())[:2]
+    assert (await client.get_book(a.slug)).slug == a.slug
+    assert (await client.get_book(b.slug)).slug == b.slug
+    await client.close()
+
+
+def test_fixtures_mode_is_refused_in_production() -> None:
+    """Fixtures mode drops the signer: on a live server the kill switch couldn't cancel real orders."""
+    with pytest.raises(ValueError, match="refused"):
+        Settings(VENUE_MODE="fixtures", TICKLOCK_ENV="prod")
+    assert Settings(VENUE_MODE="fixtures", TICKLOCK_ENV="test").venue_mode == "fixtures"

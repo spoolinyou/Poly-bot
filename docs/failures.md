@@ -245,3 +245,19 @@ ROOT CAUSE:     "recently" had no time window; ordinary one-tick flicker accumul
 FIX:            flags count (and the flagged size is ignored for sizing, the hard rule) for
                 `SPOOF_RECENT_MS` = 60 s, then expire. Test `test_spoof_flag_is_recent_not_forever`.
 GENERALIZES TO: a name like "recent" is a requirement — give it a window and a test.
+
+## 2026-11-09 — "NO-side order format confirmed" rested on evidence that fits both readings
+TRIED:          independent review of the branch before the PR (clean-review).
+OBSERVED:       the probe stored `yes_terms` because the preview echoed `side: SELL, price: X`.
+ROOT CAUSE:     BUY_SHORT is a SELL on the single YES book under either price convention, and an
+                echo that repeats the submitted price fits both — so neither field discriminates.
+                The first fix (2026-11-03) removed one non-discriminating signal (a zero avgPx) and
+                promoted another. Live trading was off, so no order used it.
+FIX:            behaviour, not echoes: three post-only previews (a resting order that must pass, a
+                crossing order that must be refused, then the NO order: refused like the crossing
+                one → YES terms; rests → NO terms; anything else → unknown). Two matching answers
+                10 min apart before it counts; answers from older methods are discarded at startup;
+                a changed answer locks NO orders until a human clears it. Tests cover every branch,
+                including "everything refused for lack of funds" (must not read as YES terms).
+GENERALIZES TO: before calling a test conclusive, ask what each outcome would look like under
+                every hypothesis — if the evidence is the same, it isn't evidence.

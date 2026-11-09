@@ -41,7 +41,8 @@ echo "$det" | tr -d ' ' | grep -q '"engine":"ok"' || fail "engine heartbeat not 
 sleep 35
 "${C[@]}" exec -T api curl -fsS http://127.0.0.1:8080/api/health/details | tr -d ' ' | grep -q '"engine":"ok"' \
   || fail "engine heartbeat went stale during the soak"
-dm="$(psql_q "SELECT count(*) FROM events WHERE summary ILIKE '%heartbeat%' AND severity IN ('ERROR','CRITICAL')")"
+# The watchdog reports a lost heartbeat as WARN in paper mode, CRITICAL when live: match the text.
+dm="$(psql_q "SELECT count(*) FROM events WHERE category='RISK' AND summary LIKE '%Engine heartbeat lost%'")"
 [ "$dm" = "0" ] || fail "the dead-man watchdog reported a lost heartbeat"
 
 for s in api engine watchdog research; do
@@ -63,7 +64,12 @@ if [ "$crashed" != "0" ]; then
 fi
 
 # Recorded index prices are old, so the stale-feed hard rule must halt those markets.
-stale="$(psql_q "SELECT count(*) FROM events WHERE category='FEED' AND summary LIKE 'Required feed index:% is stale%HALTED'")"
+stale=0
+for _ in $(seq 1 20); do      # the Engine's feed check starts after a 30 s grace, then runs every 10 s
+  stale="$(psql_q "SELECT count(*) FROM events WHERE category='FEED' AND summary LIKE 'Required feed index:% is stale%HALTED'")"
+  [ "${stale:-0}" -gt 0 ] && break
+  sleep 3
+done
 [ "${stale:-0}" -gt 0 ] || fail "stale recorded index data did not halt trading"
 
 # The network is internal-only: the venue must be unreachable from inside the stack.

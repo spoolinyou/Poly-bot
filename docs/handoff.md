@@ -33,7 +33,7 @@ EARLIER (2026-11-03):
 - **`5 · Health check` reads engine state** (read-only psql over SSM): NO-side probe result and
   its last events with the venue's error text, 24 h ERROR/CRITICAL counts and the latest 12.
   This is how a session verifies the live Engine without a dashboard login (D25).
-- **NO-side order format = YES terms**, confirmed by a live preview (never placed) at 16:44 UTC:
+- ~~NO-side order format = YES terms~~ (withdrawn 2026-11-09: the echo fits both readings — see failures.md) — live preview at 16:44 UTC:
   BUY_SHORT @ 0.57 echoed `ORDER_SIDE_SELL @ 0.57` on the YES book. Health check 41677893328.
   Getting there fixed two bugs: preview body needs `{"request": …}` (HTTP 400 before), and the
   classifier read a zero `avgPx` as a fill (now decides on the SELL-at-X echo).

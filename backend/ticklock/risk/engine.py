@@ -201,11 +201,8 @@ class SpoofFilter:
             for key in [k for k, t in flagged.items() if at_ms - t > hard_rules.SPOOF_RECENT_MS]:
                 del flagged[key]
 
-    def recently_spoofed(self, slug: str, at_ms: int | None = None) -> int:
-        flagged = self.flagged.get(slug, {})
-        if at_ms is None:
-            return len(flagged)
-        return sum(1 for t in flagged.values() if at_ms - t <= hard_rules.SPOOF_RECENT_MS)
+    def recently_spoofed(self, slug: str, at_ms: int) -> int:
+        return sum(1 for t in self.flagged.get(slug, {}).values() if at_ms - t <= hard_rules.SPOOF_RECENT_MS)
 
     def aged(self, book: Book, at_ms: int, min_age_ms: int = hard_rules.SPOOF_VANISH_MS) -> Book:
         """The book with liquidity younger than min_age_ms removed (sizing ignores it)."""

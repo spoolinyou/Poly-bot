@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from ticklock import hard_rules
 from ticklock.db import models as m
 from ticklock.db.session import session_scope
 from ticklock.feeds.base import FeedMonitor
@@ -76,6 +77,13 @@ class Recorder:
             self._spot.append({"exchange": ex, "symbol": asset, "ts": from_ms(second_ms), "bid": q.bid, "ask": q.ask,
                                "last": q.last, "buy_vol": f[0], "sell_vol": f[1], "exchange_ms": None,
                                "received_ms": q.local_ms})
+
+    def engine_health(self, lag_max_ms: float, at_ms: int) -> None:
+        """'engine:loop' sample: stale if the event loop ran ≥ FEED_STALE_SLACK_MS late in the last
+        interval. Research trusts our recording of a market only where these samples are all ok."""
+        self._health.append({"feed": "engine:loop", "ts": from_ms(at_ms), "latency_ms": round(lag_max_ms, 1),
+                             "age_ms": None, "msgs": 0, "gaps": 0,
+                             "status": "ok" if lag_max_ms < hard_rules.FEED_STALE_SLACK_MS else "stale"})
 
     def feed_health(self, monitors: list[FeedMonitor], at_ms: int) -> None:
         ts = from_ms(at_ms)

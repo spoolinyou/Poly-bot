@@ -34,7 +34,7 @@ from ticklock.engine.live import (
 )
 from ticklock.engine.recorder import Recorder
 from ticklock.eventsink import store_and_notify
-from ticklock.execution.brokers import Entry, LiveBroker, PaperBroker
+from ticklock.execution.brokers import PROBE_METHOD, Entry, LiveBroker, PaperBroker, stored_convention_ok
 from ticklock.feeds.base import FeedMonitor
 from ticklock.feeds.index import IndexFeed, IndexHistory
 from ticklock.feeds.spot import SpotFeeds
@@ -144,12 +144,11 @@ class Engine:
     def __init__(self, settings: Settings | None = None) -> None:
         self.s = settings or get_settings()
         signer = None
+        events.register_secret_values(*self.s.secret_values())
         if self.s.has_venue_keys:
             assert self.s.polymarket_key_id and self.s.polymarket_secret_key
             signer = VenueSigner(self.s.polymarket_key_id.get_secret_value(),
                                  self.s.polymarket_secret_key.get_secret_value())
-            events.register_secret_values(self.s.polymarket_key_id.get_secret_value(),
-                                          self.s.polymarket_secret_key.get_secret_value())
         self.signer = signer
         self.client = make_client(self.s, signer)
         self.history = IndexHistory()
@@ -185,10 +184,12 @@ class Engine:
         self._last_series_sec = 0
         self._probe_at_ms = 0          # last conclusive NO-side probe
         self._probe_tried_ms = 0       # last attempt (at most one per 10 minutes)
+        self._probe_candidate: str | None = None   # first of two matching answers
         self.started_ms = now_ms()
         self._hb_loop_t: float | None = None
         self.loop_lag_ms: float | None = None
         self.loop_lag_max_ms = 0.0
+        self._lag_window_max_ms = 0.0     # worst lag since the last feed-health sample
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
         self._feed_alerted: dict[str, str] = {}
@@ -241,6 +242,7 @@ class Engine:
 
     # ================================================================== state / control
     async def _load_state(self) -> None:
+        discarded_convention = None
         async with session_scope() as s:
             self.runtime, self.settings_version = await current_settings(s)
             ctl = await get_control(s, "live_switch", {"enabled": False})
@@ -291,9 +293,21 @@ class Engine:
             reset = await get_control(s, "breakers_reset", {})
             self._breaker_reset_applied = int(reset.get("at_ms") or 0)
             conv = await get_control(s, "no_side_convention", {})
-            if conv.get("value") in ("yes_terms", "no_terms"):
+            if conv.get("value") == "changed":
+                self.live.no_side_convention = "changed"
+            elif stored_convention_ok(conv):
                 self.live.no_side_convention = conv["value"]
                 self._probe_at_ms = int(conv.get("at_ms") or 0)
+            elif conv.get("value") in ("yes_terms", "no_terms"):
+                # Answer from an older, non-discriminating probe: don't trust it (fail-safe).
+                await set_control(s, "no_side_convention", {"value": "unknown", "at_ms": now_ms(),
+                                                            "detail": {"discarded": conv}}, "bot")
+                discarded_convention = conv.get("value")
+        if discarded_convention:
+            await events.emit("ORDER", "WARN", "Stored NO-side order format discarded: it came from an older probe "
+                              "that could not tell the two readings apart", data={"discarded": discarded_convention},
+                              fault=False, fix="The Engine re-probes with post-only previews; live NO orders stay "
+                                               "blocked until it confirms an answer twice.")
 
     async def _reload_control(self) -> None:
         async with session_scope() as s:
@@ -323,41 +337,57 @@ class Engine:
             self.calibrator = Calibrator.from_points(cal["points"], version=cal.get("version"))
 
     async def _probe_convention(self) -> None:
-        """Learn how the venue reads a NO order's price with an order *preview* (validated by the
-        venue, never placed — LiveBroker.probe_no_side_convention). Live NO orders stay blocked
-        until this is known. Re-checked daily; a changed answer blocks NO orders again."""
-        if self.signer is None:
-            return
+        """Learn how the venue reads a NO order's price with post-only order *previews* (validated
+        by the venue, never placed — LiveBroker.probe_no_side_convention). Live NO orders stay
+        blocked until the same conclusive answer comes back twice in a row (10 minutes apart).
+        Re-checked daily; a changed answer blocks NO orders again."""
+        if self.signer is None or self.live.no_side_convention == "changed":
+            return                           # 'changed' waits for a human to clear the control
         now = now_ms()
         known = self.live.no_side_convention in ("yes_terms", "no_terms")
         if (known and now - self._probe_at_ms < 24 * 3600_000) or now - self._probe_tried_ms < 600_000:
             return
         ctx = next((c for c in self.markets.values()
                     if not c.graded and c.book is not None and c.book.best_bid is not None
-                    and c.book.best_bid >= Decimal("0.25") and c.spec.status == RuleStatus.RECOGNIZED
+                    and c.book.best_ask is not None and now - c.book.local_ms < 2000
+                    and Decimal("0.15") <= c.book.best_bid <= Decimal("0.45")
+                    and c.spec.status == RuleStatus.RECOGNIZED
                     and c.market.window_start_ms <= now < c.market.window_end_ms - 60_000), None)
-        if ctx is None or ctx.book is None or ctx.book.best_bid is None:
+        if ctx is None or ctx.book is None or ctx.book.best_bid is None or ctx.book.best_ask is None:
             return
         self._probe_tried_ms = now
         before = self.live.no_side_convention
-        res = await self.live.probe_no_side_convention(ctx.slug, ctx.book.best_bid)
+        try:
+            res = await self.live.probe_no_side_convention(ctx.slug, ctx.book.best_bid, ctx.book.best_ask)
+        except Exception as exc:             # malformed venue answer: stay blocked, retry later
+            res = {"result": "error", "detail": f"{type(exc).__name__}: {exc}"[:300]}
         result = str(res.get("result"))
         if result not in ("yes_terms", "no_terms"):
+            self._probe_candidate = None
             await events.emit("ORDER", "WARN", f"NO-side order format probe inconclusive ({result})", data=res,
                               fault=False, fix="Retries every 10 minutes; live NO orders stay blocked meanwhile.")
             return
+        if self._probe_candidate != result:
+            self._probe_candidate = result   # needs the same answer once more before it counts
+            await events.emit("ORDER", "INFO", f"NO-side order format probe says {result}; confirming in 10 min",
+                              data=res, fault=False)
+            return
+        self._probe_candidate = None
         self._probe_at_ms = now
         if known and result != before:
-            # The venue's reading changed: block NO orders until a human looks.
-            self.live.no_side_convention = "unknown"
+            # The venue's reading changed: block NO orders and stop probing until a human looks.
+            self.live.no_side_convention = "changed"
             await events.emit("RISK", "CRITICAL", "NO-side order format changed at the venue: live NO orders blocked",
                               data={"before": before, **res},
                               fix="Check the venue's order docs, then clear control 'no_side_convention'.")
             async with session_scope() as s:
-                await set_control(s, "no_side_convention", {"value": "unknown", "at_ms": now, "detail": res}, "bot")
+                await set_control(s, "no_side_convention", {"value": "changed", "at_ms": now, "detail": res,
+                                                            "before": before}, "bot")
             return
+        self.live.no_side_convention = result
         async with session_scope() as s:
-            await set_control(s, "no_side_convention", {"value": result, "at_ms": now, "detail": res}, "bot")
+            await set_control(s, "no_side_convention", {"value": result, "at_ms": now, "detail": res,
+                                                        "method": PROBE_METHOD}, "bot")
         if not known:
             await events.emit("ORDER", "INFO", f"NO-side order format confirmed by preview: {result}",
                               data=res, fault=False)
@@ -582,8 +612,8 @@ class Engine:
         return fair_value(inp)
 
     def _forget_market(self, slug: str) -> None:
-        """Drop all per-market state an hour after grading, so memory and per-message work stay
-        bounded however long the Engine runs."""
+        """Drop all per-market state once a graded market's window ended over an hour ago, so memory
+        and per-message work stay bounded however long the Engine runs."""
         self.markets.pop(slug, None)
         self.spoof.forget(slug)
         self.recorder.forget(slug)
@@ -912,6 +942,8 @@ class Engine:
         monitors = list(self.index_feed.monitors.values()) + [self.venue_feed.monitor] + \
             (list(self.spot.monitors.values()) if self.spot else [])
         self.recorder.feed_health(monitors, at)
+        self.recorder.engine_health(self._lag_window_max_ms, at)
+        self._lag_window_max_ms = 0.0
         if at - self.started_ms < 30_000:
             return   # startup grace: feeds are still connecting
         for mon in monitors:
@@ -936,6 +968,7 @@ class Engine:
             lag = max(0.0, (loop_t - self._hb_loop_t - 1.0) * 1000)
             self.loop_lag_ms = lag if self.loop_lag_ms is None else 0.9 * self.loop_lag_ms + 0.1 * lag
             self.loop_lag_max_ms = max(self.loop_lag_max_ms, lag)
+            self._lag_window_max_ms = max(self._lag_window_max_ms, lag)
         self._hb_loop_t = loop_t
         await self.bus.heartbeat(now_ms(), {"mode": "live" if self.live_enabled else "paper",
                                             "kill": self.health.kill_switch, "markets": len(self.markets),
