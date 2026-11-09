@@ -221,3 +221,11 @@ All are on the README to-do list.
   existed fall back to the venue backfill.
 - The health check keeps its output under ~100 lines (bounded queries, one-line text, the result
   marker repeated last) so `HEALTH_OK` always reaches the 150-line SSM tail.
+- Preview doesn't evaluate post-only crossing (live, 2026-11-09 10:18 UTC: resting, crossing and NO
+  previews all accepted), so previews can't settle the NO-side format; the probe then retries daily
+  instead of every 10 min. Live NO entries stay blocked until another method is approved (e.g. a
+  1-contract live post-only order — a live action, so the owner's call, not a build step).
+- Engine task failures record the last 4 stack frames in the event (`data.where`): a one-off
+  `_publish` RuntimeError (2026-11-09 10:05 UTC, after the 11-03 fix) left no traceback once the
+  container was replaced. All loops over shared state in `_publish`/`_bot_snapshot` now iterate a
+  snapshot; the root cause is not yet proven.

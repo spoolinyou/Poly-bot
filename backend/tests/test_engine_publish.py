@@ -51,3 +51,22 @@ async def test_publish_survives_markets_added_mid_loop() -> None:
     await eng._publish()
     assert len(eng.markets) >= 2
     await eng.client.close()
+
+
+async def test_task_failure_event_says_where_it_failed(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A one-off crash must be diagnosable after the container is gone (2026-11-09 _publish)."""
+    from ticklock import events
+    eng = Engine(Settings(VENUE_MODE="fixtures"))
+    seen: list[dict] = []
+
+    async def capture(category: str, severity: str, summary: str, **kw):  # type: ignore[no-untyped-def]
+        seen.append({"summary": summary, **kw})
+    monkeypatch.setattr(events, "emit", capture)
+
+    async def boom() -> None:
+        eng.stop()
+        {}.pop("missing")
+    await eng._loop(boom, 0.01)
+    assert seen and seen[0]["summary"] == "Engine task boom failed"
+    assert any("test_engine_publish.py" in f and "boom" in f for f in seen[0]["data"]["where"])
+    await eng.client.close()

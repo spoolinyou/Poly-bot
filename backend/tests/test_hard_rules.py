@@ -494,3 +494,38 @@ async def test_engine_needs_two_matching_probe_answers_and_locks_on_change(monke
     await eng._probe_convention()                                            # locked: no more probing
     assert eng.live.no_side_convention == "changed"
     await eng.client.close()
+
+
+async def test_probe_backs_off_to_daily_when_previews_ignore_crossing(monkeypatch: Any) -> None:
+    from ticklock.engine import runner as rn
+    from ticklock.settings import Settings
+    eng = rn.Engine(Settings(VENUE_MODE="fixtures"))
+    eng.signer = object()  # type: ignore[assignment]
+    calls = []
+
+    async def fake_probe(slug: str, bid: Decimal, ask: Decimal) -> dict[str, Any]:
+        calls.append(slug)
+        return {"result": "unknown", "control": ["accepted", ""]}
+    monkeypatch.setattr(eng.live, "probe_no_side_convention", fake_probe)
+
+    async def quiet(*a: Any, **k: Any) -> None:
+        return None
+    monkeypatch.setattr(rn.events, "emit", quiet)
+    import dataclasses
+    import json
+
+    from ticklock.venue.fixtures import DEFAULT_DIR
+    from ticklock.venue.models import Book, Level, parse_market
+    from ticklock.venue.rules import parse_rules
+    raw = json.loads((DEFAULT_DIR / "markets_crypto_open.json").read_text())["markets"]
+    mk0 = next(x for x in (parse_market(r) for r in raw) if x and parse_rules(x).status.value == "RECOGNIZED")
+    now = rn.now_ms()
+    mk = dataclasses.replace(mk0, window_start_ms=now - 60_000, window_end_ms=now + 600_000)
+    ctx = rn.MarketCtx(mk, parse_rules(mk0), rn.MarketCall(mk.slug))
+    ctx.book = Book(mk.slug, [Level(Decimal("0.40"), Decimal(10))], [Level(Decimal("0.46"), Decimal(10))],
+                    "open", None, now)
+    eng.markets = {mk.slug: ctx}
+    await eng._probe_convention()
+    await eng._probe_convention()
+    assert len(calls) == 1 and eng._probe_tried_ms > now + 23 * 3600_000
+    await eng.client.close()

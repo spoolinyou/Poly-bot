@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import logging
 import random
+import traceback
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -232,8 +233,12 @@ class Engine:
                 raise
             except Exception as exc:
                 log.exception("%s failed", fn.__name__)
+                # Where it failed, so a one-off can be diagnosed after the container is gone (redacted on write).
+                frames = [f"{f.filename.rsplit('/ticklock/', 1)[-1]}:{f.lineno} {f.name}"
+                          for f in traceback.extract_tb(exc.__traceback__)[-4:]]
                 await events.emit("SYSTEM", "ERROR", f"Engine task {fn.__name__} failed",
-                                  reason=f"{type(exc).__name__}: {exc}", fix="The task retries automatically.")
+                                  reason=f"{type(exc).__name__}: {exc}", data={"where": frames},
+                                  fix="The task retries automatically.")
             elapsed = asyncio.get_running_loop().time() - started
             await asyncio.sleep(max(0.01, every_s - elapsed))
 
@@ -364,6 +369,9 @@ class Engine:
         result = str(res.get("result"))
         if result not in ("yes_terms", "no_terms"):
             self._probe_candidate = None
+            if (res.get("control") or [None])[0] == "accepted":
+                # Previews don't evaluate post-only crossing: retrying every 10 min can't help; try daily.
+                self._probe_tried_ms = now + 24 * 3600_000 - 600_000
             await events.emit("ORDER", "WARN", f"NO-side order format probe inconclusive ({result})", data=res,
                               fault=False, fix="Retries every 10 minutes; live NO orders stay blocked meanwhile.")
             return
@@ -1019,7 +1027,7 @@ class Engine:
 
     async def _publish(self) -> None:
         at = now_ms()
-        rows = [self._market_row(c, at) for c in self.markets.values()
+        rows = [self._market_row(c, at) for c in list(self.markets.values())
                 if not c.graded and c.market.window_start_ms - 120_000 <= at <= c.market.window_end_ms + 5000]
         rows.sort(key=lambda r: (r["asset"] != "btc", r["asset"], r["window_end_ms"] - r["window_start_ms"]))
         await self.bus.publish("grid", {"ts": at, "markets": rows}, key=KEY_GRID)
@@ -1048,7 +1056,7 @@ class Engine:
         if sec != self._last_series_sec:
             self._last_series_sec = sec
             pts: dict[str, list[Any]] = {}
-            for c in self.markets.values():
+            for c in list(self.markets.values()):
                 if c.graded or c.fv is None or c.fv.p_up is None:
                     continue
                 bid = c.book.best_bid if c.book else None
@@ -1061,14 +1069,14 @@ class Engine:
         now = datetime.now(UTC)
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         books = {}
-        for sid, b in self.paper_books.items():
+        for sid, b in list(self.paper_books.items()):
             _, _, br = self._account("paper", sid)
             books[sid] = {"equity": str(b.equity), "realized": str(b.realized),
                           "today": str(sum((t.pnl for t in b.closed if t.closed_at >= day_start), Decimal(0))),
                           "breakers": br.reasons, "size_multiplier": str(br.size_multiplier),
                           "stage": self.strategy_stage.get(sid, "research")}
         exposure: dict[str, dict[str, str]] = {"paper": {}, "live": {}}
-        for p in self.positions.values():
+        for p in list(self.positions.values()):
             bucket: dict[str, str] = exposure[p.mode]
             bucket[p.asset] = str(Decimal(bucket.get(p.asset, "0")) + p.cost)
         live_st = None
@@ -1080,7 +1088,7 @@ class Engine:
             "venue_keys": self.signer is not None, "paper_books": books, "live": live_st,
             "positions": [{"id": p.id, "strategy": p.strategy_id, "stage": p.stage, "mode": p.mode, "slug": p.slug,
                            "side": p.side, "qty": str(p.qty), "cost": str(p.cost), "avg": str(p.avg_price),
-                           "opened_ms": p.opened_ms} for p in self.positions.values() if p.qty > 0],
+                           "opened_ms": p.opened_ms} for p in list(self.positions.values()) if p.qty > 0],
             "exposure": exposure, "settings_version": self.settings_version,
             "config_hash": self.runtime.config_hash(), "no_side_convention": self.live.no_side_convention,
         }
