@@ -97,6 +97,13 @@ the old code; Engine CPU 100% → ~18%, memory 448 → 156 MB, loop lag ~3 ms ri
 the degraded Engine: those trades count toward no gate, and research no longer uses our own
 recording of any market whose feeds were degraded (DECISIONS D26).
 
+Follow-up check 2026-11-09 10:53 UTC (health check 42604403300; Engine up 24 min after the 10:29
+redeploy): CPU 20.8% at 44 markets ≈ 0.47%/market (07:53: 40% at 84 ≈ 0.48%) — scales with markets,
+not uptime; spoof state ≈ 28 per market; loop lag 6 ms; 6 FEED stale errors in 6 h (≈ 130/h before);
+no venue WS ping-timeout drops; no `_publish` failure since 10:05. Index arrival p99 4.9 s in that
+hour comes from the two restarts' backfill (past seconds re-recorded), not live lag. Not yet shown:
+flat CPU over many hours of uninterrupted uptime (the redeploy reset it) — re-checked 2026-11-10.
+
 ## 4. Not verified yet (and why)
 
 | Item | Why | What unblocks it |
