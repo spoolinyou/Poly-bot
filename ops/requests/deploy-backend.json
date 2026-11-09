@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "Engine CPU fix: spoof filter per market (CI run 42561464454 green)"
+  "reason": "spoof flag expiry + degraded-recording filter (CI run 42562971824 green)"
 }
