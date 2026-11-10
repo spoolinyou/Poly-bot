@@ -49,6 +49,11 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Preview body wrapped in `request`, create body flat | `test_hard_rules.py::test_preview_wraps_the_order_and_create_sends_it_flat` | Unit |
 | Engine publish loop survives markets added mid-iteration | `test_engine_publish.py` | Unit |
 | Spoof filter: per-market state, cost independent of ended markets, pruned with the market, flags expire after 60 s | `test_spoof_filter_bounded.py` | Unit |
+| Call ledger: checkpoints can't be backdated, firsts/flips/final graded, history rebuild, CI/break-even/edge | `test_call_ledger.py`, `tests/api/test_api.py::test_call_ledger_summary_and_recent` | Unit + API |
+| Every setting has an explanation; bounds from the schema | `test_settings_help.py`, `tests/api/test_api.py::test_settings_page_gets_help_for_every_setting` | Unit + API |
+| Early value enters early on its own bars; others still need CALLED/LOCKED; params from settings | `test_strategies_quick.py` | Unit |
+| Quick backtest compares the same markets; lists unsimulated settings; sweep dev/holdout + checks | `test_strategies_quick.py`, `tests/api/test_api.py::test_backtest_job_is_queued_validated_run_and_read` | Unit + API |
+| Call panel shows side, confidence, first call; settings unit conversions | `frontend/tests/callpanel.test.tsx`, `frontend/tests/settings.test.ts` | Frontend unit |
 | NO-side probe decides from post-only behaviour with two controls; only previews; two matching answers; old answers discarded; change locks | `test_hard_rules.py::test_no_side_probe_*`, `::test_stored_no_side_answer_*`, `::test_engine_needs_two_matching_probe_answers_and_locks_on_change` | Unit |
 | Spoof window bounded (≥ 30 s) and expires | `test_hard_rules.py::test_spoof_flags_count_for_a_bounded_recent_window` | Unit |
 | Fixtures mode refused in production; each fixture market gets its own book | `test_venue_fixtures.py` | Unit |

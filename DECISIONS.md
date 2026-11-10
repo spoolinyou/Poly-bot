@@ -229,3 +229,24 @@ All are on the README to-do list.
   `_publish` RuntimeError (2026-11-09 10:05 UTC, after the 11-03 fix) left no traceback once the
   container was replaced. All loops over shared state in `_publish`/`_bot_snapshot` now iterate a
   snapshot; the root cause is not yet proven.
+
+## D28 — Call ledger, explained settings, quick backtests, Early value (2026-11-10)
+- **Call ledger** (`call_records`): one row per settled market with each type of call — the model's
+  read at 10/25/50/75/90% of the window, first LEAN, first CALLED, LOCKED and the final call — its
+  side, confidence, window fraction, the side's cost and fee, and right/wrong. "Break-even" = cost +
+  fee; a call paid only if accuracy beat it (slippage isn't in the ledger; backtests/paper include
+  it). Markets graded before 2026-11-10 are rebuilt from `signal_events` (source "history", no
+  checkpoint reads). Alternative: query `signal_events` live per request — rejected (no checkpoint
+  reads, slow over 380k rows).
+- **Settings help** lives in `settings_help.py`; a test fails if a setting has none. Settings that
+  have no effect yet say so.
+- **Quick backtests** run in the research container (queue `backtest_jobs`, ≤ 2 active, one at a
+  time) on the newest ≤ 2,500 settled markets, with the production calibration and no refit, so both
+  columns differ only by settings. Sizing, loss limits and exits aren't simulated and are listed.
+- **Early value** (`early_edge`, research stage, paper only): buys the model's side in the first
+  part of the window when its own confidence and edge bars are met, from UNDECIDED/LEAN/CALLED/
+  NO-EDGE/LOCKED states; risk and halt states still block. Existing strategies keep requiring
+  CALLED/LOCKED. Strategy knobs moved to `strategy_params` (bounded, explained, backtestable).
+- **Sweep**: 18 Early-value settings, chosen on the older 70% of markets and judged on the newer 30%
+  with BH-FDR q=0.10 and deflated Sharpe ≥ 0.95 and ≥ 50 holdout trades. A pass is still only a
+  backtest: it goes through paper before live, like everything else.
