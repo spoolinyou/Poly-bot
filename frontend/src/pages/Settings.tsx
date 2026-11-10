@@ -7,8 +7,8 @@ import { ago } from "../lib/format";
 import { useApi } from "../lib/hooks";
 import { fmtSetting, fromInput, getPath, setPath, toInput, type HelpEntry, type S } from "../lib/settings";
 
-type Bounds = Record<string, { minimum?: number; maximum?: number; exclusiveMinimum?: number; exclusiveMaximum?: number; options?: string[] }>;
-type Resp = {
+export type Bounds = Record<string, { minimum?: number; maximum?: number; exclusiveMinimum?: number; exclusiveMaximum?: number; options?: string[] }>;
+export type Resp = {
   version: number; config_hash: string; settings: S; defaults: S;
   hard_limits: Record<string, string | number>; presets: Record<string, { risk: string; kelly: string }>;
   help: Record<string, HelpEntry>; groups: Record<string, string>; bounds: Bounds;
@@ -33,7 +33,7 @@ function Range({ b, unit }: { b?: Bounds[string]; unit: string }) {
   return <span>allowed {lo != null ? fmtSetting(unit, lo) : "…"}{b.exclusiveMinimum != null ? " (excl.)" : ""} – {hi != null ? fmtSetting(unit, hi) : "…"}</span>;
 }
 
-function Field({ path, h, s, defaults, bounds, set, presets }: {
+export function Field({ path, h, s, defaults, bounds, set, presets }: {
   path: string; h: HelpEntry; s: S; defaults: S; bounds: Bounds; set: (p: string, v: unknown) => void;
   presets: Resp["presets"];
 }) {

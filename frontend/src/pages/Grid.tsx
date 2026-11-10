@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Card, Empty, StateBadge, Spinner } from "../components/ui";
+import { CallPanel, Card, Empty, StateBadge, Spinner } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
@@ -30,7 +30,8 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
         </div>
         <StateBadge state={r.state} side={r.side} />
       </div>
-      <div className="mt-2 h-1 overflow-hidden rounded bg-panel2"><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
+      <div className="mt-2 h-1 overflow-hidden rounded bg-panel2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
+      <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} />
       <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>

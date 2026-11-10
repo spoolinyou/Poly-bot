@@ -76,6 +76,12 @@ def trace_for(slug: str) -> str:
     return hashlib.sha256(slug.encode()).hexdigest()[:16]
 
 
+def _brief_read(r: dict[str, Any] | None, kind: str) -> dict[str, Any] | None:
+    if not r:
+        return None
+    return {"type": kind, "side": r.get("side"), "conf": r.get("conf"), "frac": r.get("frac"), "price": r.get("price")}
+
+
 @dataclass
 class MarketCtx:
     market: UpDownMarket
@@ -1037,6 +1043,12 @@ class Engine:
             "ask": str(ctx.book.best_ask) if ctx.book and ctx.book.best_ask is not None else None,
             "size": size_hint, "traded": mk.horizon in self.runtime.windows,
             "rule": ctx.spec.status.value, "settled": ctx.graded,
+            # when the bot first committed, and its early read (call ledger)
+            "first_call": _brief_read(ctx.ledger.reads.get("locked") or ctx.ledger.reads.get("called")
+                                      or ctx.ledger.reads.get("lean"),
+                                      "locked" if "locked" in ctx.ledger.reads else
+                                      "called" if "called" in ctx.ledger.reads else "lean"),
+            "early_read": _brief_read(ctx.ledger.reads.get("cp25") or ctx.ledger.reads.get("cp10"), "early"),
         }
 
     async def _publish(self) -> None:

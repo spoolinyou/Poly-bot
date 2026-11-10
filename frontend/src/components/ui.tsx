@@ -14,6 +14,42 @@ export function StateBadge({ state, side }: { state: string; side?: string | nul
   );
 }
 
+const CALL_KIND: Record<string, string> = { locked: "LOCKED", called: "CALLED", lean: "LEAN" };
+
+/** The bot's call, readable at a glance: direction, how sure it is, and since when. */
+export function CallPanel({ state, side, confidence, pUp, firstCall }: {
+  state: string; side: string | null | undefined; confidence: number | null | undefined; pUp: number | null | undefined;
+  firstCall?: { type: string; side: string | null; conf: number | null; frac: number | null } | null;
+}) {
+  const leanSide = side ?? (pUp == null ? null : pUp >= 0.5 ? "UP" : "DOWN");
+  const conf = confidence ?? (pUp == null ? null : Math.max(pUp, 1 - pUp));
+  const committed = ["CALLED", "LOCKED", "LOCKED_AT_RISK", "FLIPPED"].includes(state);
+  const blocked = ["HALTED", "NO_TRADE_RISK", "WATCHING"].includes(state);
+  const tone = leanSide === "UP" ? "text-up" : leanSide === "DOWN" ? "text-down" : "text-muted";
+  const bar = leanSide === "UP" ? "bg-up" : "bg-down";
+  return (
+    <div className={clsx("mt-2 rounded-lg border px-3 py-2", committed ? (leanSide === "UP" ? "border-up/50 bg-panel2" : "border-down/50 bg-panel2") : "border-line", tone)} data-testid="call-panel">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className={clsx("text-xl font-bold tracking-wide", !committed && "opacity-70")}>
+          {leanSide == null ? "—" : leanSide === "UP" ? "▲ UP" : "▼ DOWN"}
+        </span>
+        <span className="num text-xl font-bold">{conf == null ? "—" : `${(conf * 100).toFixed(0)}%`}</span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded bg-ink/60" aria-hidden>
+        {conf != null && <div className={clsx("h-full", bar)} style={{ width: `${Math.max(0, (conf - 0.5) / 0.5) * 100}%` }} />}
+      </div>
+      <div className="mt-1 text-[11px] text-muted">
+        {blocked ? (state === "WATCHING" ? "Watching — no call yet" : "No trade right now — see reason below")
+          : committed ? `${STATE_STYLE[state]?.label ?? state} — the bot is ${(conf ?? 0) >= 0.97 ? "very " : ""}confident`
+          : state === "LEAN" ? "Leaning only — not a call" : "Too close to call"}
+        {firstCall?.frac != null && firstCall.side && (
+          <> · first {CALL_KIND[firstCall.type] ?? firstCall.type} {firstCall.side} {firstCall.conf != null && `${(firstCall.conf * 100).toFixed(0)}%`} at {(firstCall.frac * 100).toFixed(0)}% of the window</>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ModeTag({ mode, stage }: { mode: string; stage?: string }) {
   return (
     <span className={clsx("rounded px-1.5 py-0.5 text-[10px] font-bold uppercase", mode === "live" ? "bg-down/20 text-down" : "bg-info/15 text-info")}>

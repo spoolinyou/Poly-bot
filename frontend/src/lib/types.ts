@@ -25,7 +25,12 @@ export type GridRow = {
   traded: boolean;
   rule: string;
   settled: boolean;
+  first_call?: CallRead | null;
+  early_read?: CallRead | null;
 };
+
+/** One read of the call ledger: side, confidence, and when in the window (0–1). */
+export type CallRead = { type: string; side: "UP" | "DOWN" | null; conf: number | null; frac: number | null; price: number | null };
 
 export type Grid = { ts: number | null; markets: GridRow[]; delayed_s?: number };
 
