@@ -104,6 +104,11 @@ no venue WS ping-timeout drops; no `_publish` failure since 10:05. Index arrival
 hour comes from the two restarts' backfill (past seconds re-recorded), not live lag. Not yet shown:
 flat CPU over many hours of uninterrupted uptime (the redeploy reset it) — re-checked 2026-11-10.
 
+Long-uptime check 2026-11-10 00:57 UTC (health check 42732128483; Engine up 14.5 h, no restart since
+10:29): CPU 32% at 84 markets ≈ 0.38%/market (10:53: 0.47%) — **not growing with uptime**; spoof state
+≈ 22 per market; loop lag 4.2 ms; 2 FEED stale errors in 6 h; no venue WS ping timeouts (only the
+venue's hourly "max connection age"); no new `_publish` failure; index arrival p99 148 ms. Pass.
+
 ## 4. Not verified yet (and why)
 
 | Item | Why | What unblocks it |

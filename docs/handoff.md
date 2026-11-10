@@ -35,9 +35,9 @@ IN PROGRESS:
   merge are the owner's. A scheduled check fires 10:51 UTC ("Re-check Engine CPU fix after 6 h").
 
 NEXT STEP:
-- 10:51 check done (TEST-REPORT §3): per-market CPU constant, spoof state bounded, lag 6 ms, 6 FEED
-  errors in 6 h, no WS drops. Long-uptime CPU still to show: scheduled check 2026-11-10 ~00:51 UTC
-  ("Re-check Engine CPU after long uptime"). If a `_publish` failure recurs, use its `data.where`.
+- CPU fix proven over 14.5 h of uptime (2026-11-10 00:57 check, TEST-REPORT §3): 0.38%/market,
+  lag 4 ms, 2 FEED errors in 6 h. If a `_publish` failure recurs, use its `data.where`.
+- The owner account exists (health check 2026-11-10: 1 real owner) — the setup link is retired.
 - Owner: create the account from the newest "2 · Deploy backend" run summary (link valid until
   2026-11-10 11:36 UTC; a deploy after that issues a new one while no owner exists).
 
