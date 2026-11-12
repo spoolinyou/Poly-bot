@@ -1,0 +1,6 @@
+{
+  "reason": "first full run: dataset, baselines, feature ranking, models, call rules (2026-11-12)",
+  "mode": "run",
+  "days": 45,
+  "rebuild": false
+}
