@@ -141,6 +141,10 @@ def evaluate(call: MarketCall, *, now_ms: int, fv: FairValue | None, p_cal_up: f
     locked = call.locked_side is not None
     if fv is None or p_cal_up is None or fv.phase in ("pre_open", "open_unknown"):
         if locked:
+            if cond.risk_reasons:       # the final call stands; trading stays blocked
+                return Signal(slug, State.NO_TRADE_RISK, call.locked_side, None, p_cal_up, None, None,
+                              "; ".join(cond.risk_reasons), inputs, call_state=State.LOCKED,
+                              call_reason="locked call stands (waiting for data)")
             return Signal(slug, State.LOCKED, call.locked_side, None, p_cal_up, None, None,
                           "locked call stands (waiting for data)", inputs)
         return Signal(slug, State.WATCHING, None, None, p_cal_up, None, None,
@@ -199,6 +203,9 @@ def apply(call: MarketCall, sig: Signal, now_ms: int) -> bool:
     """Update call memory; returns True when the visible state or side changed (log it)."""
     changed = sig.state != call.state or sig.side != call.side
     eff = sig.call                      # the model's call, also while a risk filter blocks trading
+    lock_states = (State.LOCKED, State.LOCKED_AT_RISK)
+    if eff in lock_states and call.call_state in lock_states and eff != call.call_state:
+        changed = True                  # a final call going at risk (or recovering) is logged while blocked too
     if eff == State.LOCKED and call.locked_side is None:
         call.locked_side = sig.side
         changed = True                  # a call made while blocked is logged too

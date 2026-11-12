@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "call ledger, explained settings, quick backtests, Early value (CI run 42732850369 green)"
+  "reason": "calls graded while trading is paused, spoof gate on rested size, paper holds to settlement (D29-D31), migration 0006"
 }

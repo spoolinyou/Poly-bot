@@ -111,6 +111,7 @@ class MarketCtx:
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
     ledger: CallLedger = field(default_factory=CallLedger)
+    announced: tuple[State, str | None] | None = None   # last call seen by _log_signal
     flicker: int = 0                  # top-of-book levels that appeared and vanished fast in the last minute
     stable_depth: float | None = None  # contracts near the touch once spoof-like size is ignored
 
@@ -721,7 +722,11 @@ class Engine:
         # Announce a call when the call itself changes — also while a risk filter pauses trading —
         # and not again each time a filter switches on or off under a call that stands.
         call = sig.call
-        if (call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and call != prev_call
+        if call in CALL_STATES or call == State.LEAN:
+            was, ctx.announced = ctx.announced, (call, sig.side)   # survives HALT blips and filter toggles
+        else:
+            was = ctx.announced
+        if (call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and (call, sig.side) != was
                 and ctx.market.horizon in self.runtime.windows):
             paused = " — trading paused" if sig.blocked else ""
             why = f"{sig.call_reason} (trading paused: {sig.reason})" if sig.blocked else sig.reason

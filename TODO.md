@@ -77,6 +77,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [ ] Model that starts from the market price: live reads 11-10 → 11-12 show the price is right when the model disagrees (D32) — threshold tuning can't fix that
 - [ ] Watch 1h markets at 50–75% of the window (only cell with EV ≥ 0; n≈100, CI spans zero) once ≥ 300 more are graded
 - [ ] 5m markets are first seen 8% into the window (median): find out whether the venue lists them before the open, then shorten discovery if it does (D32)
+- [ ] Paper fills use the raw book (size is capped by the rested book); `_enter`'s post-jitter re-check sees the same signal — re-evaluate after the sleep (review 2026-11-12)
 - [ ] Read the spoof-gate counters after a day of data (`flicker3_markets` vs `blocked_spoof` in the health check) and confirm D30 on live books
 - [ ] Owner account created (needs you: the one-time link in the '2 · Deploy backend' run summary)
 - [x] Merge to main so the buttons appear under Actions → Run workflow (PR #2)

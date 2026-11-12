@@ -272,7 +272,7 @@ ROOT CAUSE:     one state machine answered two questions. NO-TRADE: RISK (may we
                 erased the call. The spoof filter made it near-permanent (next entry).
 FIX:            the call is carried next to the trade state (`Signal.call_state`), recorded, shown
                 and graded while trading is paused; trade gates unchanged (D29). Tests
-                `test_call_vs_trade_gate.py` (12).
+                `test_call_vs_trade_gate.py` (14).
 GENERALIZES TO: when one value answers two questions, the more cautious answer silently wins both —
                 give each question its own field, and measure how often each state actually occurs.
 

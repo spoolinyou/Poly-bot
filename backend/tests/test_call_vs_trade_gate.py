@@ -84,6 +84,24 @@ def test_a_locked_call_is_not_tradeable_while_blocked_and_is_again_once_clear() 
     assert sig.state == State.LOCKED and may_enter(sig)
 
 
+def test_a_locked_market_waiting_for_data_is_blocked_too() -> None:
+    call = MarketCall("m")
+    step(call, 0.99, CLEAR, 1000, z=4.0, b=book("0.80", "0.82"))
+    sig = evaluate(call, now_ms=2000, fv=None, p_cal_up=None, book=book(), theta=THETA, cond=RISK, th=TH)
+    assert sig.state == State.NO_TRADE_RISK and sig.call == State.LOCKED and not may_enter(sig)
+    sig = evaluate(call, now_ms=3000, fv=None, p_cal_up=None, book=book(), theta=THETA, cond=CLEAR, th=TH)
+    assert sig.state == State.LOCKED
+
+
+def test_a_final_call_going_at_risk_while_blocked_is_logged() -> None:
+    call = MarketCall("m")
+    step(call, 0.99, RISK, 1000, z=4.0)
+    _, changed = step(call, 0.90, RISK, 2000, z=1.0)
+    assert changed and call.call_state == State.LOCKED_AT_RISK
+    _, changed = step(call, 0.90, RISK, 3000, z=1.0)
+    assert not changed
+
+
 def test_a_lock_made_while_blocked_is_sticky_and_graded() -> None:
     call = MarketCall("m")
     sig, changed = step(call, 0.99, RISK, 1000, z=4.0)
@@ -212,13 +230,14 @@ async def test_a_call_is_announced_once_not_each_time_a_filter_toggles(monkeypat
     mk = dataclasses.replace(mk, horizon=eng.runtime.windows[0])
     ctx = runner.MarketCtx(mk, parse_rules(mk), MarketCall(mk.slug))
     b = book("0.80", "0.82")
-    for t, cond in ((1000, RISK), (2000, CLEAR), (3000, RISK), (4000, CLEAR)):
+    halt = Conditions(halt_reasons=["index stale"])                    # a feed blip must not re-announce
+    for t, cond in ((1000, RISK), (2000, CLEAR), (3000, RISK), (3500, halt), (4000, CLEAR)):
         prev, prev_call = ctx.call.state, ctx.call.call_state
         sig = evaluate(ctx.call, now_ms=t, fv=fv(0.99, 4.0), p_cal_up=0.99, book=b, theta=THETA, cond=cond, th=TH)
         if apply(ctx.call, sig, t):
             await eng._log_signal(ctx, sig, prev, prev_call)
     assert len(emitted) == 1 and "LOCKED UP" in emitted[0] and "trading paused" in emitted[0]
     assert len(published) == 1 and published[0]["state"] == "LOCKED" and published[0]["blocked"] is True
-    assert len(rows) == 4                                              # every state change is still logged
+    assert len(rows) == 5                                              # every state change is still logged
     assert rows[0].state == "NO_TRADE_RISK" and rows[0].inputs["call"] == "LOCKED"
     await eng.client.close()

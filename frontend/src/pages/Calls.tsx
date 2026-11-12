@@ -173,7 +173,7 @@ export default function CallsPage() {
                     <td className="td"><ReadCell r={c.final} /></td>
                     <td className="td">
                       {c.outcome ? <span className={c.outcome === "UP" ? "text-up" : "text-down"}>{c.outcome}</span> : "void"}{" "}
-                      <span className={clsx("font-semibold", c.result === "WIN" ? "text-up" : c.result === "LOSS" ? "text-down" : "text-muted")}>{c.result === "WIN" ? "right" : c.result === "LOSS" ? "wrong" : <span title="Confidence never reached the CALLED bar in this market, so there is nothing to grade.">no call</span>}</span>
+                      <span className={clsx("font-semibold", c.result === "WIN" ? "text-up" : c.result === "LOSS" ? "text-down" : "text-muted")}>{c.result === "WIN" ? "right" : c.result === "LOSS" ? "wrong" : <span title="No call to grade: confidence never reached the CALLED bar, or the market was voided. Before 12 Nov 2026, calls made while trading was paused were not recorded either.">no call</span>}</span>
                     </td>
                   </tr>
                 ))}

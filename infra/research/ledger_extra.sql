@@ -85,10 +85,10 @@ WHERE source='live' AND outcome IS NOT NULL AND reads ? 'called'
   AND recorded_at >= (SELECT min(recorded_at) FROM call_records WHERE source='live' AND reads::text LIKE '%"blocked"%')
 GROUP BY 1, 2 ORDER BY 1, 2;
 \echo == paper trades by exit since the hold-to-settlement setting (D31): settings version | saved at | exit policy ==
-SELECT version, created_at, data->>'exit_policy' FROM settings_versions ORDER BY version DESC LIMIT 1;
+SELECT version, created_at, data->>'exit_policy' FROM settings_versions WHERE created_by = 'system:D31';
 \echo == strategy | exit | n | won | pnl ==
 SELECT strategy_id, exit_reason, count(*), count(*) FILTER (WHERE pnl > 0), round(sum(pnl), 2) FROM bot_trades
 WHERE mode='paper' AND closed_at IS NOT NULL
-  AND opened_at >= (SELECT created_at FROM settings_versions ORDER BY version DESC LIMIT 1)
+  AND opened_at >= (SELECT min(created_at) FROM settings_versions WHERE created_by = 'system:D31')
 GROUP BY 1, 2 ORDER BY 1, 2;
 \echo EXTRA_DONE

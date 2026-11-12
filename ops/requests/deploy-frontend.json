@@ -1,3 +1,3 @@
 {
-  "reason": "Calls scorecard, call panel, explained Settings, Backtest page (CI run 42732850369 green)"
+  "reason": "call stays visible with TRADE PAUSED reason; Calls page marks paused calls"
 }

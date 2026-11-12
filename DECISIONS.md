@@ -281,13 +281,17 @@ often flagged — a normally re-quoted book looked spoofed; (2) the count says n
 tradeable size remains.
 
 - **Chosen:** (a) a level still within the best 10 has not vanished and keeps its age; (b) the hard
-  rule is unchanged — size younger than 1.5 s, or at a price flagged in the last 60 s, is never counted
-  for sizing; (c) trading is blocked as spoof-like when the size that *is* counted (best 5 levels per
+  rule is unchanged — a price level younger than 1.5 s, or flagged in the last 60 s, is never counted
+  for sizing (age is per price level, not per order: size added to an old level counts at once);
+  (c) trading is blocked as spoof-like when the size that *is* counted (the best 5 rested levels per
   side) is below `thresholds.min_book_depth`; (d) sizing no longer falls back to the raw book when
   nothing has rested — then there is simply no trade.
 - UNVERIFIED how often the new gate fires on live books: the heartbeat now reports open markets,
   blocked, blocked by spoof, calls made while blocked, and how many the old rule would have blocked
   (`flicker3_markets`) — read it in `5 · Health check`.
+- Known gaps (clean-review 2026-11-12, not changed here): paper fills are simulated against the raw
+  book although the size is capped by the rested book; the post-jitter re-check in `_enter` sees the
+  same signal because ticks are sequential (TODO).
 - Alternatives: keep the count and make it a setting (still blind to tradeable size); outsized-level
   detection (needs a size threshold we can't calibrate without level data).
 
