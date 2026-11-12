@@ -188,13 +188,17 @@ class SpoofFilter:
     flagged: dict[str, dict[tuple[str, Decimal], int]] = field(default_factory=dict)  # slug -> (side, price) -> flagged ms
 
     def observe(self, book: Book, at_ms: int) -> None:
-        current = {("bid", lv.price) for lv in book.bids[:5]} | {("ask", lv.price) for lv in book.asks[:5]}
+        top = {("bid", lv.price) for lv in book.bids[:5]} | {("ask", lv.price) for lv in book.asks[:5]}
+        # A level pushed down the book by better prices has not vanished: it is still there. Only a
+        # level gone from the best 10 counts as gone (live data 2026-11-12: every better quote used
+        # to evict the 5th level, re-age it and often flag it, so re-quoted books looked spoofed).
+        near = top | {("bid", lv.price) for lv in book.bids[5:10]} | {("ask", lv.price) for lv in book.asks[5:10]}
         seen = self.seen.setdefault(book.slug, {})
-        for key in [k for k in seen if k not in current]:
+        for key in [k for k in seen if k not in near]:
             if at_ms - seen[key] < hard_rules.SPOOF_VANISH_MS:
                 self.flagged.setdefault(book.slug, {})[key] = at_ms
             del seen[key]
-        for key in current:
+        for key in top:
             seen.setdefault(key, at_ms)
         flagged = self.flagged.get(book.slug)
         if flagged:           # "recent" means within SPOOF_RECENT_MS; older flags expire
@@ -218,6 +222,12 @@ class SpoofFilter:
             return out
         return Book(book.slug, keep("bid", book.bids), keep("ask", book.asks), book.state,
                     book.exchange_ms, book.local_ms, book.last_trade)
+
+    def stable_depth(self, book: Book, at_ms: int, levels: int = 5) -> Decimal:
+        """Contracts within the best `levels` per side once spoof-like size is ignored: what a trade
+        can actually count on. The Engine blocks trading when this is below the minimum depth."""
+        aged = self.aged(book, at_ms)
+        return aged.depth("bid", levels) + aged.depth("ask", levels)
 
     def clear(self, slug: str) -> None:
         self.flagged.pop(slug, None)

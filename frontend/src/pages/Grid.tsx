@@ -28,10 +28,13 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
           <div className="text-sm font-semibold uppercase">{r.asset} <span className="font-normal normal-case text-muted">· {HORIZON_LABEL[r.horizon] ?? r.horizon}</span></div>
           <div className="num text-xs text-muted">{pre ? `opens in ${countdown((r.window_start_ms - now) / 1000)}` : `${countdown(left)} left`}</div>
         </div>
-        <StateBadge state={r.state} side={r.side} />
+        <div className="flex flex-col items-end gap-1">
+          <StateBadge state={r.blocked && r.call_state ? r.call_state : r.state} side={r.side} />
+          {r.blocked && <span title={`Trading paused: ${r.blocked}. The call still stands and is graded.`} className="rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10px] font-semibold text-warn">TRADE PAUSED</span>}
+        </div>
       </div>
       <div className="mt-2 h-1 overflow-hidden rounded bg-panel2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
-      <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} />
+      <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} callState={r.call_state} blockedWhy={r.blocked} />
       <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>

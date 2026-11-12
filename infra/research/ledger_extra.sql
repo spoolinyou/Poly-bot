@@ -24,6 +24,21 @@ SELECT t.strategy_id, count(*), round(sum(t.pnl), 2),
 FROM bot_trades t JOIN markets m USING (slug)
 WHERE t.mode='paper' AND t.exit_reason='EXIT_BETTER' AND t.opened_at >= '2026-11-10 01:10+00' AND m.outcome IN ('UP', 'DOWN')
 GROUP BY ROLLUP (1) ORDER BY 2 DESC;
+\echo == per trade, held minus sold early (+ = holding was better): strategy | exits | mean $ | sd $ | mean per contract | sd per contract ==
+SELECT t.strategy_id, count(*),
+       round(avg((CASE WHEN m.outcome = t.side THEN t.qty ELSE 0 END - t.qty * t.avg_cost - t.fees) - t.pnl), 3),
+       round(coalesce(stddev_samp((CASE WHEN m.outcome = t.side THEN t.qty ELSE 0 END - t.qty * t.avg_cost - t.fees) - t.pnl), 0), 3),
+       round(avg(((CASE WHEN m.outcome = t.side THEN t.qty ELSE 0 END - t.qty * t.avg_cost - t.fees) - t.pnl) / NULLIF(t.qty, 0)), 4),
+       round(coalesce(stddev_samp(((CASE WHEN m.outcome = t.side THEN t.qty ELSE 0 END - t.qty * t.avg_cost - t.fees) - t.pnl) / NULLIF(t.qty, 0)), 0), 4)
+FROM bot_trades t JOIN markets m USING (slug)
+WHERE t.mode='paper' AND t.exit_reason='EXIT_BETTER' AND t.opened_at >= '2026-11-10 01:10+00' AND m.outcome IN ('UP', 'DOWN')
+GROUP BY ROLLUP (1) ORDER BY 2 DESC;
+\echo == all paper trades had every one been held (same period): strategy | n | would have won | avg cost | pnl if held ==
+SELECT t.strategy_id, count(*), count(*) FILTER (WHERE m.outcome = t.side), round(avg(t.avg_cost), 3),
+       round(sum(CASE WHEN m.outcome = t.side THEN t.qty ELSE 0 END - t.qty * t.avg_cost - t.fees), 2)
+FROM bot_trades t JOIN markets m USING (slug)
+WHERE t.mode='paper' AND t.closed_at IS NOT NULL AND t.opened_at >= '2026-11-10 01:10+00' AND m.outcome IN ('UP', 'DOWN')
+GROUP BY ROLLUP (1) ORDER BY 2 DESC;
 \echo == held-to-settlement trades (same period): strategy | n | won | pnl | avg cost ==
 SELECT t.strategy_id, count(*), count(*) FILTER (WHERE t.pnl > 0), round(sum(t.pnl), 2), round(avg(t.avg_cost), 3)
 FROM bot_trades t WHERE t.mode='paper' AND t.exit_reason='RESOLVED' AND t.opened_at >= '2026-11-10 01:10+00' AND t.pnl IS NOT NULL
@@ -52,4 +67,28 @@ SELECT k, hz, CASE WHEN newer THEN 'new' ELSE 'old' END,
 FROM g GROUP BY 1, 2, 3 ORDER BY 2, 1, 3;
 \echo == state changes logged per day (database growth): day | rows ==
 SELECT date_trunc('day', ts)::date, count(*) FROM signal_events WHERE ts > now() - interval '4 days' GROUP BY 1 ORDER BY 1;
+\echo == since calls are recorded while trading is paused (D29): first such market recorded at ==
+SELECT min(recorded_at) FROM call_records WHERE source='live' AND reads::text LIKE '%"blocked"%';
+\echo == live ledger since then: window | markets | no call | right | wrong | graded with trading paused at the call ==
+SELECT horizon, count(*), count(*) FILTER (WHERE result='VOID'), count(*) FILTER (WHERE result='WIN'),
+       count(*) FILTER (WHERE result='LOSS'), count(*) FILTER (WHERE result <> 'VOID' AND reads->'final' ? 'blocked')
+FROM call_records
+WHERE source='live' AND outcome IS NOT NULL
+  AND recorded_at >= (SELECT min(recorded_at) FROM call_records WHERE source='live' AND reads::text LIKE '%"blocked"%')
+GROUP BY 1 ORDER BY 1;
+\echo == first CALLED since then, paused vs tradeable: window | paused | n | right | avg conf | avg price | avg at (fraction of window) ==
+SELECT horizon, (reads->'called' ? 'blocked'), count(*), count(*) FILTER (WHERE (reads->'called'->>'right')::boolean),
+       round(avg((reads->'called'->>'conf')::float8)::numeric, 3), round(avg((reads->'called'->>'price')::float8)::numeric, 3),
+       round(avg((reads->'called'->>'frac')::float8)::numeric, 3)
+FROM call_records
+WHERE source='live' AND outcome IS NOT NULL AND reads ? 'called'
+  AND recorded_at >= (SELECT min(recorded_at) FROM call_records WHERE source='live' AND reads::text LIKE '%"blocked"%')
+GROUP BY 1, 2 ORDER BY 1, 2;
+\echo == paper trades by exit since the hold-to-settlement setting (D31): settings version | saved at | exit policy ==
+SELECT version, created_at, data->>'exit_policy' FROM settings_versions ORDER BY version DESC LIMIT 1;
+\echo == strategy | exit | n | won | pnl ==
+SELECT strategy_id, exit_reason, count(*), count(*) FILTER (WHERE pnl > 0), round(sum(pnl), 2) FROM bot_trades
+WHERE mode='paper' AND closed_at IS NOT NULL
+  AND opened_at >= (SELECT created_at FROM settings_versions ORDER BY version DESC LIMIT 1)
+GROUP BY 1, 2 ORDER BY 1, 2;
 \echo EXTRA_DONE

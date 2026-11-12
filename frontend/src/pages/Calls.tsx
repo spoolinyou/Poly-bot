@@ -12,7 +12,7 @@ export type Tally = {
 };
 export type TypeRow = Tally & { type: string; label: string; bands: (Tally & { band: string })[]; horizons: (Tally & { horizon: string })[] };
 type Summary = { n_markets: number; types: TypeRow[]; days: number; label: string; explain: Record<string, any> };
-type Read = { side: string; conf: number; frac: number | null; price: number | null; right: boolean | null; state?: string } | null;
+type Read = { side: string; conf: number; frac: number | null; price: number | null; right: boolean | null; state?: string; blocked?: string } | null;
 type Recent = { calls: { slug: string; asset: string; horizon: string; window_end: string; outcome: string | null; result: string;
   final_side: string | null; final_state: string; flips: number; source: string; early: Read; first_call: Read;
   first_call_type: string | null; locked: Read; final: Read }[] };
@@ -64,6 +64,7 @@ function ReadCell({ r, label }: { r: Read; label?: string }) {
       <span className="num">{(r.conf * 100).toFixed(0)}%</span>
       {r.frac != null && <span className="text-muted"> @{(r.frac * 100).toFixed(0)}%</span>}
       {label && <span className="text-muted"> {label}</span>}
+      {r.blocked && <span className="text-warn" title={`Trading was paused when this call was made: ${r.blocked}`}> ⏸</span>}
       {r.right != null && <span className={r.right ? "text-up" : "text-down"}> {r.right ? "✓" : "✗"}</span>}
     </span>
   );
@@ -107,6 +108,7 @@ export default function CallsPage() {
           <li><strong className="text-fg">Break-even</strong> — what that side cost at that moment plus the fee. Buying the call paid on average only if <em>Right</em> beat it (blue line past the orange mark). <strong className="text-fg">Edge</strong> is the difference: green only when even the low end of the range is above break-even.</li>
           <li><strong className="text-fg">Calibration</strong> — Right minus average confidence: near 0 means the confidence % can be taken at face value.</li>
           <li>Reads at 10–90% show the model's side at that point of the window: they answer <em>how early the confidence can be trusted</em>.</li>
+          <li><strong className="text-fg">⏸</strong> — the call was made while a risk filter had trading paused (wide spread, chop, thin or spoof-like book). Since 12 Nov 2026 such calls are recorded and graded like any other; before that they showed as <em>no call</em>.</li>
         </ul>
         <Honest>{sum.data ? `${sum.data.label}. ${sum.data.n_markets} settled markets.` : undefined}</Honest>
       </Card>
@@ -171,7 +173,7 @@ export default function CallsPage() {
                     <td className="td"><ReadCell r={c.final} /></td>
                     <td className="td">
                       {c.outcome ? <span className={c.outcome === "UP" ? "text-up" : "text-down"}>{c.outcome}</span> : "void"}{" "}
-                      <span className={clsx("font-semibold", c.result === "WIN" ? "text-up" : c.result === "LOSS" ? "text-down" : "text-muted")}>{c.result === "WIN" ? "right" : c.result === "LOSS" ? "wrong" : "no call"}</span>
+                      <span className={clsx("font-semibold", c.result === "WIN" ? "text-up" : c.result === "LOSS" ? "text-down" : "text-muted")}>{c.result === "WIN" ? "right" : c.result === "LOSS" ? "wrong" : <span title="Confidence never reached the CALLED bar in this market, so there is nothing to grade.">no call</span>}</span>
                     </td>
                   </tr>
                 ))}

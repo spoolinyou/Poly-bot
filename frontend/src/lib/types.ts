@@ -27,6 +27,11 @@ export type GridRow = {
   settled: boolean;
   first_call?: CallRead | null;
   early_read?: CallRead | null;
+  /** The model's call while a risk filter blocks trading (same as state otherwise). */
+  call_state?: string;
+  call_label?: string;
+  /** Why trading is blocked right now, when it is. The call above still stands and is graded. */
+  blocked?: string | null;
 };
 
 /** One read of the call ledger: side, confidence, and when in the window (0–1). */

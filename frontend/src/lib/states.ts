@@ -1,6 +1,6 @@
 export const STATE_STYLE: Record<string, { cls: string; label: string; help: string }> = {
   HALTED: { cls: "bg-down/20 text-down border-down/50", label: "HALTED", help: "Data or system problem — no trades." },
-  NO_TRADE_RISK: { cls: "bg-warn/15 text-warn border-warn/40", label: "NO-TRADE: RISK", help: "Conditions too dangerous — no trades." },
+  NO_TRADE_RISK: { cls: "bg-warn/15 text-warn border-warn/40", label: "NO-TRADE: RISK", help: "Conditions too risky to trade (wide spread, chop, thin or spoof-like book). The call is still made and graded." },
   NO_TRADE_NO_EDGE: { cls: "bg-panel2 text-muted border-line", label: "NO-TRADE: NO EDGE", help: "Direction may be clear, but the price already reflects it." },
   WATCHING: { cls: "bg-transparent text-muted border-line", label: "WATCHING", help: "Window open, gathering data." },
   UNDECIDED: { cls: "bg-panel2 text-muted border-line", label: "UNDECIDED", help: "Signals conflict or near 50/50." },

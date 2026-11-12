@@ -58,7 +58,17 @@ from ticklock.risk.engine import (
 )
 from ticklock.risk.sizing import shrink, size_trade
 from ticklock.settings import Settings, get_settings
-from ticklock.signals.engine import LABELS, Conditions, MarketCall, Signal, State, apply, evaluate, resolve
+from ticklock.signals.engine import (
+    CALL_STATES,
+    LABELS,
+    Conditions,
+    MarketCall,
+    Signal,
+    State,
+    apply,
+    evaluate,
+    resolve,
+)
 from ticklock.signals.ledger import CallLedger
 from ticklock.store import current_settings, get_control, set_control, upsert_market
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
@@ -101,6 +111,8 @@ class MarketCtx:
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
     ledger: CallLedger = field(default_factory=CallLedger)
+    flicker: int = 0                  # top-of-book levels that appeared and vanished fast in the last minute
+    stable_depth: float | None = None  # contracts near the touch once spoof-like size is ignored
 
     @property
     def slug(self) -> str:
@@ -496,7 +508,7 @@ class Engine:
 
     async def _grade(self, ctx: MarketCtx, outcome: str | None) -> None:
         ctx.graded = True
-        final_state = ctx.call.state.value
+        final_state = ctx.call.call_state.value        # the call, also when trading was blocked at the end
         final_conf = ctx.signal.confidence if ctx.signal is not None else None
         side, result = resolve(ctx.call, outcome, now_ms())
         # Self-check of the settlement convention against our own index recording.
@@ -589,6 +601,14 @@ class Engine:
             depth = ctx.book.depth("bid", 5) + ctx.book.depth("ask", 5)
             if depth < th.min_book_depth:
                 cond.risk_reasons.append(f"thin book ({depth:.0f} contracts)")
+            else:
+                # Hard rule: spoof-like size (appears and vanishes fast) is ignored. Trading is blocked
+                # when what is left is too thin to trade against — not merely because levels flicker,
+                # which a normally re-quoted book does most of the time (DECISIONS D30).
+                stable = self.spoof.stable_depth(ctx.book, at)
+                ctx.stable_depth = float(stable)
+                if stable < th.min_book_depth:
+                    cond.risk_reasons.append(f"spoof-like liquidity (only {stable:.0f} stable contracts)")
         else:
             cond.risk_reasons.append("no order book yet")
         recent = sum(1 for t in ctx.crossings if at - t <= 300_000)
@@ -604,8 +624,7 @@ class Engine:
                 continue
             if t - ev.before_min * 60_000 <= at <= t + ev.after_min * 60_000:
                 cond.risk_reasons.append(f"macro event: {ev.name}")
-        if self.spoof.recently_spoofed(mk.slug, at) >= 3:
-            cond.risk_reasons.append("spoof-like liquidity")
+        ctx.flicker = self.spoof.recently_spoofed(mk.slug, at)
         return cond
 
     def _fair(self, ctx: MarketCtx, at: int, use_spot: bool = True) -> FairValue | None:
@@ -633,6 +652,18 @@ class Engine:
                               decimals=mk.price_decimals, price_to_beat=mk.price_to_beat, a_series=a_series,
                               raw_now=raw_now, raw_past=raw_past, sigma=sigma, est_error=err)
         return fair_value(inp)
+
+    def _gate_counts(self) -> dict[str, int]:
+        """How many open markets each trade gate is holding right now (for the health check)."""
+        at = now_ms()
+        live = [c for c in list(self.markets.values())
+                if not c.graded and c.market.window_start_ms <= at <= c.market.window_end_ms]
+        sigs = [c.signal for c in live if c.signal is not None]
+        return {"open_markets": len(live),
+                "blocked_markets": sum(1 for s in sigs if s.blocked),
+                "blocked_spoof": sum(1 for s in sigs if s.blocked and "spoof-like" in s.reason),
+                "blocked_calls": sum(1 for s in sigs if s.blocked and s.call in CALL_STATES),
+                "flicker3_markets": sum(1 for c in live if c.flicker >= 3)}   # what the old rule blocked
 
     def _forget_market(self, slug: str) -> None:
         """Drop all per-market state once a graded market's window ended over an hour ago, so memory
@@ -667,32 +698,40 @@ class Engine:
             cond = self._conditions(ctx, at)
             sig = evaluate(ctx.call, now_ms=at, fv=fv, p_cal_up=p_cal, book=ctx.book, theta=theta,
                            cond=cond, th=self.runtime.thresholds)
-            prev = ctx.call.state
+            prev, prev_call = ctx.call.state, ctx.call.call_state
             changed = apply(ctx.call, sig, at)
             ctx.signal = sig
             if at >= mk.window_start_ms:
                 ctx.ledger.observe(sig, (at - mk.window_start_ms) / max(1, mk.window_end_ms - mk.window_start_ms),
                                    ctx.book, theta)
             if changed:
-                await self._log_signal(ctx, sig, prev)
+                await self._log_signal(ctx, sig, prev, prev_call)
             if mk.horizon in self.runtime.windows:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
 
-    async def _log_signal(self, ctx: MarketCtx, sig: Signal, prev: State) -> None:
+    async def _log_signal(self, ctx: MarketCtx, sig: Signal, prev: State, prev_call: State | None = None) -> None:
         async with session_scope() as s:
             s.add(m.SignalEvent(slug=ctx.slug, state=sig.state.value, prev_state=prev.value, side=sig.side,
                                 confidence=sig.confidence, edge=sig.edge, fair_up=sig.p_up,
                                 market_price=float(sig.price) if sig.price is not None else None,
-                                reason=sig.reason[:2000], inputs=sig.inputs, trace_id=trace_for(ctx.slug)))
-        if sig.state in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and ctx.market.horizon in self.runtime.windows:
-            await events.emit("SIGNAL", "INFO", f"{ctx.slug}: {LABELS[sig.state]} {sig.side or ''} "
-                              f"({(sig.confidence or 0):.1%})", actor="bot", reason=sig.reason,
-                              trace_id=trace_for(ctx.slug), data={"edge": sig.edge})
-            await self.bus.publish("signal", {"slug": ctx.slug, "state": sig.state.value, "label": LABELS[sig.state],
+                                reason=sig.reason[:2000],
+                                inputs={**sig.inputs, "call": sig.call.value} if sig.blocked else sig.inputs,
+                                trace_id=trace_for(ctx.slug)))
+        # Announce a call when the call itself changes — also while a risk filter pauses trading —
+        # and not again each time a filter switches on or off under a call that stands.
+        call = sig.call
+        if (call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and call != prev_call
+                and ctx.market.horizon in self.runtime.windows):
+            paused = " — trading paused" if sig.blocked else ""
+            why = f"{sig.call_reason} (trading paused: {sig.reason})" if sig.blocked else sig.reason
+            await events.emit("SIGNAL", "INFO", f"{ctx.slug}: {LABELS[call]} {sig.side or ''} "
+                              f"({(sig.confidence or 0):.1%}){paused}", actor="bot", reason=why,
+                              trace_id=trace_for(ctx.slug), data={"edge": sig.edge, "blocked": sig.blocked})
+            await self.bus.publish("signal", {"slug": ctx.slug, "state": call.value, "label": LABELS[call],
                                               "side": sig.side, "confidence": sig.confidence,
                                               "asset": ctx.market.asset, "horizon": ctx.market.horizon,
-                                              "reason": sig.reason})
+                                              "reason": why, "blocked": sig.blocked})
         if sig.state == State.HALTED and self.last_halt_logged.get(ctx.slug) != sig.reason \
                 and now_ms() - self.started_ms > 30_000:
             self.last_halt_logged[ctx.slug] = sig.reason
@@ -784,8 +823,8 @@ class Engine:
                                  (p_side_market if sig.side == "UP" else (1 - p_side_market))
                                  if p_side_market is not None else None, th.calibration_shrink)
             sz = self.runtime.sizing
-            aged = self.spoof.aged(ctx.book, at)
-            decision = size_trade(side=sig.side, book=aged if (aged.asks or aged.bids) else ctx.book,
+            aged = self.spoof.aged(ctx.book, at)     # hard rule: only size that has rested counts
+            decision = size_trade(side=sig.side, book=aged,
                                   balance=equity, p_cal=p_up_shrunk, theta=theta,
                                   risk_fraction=sz.risk_fraction(), kelly_fraction=sz.kelly_fraction(),
                                   size_multiplier=br.size_multiplier * Decimal(str(intent.size_scale)),
@@ -1005,6 +1044,7 @@ class Engine:
                                             "loop_lag_ms": round(self.loop_lag_ms or 0.0, 1),
                                             "loop_lag_max_ms": round(self.loop_lag_max_ms, 1),
                                             "spoof_state": self.spoof.size(),
+                                            **self._gate_counts(),
                                             "started_ms": self.started_ms, "commit": self.s.git_commit})
 
     # ================================================================== publishing
@@ -1036,6 +1076,10 @@ class Engine:
             "index_age_ms": (at - (last.second + 1) * 1000) if last else None,
             "state": sig.state.value if sig else State.WATCHING.value,
             "label": LABELS[sig.state] if sig else "WATCHING",
+            # the model's call while a risk filter blocks trading (same as state otherwise)
+            "call_state": sig.call.value if sig else State.WATCHING.value,
+            "call_label": LABELS[sig.call] if sig else "WATCHING",
+            "blocked": sig.reason if sig and sig.blocked else None,
             "side": sig.side if sig else None, "confidence": sig.confidence if sig else None,
             "p_up": sig.p_up if sig else None, "edge": sig.edge if sig else None,
             "reason": sig.reason if sig else "", "z": fv.z if fv else None,

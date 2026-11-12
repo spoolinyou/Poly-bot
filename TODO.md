@@ -74,6 +74,10 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Live E2E run green on the deployed fixes (WebSocket, chat) (run 41667481824, 20/20)
 - [ ] NO-side order convention — the 2026-11-03 "YES terms" was not conclusive (withdrawn 2026-11-09); post-only probe deployed, waiting for two matching answers
 - [ ] Any strategy passing its backtest gate (needs ≥ 300 holdout trades; data is still accumulating)
+- [ ] Model that starts from the market price: live reads 11-10 → 11-12 show the price is right when the model disagrees (D32) — threshold tuning can't fix that
+- [ ] Watch 1h markets at 50–75% of the window (only cell with EV ≥ 0; n≈100, CI spans zero) once ≥ 300 more are graded
+- [ ] 5m markets are first seen 8% into the window (median): find out whether the venue lists them before the open, then shorten discovery if it does (D32)
+- [ ] Read the spoof-gate counters after a day of data (`flicker3_markets` vs `blocked_spoof` in the health check) and confirm D30 on live books
 - [ ] Owner account created (needs you: the one-time link in the '2 · Deploy backend' run summary)
 - [x] Merge to main so the buttons appear under Actions → Run workflow (PR #2)
 - [x] Compose smoke test on recorded fixtures (`VENUE_MODE=fixtures`, CI job `compose-smoke`)

@@ -99,3 +99,6 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Deploy, auto-rollback, migrations | `2 · Deploy backend` runs (DEPLOY_OK, migration 0004 applied) | Live |
 | Dashboard publish + edge path | `3 · Deploy frontend` run checks the site and API through the edge | Live |
 | Services, feeds, latency, backups | `5 · Health check` (cron every 6 h) | Live |
+| A risk filter blocks trading but the call is still made, recorded, graded and announced once; LOCKED is not tradeable while blocked (D29) | `backend/tests/test_call_vs_trade_gate.py` (12); live: Research snapshot "since calls are recorded while trading is paused" | CI + Live |
+| Spoof gate: a level pushed down the book keeps its age; flicker never counts for sizing; block only when rested size < minimum depth (D30) | `test_call_vs_trade_gate.py`, `test_hard_rules.py` (spoof), `test_spoof_filter_bounded.py`; live: heartbeat gate counters in `5 · Health check` | CI + Live |
+| Paper holds to settlement; migration 0006 saves a new settings version and keeps every other saved value (D31) | `test_paper_holds_to_settlement_by_default`; migration run up, twice, and down on a scratch database; live: Research snapshot "paper trades by exit" | CI + Live |

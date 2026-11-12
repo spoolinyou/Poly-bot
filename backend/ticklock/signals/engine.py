@@ -4,6 +4,11 @@ Priority: HALTED (system problem) → NO-TRADE: RISK → WATCHING → model stat
 LOCKED is sticky: once locked the call stands until resolution (it can only become
 LOCKED · AT RISK if live confidence drops). A CALLED side that reverses → FLIPPED.
 Every change is returned with the inputs that caused it so it can be logged.
+
+The call and the trade gate are separate (DECISIONS D29). A risk filter (wide spread, chop,
+spoof-like liquidity …) blocks *trading*: the state is NO-TRADE: RISK and no strategy may
+enter. It does not silence the *call*: the signal still carries the model's call in
+`call_state` (LEAN / CALLED / LOCKED …), which is recorded, shown and graded at settlement.
 """
 
 from __future__ import annotations
@@ -41,6 +46,8 @@ LABELS = {
 }
 
 ENTRY_STATES = {State.CALLED, State.LOCKED}
+# States that are a call on a side (as opposed to a lean, a wait or a block).
+CALL_STATES = {State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED, State.LOCKED, State.LOCKED_AT_RISK}
 
 
 @dataclass
@@ -88,10 +95,21 @@ class Signal:
     price: Decimal | None              # cost of the called side
     reason: str
     inputs: dict[str, Any]
+    call_state: State | None = None    # the model's call while a risk filter blocks trading (else None)
+    call_reason: str = ""
 
     @property
     def label(self) -> str:
         return LABELS[self.state]
+
+    @property
+    def call(self) -> State:
+        """The call to show and grade: the model's state even when trading is blocked."""
+        return self.call_state or self.state
+
+    @property
+    def blocked(self) -> bool:
+        return self.state == State.NO_TRADE_RISK
 
 
 @dataclass
@@ -103,6 +121,7 @@ class MarketCall:
     side: str | None = None
     locked_side: str | None = None
     called_side: str | None = None
+    call_state: State = State.WATCHING     # like state, but the model's call while trading is blocked
     history: list[tuple[int, str, str | None]] = field(default_factory=list)   # (ms, state, side)
 
 
@@ -130,11 +149,22 @@ def evaluate(call: MarketCall, *, now_ms: int, fv: FairValue | None, p_cal_up: f
     side = "UP" if p_cal_up >= 0.5 else "DOWN"
     conf = max(p_cal_up, 1 - p_cal_up)
     quotes = side_quotes(book, p_cal_up, theta)
-    q = quotes[side]
     inputs.update({"conf": conf, "edge_up": quotes["UP"].edge, "edge_down": quotes["DOWN"].edge})
 
+    model = _model_signal(call, slug, side, conf, p_cal_up, quotes, fv, th, inputs)
+    if cond.risk_reasons:
+        # Trading is blocked; the call itself is still made, recorded and graded.
+        return Signal(slug, State.NO_TRADE_RISK, model.side, model.confidence, p_cal_up, model.edge, model.price,
+                      "; ".join(cond.risk_reasons), inputs, call_state=model.state, call_reason=model.reason)
+    return model
+
+
+def _model_signal(call: MarketCall, slug: str, side: str, conf: float, p_cal_up: float, quotes: dict[str, Quote],
+                  fv: FairValue, th: Thresholds, inputs: dict[str, Any]) -> Signal:
+    """The model's call from confidence, distance and price alone (no risk filters)."""
+    q = quotes[side]
     # Sticky LOCKED handling first: the call stands no matter what.
-    if locked:
+    if call.locked_side is not None:
         lconf = p_cal_up if call.locked_side == "UP" else 1 - p_cal_up
         lq = quotes[call.locked_side or "UP"]
         if lconf >= th.locked_confidence:
@@ -142,10 +172,6 @@ def evaluate(call: MarketCall, *, now_ms: int, fv: FairValue | None, p_cal_up: f
                           "final call holds", inputs)
         return Signal(slug, State.LOCKED_AT_RISK, call.locked_side, lconf, p_cal_up, lq.edge, lq.price,
                       f"live confidence fell to {lconf:.1%} (below {th.locked_confidence:.0%})", inputs)
-
-    if cond.risk_reasons:
-        return Signal(slug, State.NO_TRADE_RISK, side, conf, p_cal_up, q.edge, q.price,
-                      "; ".join(cond.risk_reasons), inputs)
 
     z = abs(fv.z) if fv.z is not None else 0.0
     if conf >= th.locked_confidence and z >= th.locked_sigma:
@@ -172,13 +198,16 @@ def evaluate(call: MarketCall, *, now_ms: int, fv: FairValue | None, p_cal_up: f
 def apply(call: MarketCall, sig: Signal, now_ms: int) -> bool:
     """Update call memory; returns True when the visible state or side changed (log it)."""
     changed = sig.state != call.state or sig.side != call.side
-    if sig.state == State.LOCKED and call.locked_side is None:
+    eff = sig.call                      # the model's call, also while a risk filter blocks trading
+    if eff == State.LOCKED and call.locked_side is None:
         call.locked_side = sig.side
-    if sig.state in (State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED) and sig.side:
+        changed = True                  # a call made while blocked is logged too
+    if eff in (State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED) and sig.side:
+        changed = changed or call.called_side != sig.side
         call.called_side = sig.side
-    call.state, call.side = sig.state, sig.side
+    call.state, call.side, call.call_state = sig.state, sig.side, eff
     if changed:
-        call.history.append((now_ms, sig.state.value, sig.side))
+        call.history.append((now_ms, eff.value if sig.blocked and eff in CALL_STATES else sig.state.value, sig.side))
     return changed
 
 

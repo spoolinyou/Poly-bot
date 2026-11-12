@@ -11,14 +11,14 @@ SELECT horizon, count(*), count(*) FILTER (WHERE result='VOID'), count(*) FILTER
 FROM call_records WHERE source='live' AND outcome IS NOT NULL GROUP BY 1 ORDER BY 1;
 \echo == no-call markets, state at each checkpoint: checkpoint | window | state:markets:read-right:avg-confidence ... ==
 SELECT k, hz, string_agg(st || ':' || n || ':' || rt || ':' || cf, ' ' ORDER BY n DESC) FROM (
-  SELECT e.k, c.horizon AS hz, e.r->>'state' AS st, count(*) AS n, sum(((e.r->>'right')::boolean)::int) AS rt,
+  SELECT e.k, c.horizon AS hz, CASE WHEN e.r ? 'blocked' THEN 'PAUSED:' ELSE '' END || (e.r->>'state') AS st, count(*) AS n, sum(((e.r->>'right')::boolean)::int) AS rt,
          round(avg((e.r->>'conf')::float8)::numeric, 2) AS cf
   FROM call_records c, jsonb_each(c.reads) AS e(k, r)
   WHERE c.source='live' AND c.outcome IS NOT NULL AND c.result='VOID' AND e.k LIKE 'cp%' GROUP BY 1, 2, 3) x
 GROUP BY 1, 2 ORDER BY 2, 1;
 \echo == called markets, state at each checkpoint (same columns) ==
 SELECT k, hz, string_agg(st || ':' || n || ':' || rt || ':' || cf, ' ' ORDER BY n DESC) FROM (
-  SELECT e.k, c.horizon AS hz, e.r->>'state' AS st, count(*) AS n, sum(((e.r->>'right')::boolean)::int) AS rt,
+  SELECT e.k, c.horizon AS hz, CASE WHEN e.r ? 'blocked' THEN 'PAUSED:' ELSE '' END || (e.r->>'state') AS st, count(*) AS n, sum(((e.r->>'right')::boolean)::int) AS rt,
          round(avg((e.r->>'conf')::float8)::numeric, 2) AS cf
   FROM call_records c, jsonb_each(c.reads) AS e(k, r)
   WHERE c.source='live' AND c.outcome IS NOT NULL AND c.result<>'VOID' AND e.k LIKE 'cp%' GROUP BY 1, 2, 3) x

@@ -209,7 +209,7 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
                                    sig.confidence or 0.0, avg, qty, fee, slip, pnl, win, md.fidelity))
             taken.add(spec.id)
     if ledger is not None and ledger_out is not None:
-        final_state = call.state.value                 # before resolve() marks it RESOLVED
+        final_state = call.call_state.value            # before resolve() marks it RESOLVED
         final_side, result = resolve(call, md.outcome, md.close_s * 1000)
         conf = (ledger.reads.get("locked") or ledger.reads.get("called") or {}).get("conf")
         ledger_out.append({"slug": md.slug, "asset": md.asset, "horizon": md.horizon,

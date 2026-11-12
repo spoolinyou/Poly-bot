@@ -97,7 +97,7 @@ HELP: dict[str, dict[str, Any]] = {
         "higher": "Trade in wider, more expensive books.", "lower": "Only trade tight books."},
     "thresholds.min_book_depth": {
         "group": "risk", "label": "Minimum book depth", "unit": "contracts",
-        "what": "Contracts on the best 5 levels of both sides combined. Thinner books are NO-TRADE: RISK (easy to move, easy to spoof).",
+        "what": "Contracts on the best 5 levels of both sides combined. Thinner books are NO-TRADE: RISK (easy to move, easy to spoof). Size that has rested under 1.5 s, or sits at a price where size just vanished, is not counted: if what is left is below this number, trading is blocked as spoof-like liquidity. The call is still made and graded.",
         "higher": "Only trade deep books.", "lower": "Allow thin books (more slippage, more manipulation risk)."},
     "thresholds.vol_spike_ratio": {
         "group": "risk", "label": "Volatility spike ratio", "unit": "ratio",
@@ -158,7 +158,7 @@ HELP: dict[str, dict[str, Any]] = {
                        "higher": "", "lower": ""},
     # ------------------------------------------------------------------ exits
     "exit_policy": {"group": "exits", "label": "Exit policy", "unit": "text",
-                    "what": "Hold every position to settlement, or sell early when selling now is worth more than holding (paper only for now).",
+                    "what": "Hold every position to settlement (default), or sell early when the bid is worth more than the model's value of holding (paper only). Live always holds. Early selling lost money in paper (Nov 2026): the model's confidence jitters more than the price, so it sold winners on noise and paid the spread and fee twice.",
                     "higher": "", "lower": ""},
     "exit_margin": {"group": "exits", "label": "Early-exit margin", "unit": "cents",
                     "what": "Sell early only when the sale (after fees) beats the expected value of holding by at least this much per contract.",

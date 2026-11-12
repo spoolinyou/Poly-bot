@@ -250,3 +250,86 @@ All are on the README to-do list.
 - **Sweep**: 18 Early-value settings, chosen on the older 70% of markets and judged on the newer 30%
   with BH-FDR q=0.10 and deflated Sharpe ≥ 0.95 and ≥ 50 holdout trades. A pass is still only a
   backtest: it goes through paper before live, like everything else.
+
+## D29 — A risk filter blocks trading, not the call (2026-11-12)
+
+Live ledger, 2026-11-10 01:06 → 11-12 08:23 UTC (Research snapshot runs 43149151862, 43182396022):
+2,843 of 3,764 settled markets (75.5%) ended **"no call"** — 5m 2,075/2,652, 15m 664/884, 1h 104/220.
+Those markets spent 99.6–99.8% of their window in NO-TRADE: RISK; the model was confident and right
+(read at 90% of the window in no-call markets: 5m 1,844/1,895 right = 97.3%, 95% CI 96.5–97.9%; 15m
+559/602 = 92.9%, CI 90.5–94.7%; 1h 85/96 = 88.5%, CI 80.6–93.5%). The state machine put NO-TRADE: RISK
+ahead of the model states, so the call was never recorded.
+
+- **Chosen:** the signal keeps `state = NO_TRADE_RISK` while a filter is on (every trade gate is
+  unchanged: no strategy may enter), and carries the model's call in `call_state`. The call sets the
+  called / locked side, is logged, shown ("CALLED ▲ UP 84% · trading paused: wide spread") and graded.
+  Ledger reads made while paused carry `blocked` so the two groups can be compared.
+- A LOCKED call made earlier no longer overrides the filters: while a filter is on it is not
+  tradeable either (before, LOCKED ignored risk filters for the rest of the window).
+- A call is announced when the call changes, not each time a filter toggles under it.
+- Alternative (rejected for now): drop the NO-TRADE: RISK state and gate trades on a separate flag —
+  cleaner, but every trade gate would have to learn the new flag; a missed one would let paper trade
+  in blocked conditions.
+- Rows recorded before this deploy stay "no call"; they can't be regraded (only checkpoints were kept).
+
+## D30 — Spoof gate: block on what is left, not on flicker (2026-11-12)
+
+"Spoof-like liquidity" (≥ 3 top-5 levels that appeared and vanished within 1.5 s in the last 60 s)
+was on for ~68% of all window time and named in the block reason of 2,780 markets. Two causes:
+(1) a level pushed from 5th to 6th place by a better quote counted as "vanished", was re-aged and
+often flagged — a normally re-quoted book looked spoofed; (2) the count says nothing about whether
+tradeable size remains.
+
+- **Chosen:** (a) a level still within the best 10 has not vanished and keeps its age; (b) the hard
+  rule is unchanged — size younger than 1.5 s, or at a price flagged in the last 60 s, is never counted
+  for sizing; (c) trading is blocked as spoof-like when the size that *is* counted (best 5 levels per
+  side) is below `thresholds.min_book_depth`; (d) sizing no longer falls back to the raw book when
+  nothing has rested — then there is simply no trade.
+- UNVERIFIED how often the new gate fires on live books: the heartbeat now reports open markets,
+  blocked, blocked by spoof, calls made while blocked, and how many the old rule would have blocked
+  (`flicker3_markets`) — read it in `5 · Health check`.
+- Alternatives: keep the count and make it a setting (still blind to tradeable size); outsized-level
+  detection (needs a size threshold we can't calibrate without level data).
+
+## D31 — Paper holds to settlement, like live (2026-11-12)
+
+Paper sold early when the bid (after fee) beat the model's value of holding by 2¢ (`exit_if_better`);
+live never did, and backtests never simulated it — so paper measured something neither of the others
+does. Paper trades opened 2026-11-10 01:10 → 11-12 08:23 UTC (research stage, fees and paper slippage
+included): 177 of 265 closed trades were sold early after 100 s on average, realized −$324.17; held to
+settlement the same 177 would have made +$26.26, and 114 of them (64.4%, CI 57.1–71.1%) would have won.
+All 88 trades that were held won — the exit rule sold every position whose model value dipped, and the
+model's confidence moves more than the price does. By strategy the difference is concentrated:
+late_window 10 exits −$45.49 vs +$137.81 held, locked_only 5 exits (5 s after entry) +$2.90 vs +$170.47;
+for feed_lag, early_edge, called_edge, cross_window (162 exits) it is a wash (−$281.58 vs −$282.00).
+
+- **Chosen:** default `exit_policy = hold`; migration 0006 saves a new settings version (by
+  `system:D31`) when the newest saved one still says `exit_if_better`. The owner can switch it back on
+  the Settings page; the old version stays in the history.
+- This is not evidence that any strategy is profitable: 15 trades carry the whole difference.
+
+## D32 — What the live reads say about "the best confidence bar and call time" (2026-11-12)
+
+Live ledger reads with a quote, 2026-11-10 → 11-12 (not a backtest; price + taker fee, no slippage):
+
+- **Being right** improves with time and confidence. Buying nothing, just grading the model's side:
+  5m 65.0% right at 10% of the window (n=1,370) → 70.1% at 25% (2,643) → 79.6% at 50% (2,574) → 83.8%
+  at 75% (1,689); 15m 60.8% → 68.2% → 76.8% → 82.5%; 1h 61.6% → 66.4% → 83.1% → 86.2%. "Call at the
+  first checkpoint with confidence ≥ 75%": 5m 1,895/2,327 = 81.4% (CI 79.8–83.0%), 15m 605/770 = 78.6%
+  (CI 75.5–81.3%). The CALLED bar of 75% is about calibrated; below it early reads are overconfident.
+- **Making money** is a different question, and the answer is no at every bar and time measured: the
+  price already equals the accuracy. Expected value of buying the model's side per $1 contract:
+  5m −3.8¢ at 10% (CI −6.2…−1.3), −3.8¢ at 25%, −3.3¢ at 50%, −3.6¢ at 75%; 15m −6.6¢, −6.1¢, −4.3¢,
+  −2.7¢ (every CI below zero); 1h −9.0¢, −10.1¢, +1.2¢ (CI −3.5…+5.8), −1.4¢.
+- **When the model disagrees with the price, the price is right.** Reads where the model claimed
+  ≥ 4¢ of edge: 5m n=2,223 (several checkpoints per market), model 77.8% sure, price 67.3¢, right
+  65.3% (CI 63.3–67.2%), EV −3.9¢ (CI −5.8…−2.0); same sign in both halves of the period. 15m n=393:
+  67.4% right vs 78.1% claimed, EV −4.1¢ (CI −8.6…+0.5). 1h n=347: 73.2% vs 83.4%, EV −1.5¢ (CI −5.9…+2.9).
+- **So:** leave `called` at 0.75 and `locked_confidence` at 0.97. No confidence bar or call time is set
+  "for profit" — none is supported. The one cell worth watching is 1h at 50–75% of the window
+  (n≈100, CI spans zero). The model's "edge" is its own error, not a mispricing: the next research step
+  is a model that starts from the market price, not more threshold tuning.
+- The Engine first sees a 5m market 8% into its window at the median (15% at p90): half of them
+  first appear in our discovery at or after their open (median +5 s, p90 +38 s; discovery polls every
+  20 s). UNVERIFIED whether the venue lists them earlier and our list call misses them — check before
+  changing the poll (TODO).

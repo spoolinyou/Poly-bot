@@ -98,7 +98,7 @@ class RuntimeSettings(BaseModel):
     sizing: Sizing = Field(default_factory=Sizing)
     limits: Limits = Field(default_factory=Limits)
     auto_promote: bool = False
-    exit_policy: Literal["hold", "exit_if_better"] = "exit_if_better"
+    exit_policy: Literal["hold", "exit_if_better"] = "hold"
     exit_margin: Decimal = Field(Decimal("0.02"), ge=Decimal("0.005"), le=Decimal("0.2"))
     settlement_convention: Literal["[T-60,T)", "(T-60,T]"] = "[T-60,T)"
     spot_exchanges: list[str] = Field(default_factory=lambda: ["coinbase", "kraken", "bitstamp", "gemini",

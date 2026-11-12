@@ -13,7 +13,7 @@ r AS (
   SELECT c.slug, c.horizon AS hz, (c.window_end > (SELECT a + (b - a) * 0.6 FROM lim)) AS newer,
          (e.r->>'frac')::float8 AS frac, (e.r->>'conf')::float8 AS conf, ((e.r->>'right')::boolean)::int AS ok,
          (e.r->>'price')::float8 AS price, coalesce((e.r->>'fee')::float8, 0) AS fee,
-         (coalesce(e.r->>'state', '') NOT IN ('NO_TRADE_RISK', 'WATCHING')) AS clean
+         (coalesce(e.r->>'state', '') NOT IN ('NO_TRADE_RISK', 'WATCHING') AND NOT (e.r ? 'blocked')) AS clean
   FROM call_records c, jsonb_each(c.reads) AS e(k, r)
   WHERE c.source='live' AND c.outcome IS NOT NULL AND e.k LIKE 'cp%' AND e.r->>'price' IS NOT NULL
     AND e.r->>'conf' IS NOT NULL AND e.r->>'right' IS NOT NULL AND coalesce(e.r->>'state', '') <> 'HALTED'),

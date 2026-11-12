@@ -9,6 +9,9 @@ cost of buying that side at that moment):
   locked       the LOCKED call (sticky)
   final        the call graded at settlement (locked side, else the last called side)
 
+A call counts whether or not a risk filter was blocking trading at that moment (DECISIONS D29):
+each read carries `blocked` so tradeable and blocked calls can be told apart.
+
 A read is "right" when its side equals the outcome. The break-even accuracy of a read is
 its price plus the taker fee: buying that side at that moment made money on average only if
 accuracy > break-even (backtests and paper fills include slippage; this ledger does not).
@@ -44,11 +47,14 @@ def side_price(book: Book | None, side: str) -> Decimal | None:
 
 
 def read(side: str, conf: float, p_up: float | None, price: Decimal | None, frac: float, state: str,
-         theta: Decimal | None = None) -> dict[str, Any]:
+         theta: Decimal | None = None, blocked: str = "") -> dict[str, Any]:
     fee = per_contract_fee(price, theta) if price is not None and theta is not None else None
-    return {"side": side, "conf": round(conf, 5), "p_up": None if p_up is None else round(p_up, 5),
-            "price": None if price is None else float(price), "fee": None if fee is None else float(fee),
-            "frac": round(frac, 4), "state": state}
+    out = {"side": side, "conf": round(conf, 5), "p_up": None if p_up is None else round(p_up, 5),
+           "price": None if price is None else float(price), "fee": None if fee is None else float(fee),
+           "frac": round(frac, 4), "state": state}
+    if blocked:
+        out["blocked"] = blocked[:200]      # why trading was blocked when the call was made
+    return out
 
 
 @dataclass
@@ -64,8 +70,9 @@ class CallLedger:
             return
         if self.observed_from is None:
             self.observed_from = frac
-        if sig.state == State.FLIPPED:
+        if sig.call == State.FLIPPED:
             self.flips += 1
+        blocked = sig.reason if sig.blocked else ""
         p = sig.p_up
         if p is None:
             return
@@ -74,11 +81,12 @@ class CallLedger:
         for key, cp in CHECKPOINTS:
             # only a read taken as the checkpoint passes counts (an Engine started later can't backdate it)
             if key not in self.reads and frac >= cp and self.observed_from <= cp:
-                self.reads[key] = read(lean_side, conf, p, side_price(book, lean_side), frac, sig.state.value, theta)
-        kind = FIRSTS.get(sig.state)
+                self.reads[key] = read(lean_side, conf, p, side_price(book, lean_side), frac, sig.call.value, theta,
+                                       blocked)
+        kind = FIRSTS.get(sig.call)
         if kind and kind not in self.reads and sig.side:
             c = sig.confidence if sig.confidence is not None else conf
-            self.reads[kind] = read(sig.side, c, p, side_price(book, sig.side), frac, sig.state.value, theta)
+            self.reads[kind] = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
 
     def row(self, *, outcome: str | None, result: str, final_side: str | None, final_state: str,
             final_conf: float | None) -> dict[str, Any]:

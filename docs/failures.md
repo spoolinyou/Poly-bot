@@ -261,3 +261,43 @@ FIX:            behaviour, not echoes: three post-only previews (a resting order
                 including "everything refused for lack of funds" (must not read as YES terms).
 GENERALIZES TO: before calling a test conclusive, ask what each outcome would look like under
                 every hypothesis — if the evidence is the same, it isn't evidence.
+
+## 2026-11-12 — Three of four markets ended "no call" although the model had called them right
+TRIED:          owner read the Calls page: early reads were right, yet the market showed "no call".
+OBSERVED:       live ledger 11-10 → 11-12: 2,843 of 3,764 markets "no call"; those markets were in
+                NO-TRADE: RISK for 99.6–99.8% of their window; the read at 90% of the window was right
+                in 97.3% (5m), 92.9% (15m), 88.5% (1h) of them.
+ROOT CAUSE:     one state machine answered two questions. NO-TRADE: RISK (may we trade?) was ranked
+                above the model states (what is the call?), so a filter that was on most of the time
+                erased the call. The spoof filter made it near-permanent (next entry).
+FIX:            the call is carried next to the trade state (`Signal.call_state`), recorded, shown
+                and graded while trading is paused; trade gates unchanged (D29). Tests
+                `test_call_vs_trade_gate.py` (12).
+GENERALIZES TO: when one value answers two questions, the more cautious answer silently wins both —
+                give each question its own field, and measure how often each state actually occurs.
+
+## 2026-11-12 — The spoof gate was on ~68% of the time: a re-quoted book looked spoofed
+TRIED:          block-reason time shares from signal events (Research snapshot run 43149151862).
+OBSERVED:       "spoof-like liquidity" in the reason for ~68% of all window time, 2,780 markets.
+ROOT CAUSE:     a level pushed from 5th to 6th place by a better quote was treated as vanished:
+                dropped, re-aged when it came back, flagged if that took < 1.5 s. Three flags in a
+                minute blocked the market — whether or not stable size was there to trade against.
+FIX:            a level within the best 10 keeps its age; trading is blocked when the size that has
+                rested (hard rule: only that is ever counted) is below the minimum depth; sizing never
+                falls back to the raw book (D30). Tests: `test_a_level_pushed_down_the_book_has_not_vanished`,
+                `test_a_requoting_book_with_stable_size_is_not_blocked_but_flicker_never_counts`.
+                Live effect not measured yet: heartbeat counters added for the health check.
+GENERALIZES TO: a detector that fires most of the time detects nothing — check its base rate on
+                live data before letting it gate anything.
+
+## 2026-11-12 — Paper sold winners on model noise; paper, live and backtest each did something different
+TRIED:          counterfactual on the 177 early paper exits (Research snapshot run 43182396022).
+OBSERVED:       realized −$324.17; held to settlement +$26.26; 114/177 would have won; all 88 held
+                trades won; locked_only positions were sold 5 s after entry.
+ROOT CAUSE:     entry needs model > price by 2¢, exit fired at model < bid by 2¢; the model's
+                confidence moves by more than that band second to second, so positions were bought
+                and sold on noise, paying spread and fee twice. Live always holds and backtests never
+                simulated exits, so paper P&L predicted neither.
+FIX:            paper holds to settlement by default; migration 0006 applies it to the saved
+                settings (D31).
+GENERALIZES TO: paper must do exactly what live would do, or its numbers describe a third system.
