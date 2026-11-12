@@ -61,13 +61,17 @@ jobs:
           SSM_OUTPUT_FILE=/tmp/price.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/price.sh 600
           bash infra/scripts/research_sql.sh infra/research/ledger_price2.sql > /tmp/price2.sh
           SSM_OUTPUT_FILE=/tmp/price2.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/price2.sh 600
+      - name: Every kind of call and how often it was right
+        run: |
+          bash infra/scripts/research_sql.sh infra/research/ledger_types.sql > /tmp/types.sh
+          SSM_OUTPUT_FILE=/tmp/types.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/types.sh 600
       - name: Report
         if: always()
         run: |
           {
             echo "## Research snapshot — $(date -u '+%Y-%m-%d %H:%M UTC')"
             echo "Live calls graded against the official settlement (not a backtest). Prices exclude slippage."
-            for f in overview grid_cp grid_calls rules extra price price2; do
+            for f in overview grid_cp grid_calls rules extra price price2 types; do
               echo ""; echo "### $f"; echo '```'
               cut -c1-600 "/tmp/$f.out" 2>/dev/null || echo "not run"
               echo '```'

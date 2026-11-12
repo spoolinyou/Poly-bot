@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CallPanel, Card, Empty, StateBadge, Spinner } from "../components/ui";
 import { useAuth } from "../lib/auth";
-import { cents, countdown, num, pct } from "../lib/format";
+import { cents, countdown, num, pct, clock } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
 import { HORIZON_LABEL, type Feeds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
 import { live } from "../lib/ws";
@@ -132,7 +132,7 @@ export default function GridPage() {
             <ul className="space-y-2 text-xs">
               {signals.map((s, i) => (
                 <li key={`${s.slug}-${s.at}-${i}`} className="flex items-center gap-2">
-                  <span className="num text-muted">{new Date(s.at).toLocaleTimeString()}</span>
+                  <span className="num text-muted">{clock(s.at)}</span>
                   <Link className="font-medium uppercase" to={`/market/${s.slug}`}>{s.asset} {s.horizon}</Link>
                   <StateBadge state={s.state} side={s.side} />
                   <span className="num text-muted">{pct(s.confidence)}</span>

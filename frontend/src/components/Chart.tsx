@@ -11,6 +11,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { clock } from "../lib/format";
 import { useEffect, useRef } from "react";
 
 export type Pt = [number, number]; // [ms, value]
@@ -39,8 +40,10 @@ function toSeries(data: Pt[]) {
 }
 
 /** Line chart (lightweight-charts) with optional horizontal reference lines and markers. */
-export function LineChart({ lines, refs = [], marks = [], height = 260, percent = false, label }: {
+export function LineChart({ lines, refs = [], marks = [], height = 260, percent = false, label, range }: {
   lines: Line[]; refs?: { price: number; label: string; color: string }[]; marks?: Mark[]; height?: number; percent?: boolean; label: string;
+  /** Show this whole span (ms) instead of only the newest points — e.g. a market's full window. */
+  range?: [number, number];
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -56,8 +59,11 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: cssVar("--color-muted", "#8b98bd"), fontSize: 11 },
       grid: { vertLines: { color: cssVar("--color-line", "#263257") + "55" }, horzLines: { color: cssVar("--color-line", "#263257") + "55" } },
       rightPriceScale: { borderColor: cssVar("--color-line", "#263257") },
-      timeScale: { borderColor: cssVar("--color-line", "#263257"), timeVisible: true, secondsVisible: true },
-      localization: percent ? { priceFormatter: (p: number) => `${(p * 100).toFixed(1)}%` } : undefined,
+      timeScale: { borderColor: cssVar("--color-line", "#263257"), timeVisible: true, secondsVisible: true,
+                   tickMarkFormatter: (t: Time) => clock((t as number) * 1000) },
+      // 12-hour clock in the viewer's time zone (the library's default is 24-hour UTC)
+      localization: { timeFormatter: (t: Time) => clock((t as number) * 1000),
+                      ...(percent ? { priceFormatter: (p: number) => `${(p * 100).toFixed(1)}%` } : {}) },
       crosshair: { mode: 0 },
     });
     chart.current = c;
@@ -93,7 +99,12 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
       if (!markers.current) markers.current = createSeriesMarkers(first, ms);
       else markers.current.setMarkers(ms);
     }
-  }, [lines, refs, marks]);
+    if (range && lines.some((l) => l.data.length > 1)) {
+      try {
+        c.timeScale().setVisibleRange({ from: Math.floor(range[0] / 1000) as UTCTimestamp, to: Math.ceil(range[1] / 1000) as UTCTimestamp });
+      } catch { c.timeScale().fitContent(); }
+    }
+  }, [lines, refs, marks, range?.[0], range?.[1]]);
 
   return <div ref={box} role="img" aria-label={label} style={{ height }} className="w-full" />;
 }

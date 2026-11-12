@@ -57,7 +57,7 @@ async def market(slug: str, auth: Auth = Depends(require_user), session: AsyncSe
                      "edge": float(s.edge) if s.edge is not None else None,
                      "fair_up": float(s.fair_up) if s.fair_up is not None else None,
                      "market_price": float(s.market_price) if s.market_price is not None else None,
-                     "reason": s.reason} for s in sigs],
+                     "reason": s.reason, "call": (s.inputs or {}).get("call")} for s in sigs],
     }
     if sec.role_at_least(auth.user.role, "admin"):
         trades = (await session.execute(select(m.BotTrade).where(m.BotTrade.slug == slug)
