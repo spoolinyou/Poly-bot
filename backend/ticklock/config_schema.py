@@ -59,6 +59,7 @@ class StrategyParams(BaseModel):
     early_edge_max_frac_elapsed: float = Field(0.50, ge=0.05, le=1.0)
     early_edge_min_confidence: float = Field(0.65, ge=0.5, le=0.99)
     early_edge_min_edge: Decimal = Field(Decimal("0.04"), ge=hard_rules.MIN_EDGE_FLOOR, le=Decimal("0.30"))
+    favorite_min_price: Decimal = Field(Decimal("0.85"), ge=Decimal("0.60"), le=Decimal("0.97"))
 
 
 class Sizing(BaseModel):

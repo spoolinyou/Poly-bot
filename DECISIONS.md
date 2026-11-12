@@ -337,3 +337,26 @@ Live ledger reads with a quote, 2026-11-10 → 11-12 (not a backtest; price + ta
   first appear in our discovery at or after their open (median +5 s, p90 +38 s; discovery polls every
   20 s). UNVERIFIED whether the venue lists them earlier and our list call misses them — check before
   changing the poll (TODO).
+
+## D33 — Signals by the price paid; "Called favourite" added as a paper candidate (2026-11-12)
+
+Research snapshot run 43294465915 (live ledger 2026-11-10 01:10 → 11-12 19:50 UTC, 4,544 markets;
+price + taker fee, no slippage; reads at several checkpoints of one market are not independent).
+
+- **Signals bought under 65¢ were right about half the time and lost money.** Checkpoint reads:
+  5m 1,352 of 2,573 right (52.5%, 95% CI 50.6–54.5%) at an average 55.5¢; 15m 658 of 1,183 (55.6%,
+  CI 52.8–58.4%) at 57.8¢; 1h 128 of 248 (51.6%, CI 45.4–57.8%) at 57.2¢. First LEAN under 65¢: 5m
+  496/884 (56.1%). First CALLED under 65¢: 5m 36/63, 1h 11/23, 15m 6/6. Expected value −2¢ to −8¢ per
+  $1 contract in nearly every cell and in both halves of the period; no coin, confidence band or
+  paused/tradeable split is positive in a sample large enough to count. A cheap price with a confident
+  model is the model being wrong, not a bargain.
+- **The only positive region is expensive calls.** Paper trades at 85¢+ (2026-11-09 04:27 → 11-12,
+  research stage, fees in, each valued as if held to settlement): 162 of 169 won (95.9%, CI 91.7–98.0%),
+  average cost 91.9¢, +3.3¢ per contract (CI +0.3…+6.3). At 65–85¢: 219/298, −2.4¢. Under 65¢: 25/53,
+  −10.6¢. Caveats: found by looking at bands after the fact (the interval is too narrow for that);
+  paper fills use the raw book; the first 22 late_window + 33 cross_window trades held after D31 are
+  −$71.83 together; one loss at 92¢ cancels about eleven wins.
+- **Chosen:** add `favorite` ("Called favourite", research stage, paper only): CALLED/LOCKED and the
+  side costs ≥ `strategy_params.favorite_min_price` (default 85¢). It collects a clean, pre-declared
+  sample; it passes nothing until the usual gates (≥ 300 holdout trades, FDR, deflated Sharpe).
+- Alternatives: restrict the existing strategies by price (would change what they measure mid-sample).

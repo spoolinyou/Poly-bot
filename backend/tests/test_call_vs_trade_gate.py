@@ -241,3 +241,15 @@ async def test_a_call_is_announced_once_not_each_time_a_filter_toggles(monkeypat
     assert len(rows) == 5                                              # every state change is still logged
     assert rows[0].state == "NO_TRADE_RISK" and rows[0].inputs["call"] == "LOCKED"
     await eng.client.close()
+
+
+def test_called_favourite_enters_only_at_or_above_its_minimum_price_and_never_while_blocked() -> None:
+    spec = next(s for s in CANDIDATES if s.id == "favorite")
+
+    def intent(p_up: float, bid: str, ask: str, cond: Conditions):  # type: ignore[no-untyped-def]
+        sig, _ = step(MarketCall("m"), p_up, cond, 1000, b=book(bid, ask))
+        return decide(spec, EntryContext(sig, "5m", 60, 300, False, None, None, None, None), 0.5)
+
+    assert intent(0.95, "0.86", "0.88", CLEAR) is not None        # called, costs 88¢
+    assert intent(0.80, "0.68", "0.70", CLEAR) is None            # called, but only 70¢
+    assert intent(0.95, "0.86", "0.88", RISK) is None             # blocked

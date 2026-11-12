@@ -61,6 +61,10 @@ HELP: dict[str, dict[str, Any]] = {
         "what": "CALLED trades use this share of the size a LOCKED trade would get, because CALLED calls can still flip.",
         "higher": "Bigger CALLED trades.", "lower": "Smaller CALLED trades; 0% means only LOCKED calls are traded."},
     # ------------------------------------------------------------------ strategies
+    "strategy_params.favorite_min_price": {
+        "group": "strategies", "label": "Called favourite: minimum price", "unit": "cents",
+        "what": "The Called-favourite strategy buys the called side only when it costs at least this much. High prices win often and pay little: at 90¢ one loss cancels about nine wins.",
+        "higher": "Fewer trades, higher win rate, smaller win each, bigger loss each.", "lower": "More trades at prices where the calls have lost money so far."},
     "strategy_params.early_edge_max_frac_elapsed": {
         "group": "strategies", "label": "Early value: latest entry", "unit": "pct",
         "what": "Early value only buys in the first part of the window — up to this share of the window gone (50% = first half).",

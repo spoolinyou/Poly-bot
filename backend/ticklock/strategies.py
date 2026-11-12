@@ -73,6 +73,10 @@ def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Int
         return None
     if sig.state not in (State.CALLED, State.LOCKED):
         return None
+    if spec.id == "favorite":
+        if sig.price is not None and float(sig.price) >= float(p.get("min_price", 0.85)):
+            return Intent(sig.side, _state_scale(sig, called_fraction), f"called favourite at {float(sig.price) * 100:.0f}¢")
+        return None
     if spec.id == "late_window":
         if frac_left <= p.get("max_frac_left", 0.33):
             return Intent(sig.side, _state_scale(sig, called_fraction), f"late window ({frac_left:.0%} left)")
@@ -118,6 +122,10 @@ CANDIDATES: list[StrategySpec] = [
                  "Buy the model's side early in the window (before the market has priced the move in) when "
                  "its confidence and the edge after fees both clear their own bars — not waiting for CALLED.",
                  {"max_frac_elapsed": 0.5, "min_confidence": 0.65, "min_edge": 0.04}),
+    StrategySpec("favorite", "Called favourite", 1,
+                 "Buy the called side only when it already costs at least the minimum price (default 85¢). "
+                 "Paper trades 2026-11-09 → 11-12 at 85¢+ won 162 of 169 had they been held; one loss costs "
+                 "about ten wins, so it needs a large sample before it means anything.", {"min_price": 0.85}),
 ]
 
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),
@@ -132,6 +140,7 @@ def specs_for(runtime: Any) -> list[StrategySpec]:
         "late_window": {"max_frac_left": sp.late_window_max_frac_left},
         "feed_lag": {"min_lead": sp.feed_lag_min_lead, "min_book_age_ms": sp.feed_lag_min_book_age_ms},
         "cross_window": {"min_gap": sp.cross_window_min_gap},
+        "favorite": {"min_price": float(sp.favorite_min_price)},
         "early_edge": {"max_frac_elapsed": sp.early_edge_max_frac_elapsed,
                        "min_confidence": sp.early_edge_min_confidence, "min_edge": float(sp.early_edge_min_edge)},
     }
