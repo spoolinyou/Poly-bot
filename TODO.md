@@ -74,7 +74,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Live E2E run green on the deployed fixes (WebSocket, chat) (run 41667481824, 20/20)
 - [ ] NO-side order convention — the 2026-11-03 "YES terms" was not conclusive (withdrawn 2026-11-09); post-only probe deployed, waiting for two matching answers
 - [ ] Any strategy passing its backtest gate (needs ≥ 300 holdout trades; data is still accumulating)
-- [ ] Model that starts from the market price: live reads 11-10 → 11-12 show the price is right when the model disagrees (D32) — threshold tuning can't fix that
+- [x] Model that starts from the market price (D34): built as the edge research job — see §14 and `docs/edge-research-results.md` for what it found
 - [ ] Watch 1h markets at 50–75% of the window (only cell with EV ≥ 0; n≈100, CI spans zero) once ≥ 300 more are graded
 - [ ] 5m markets are first seen 8% into the window (median): find out whether the venue lists them before the open, then shorten discovery if it does (D32)
 - [ ] Paper fills use the raw book (size is capped by the rested book); `_enter`'s post-jitter re-check sees the same signal — re-evaluate after the sleep (review 2026-11-12)
@@ -85,3 +85,14 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Compose smoke test on recorded fixtures (`VENUE_MODE=fixtures`, CI job `compose-smoke`)
 - [ ] Engine CPU fix holds over hours (deploys 42561827149, 42563286221; follow-up check scheduled 2026-11-09 10:51 UTC)
 - [ ] PR from `claude/new-session-j7j0a7` to main (waiting for the owner's go-ahead)
+
+## 14. Edge research (D34, D35) — `docs/edge-research.md`
+- [x] Phase 0 reading with sources (`docs/edge-research-notes.md`); fee schedule change of 2026-11-11 recorded
+- [x] Dataset: one row per market per checkpoint (5/10/25/50%), 96 features, look-ahead test, real-data self-check
+- [x] Baselines, one-feature screening beyond the price, models chosen on a middle slice, 600 rules judged once
+- [x] Button `Edge research (read-only)`; nightly re-run in the research container
+- [ ] Re-read the report once ≥ 14 days are recorded (1h windows need ~1,000 markets; today's results are thin there)
+- [ ] Recorder: keep spot bid/ask sizes and 5 levels (needed for spot order-flow imbalance, book imbalance, microprice)
+- [ ] Recorder: Kraken Futures ticker once per second (funding, open interest, mark) if the 1-minute perpetual features show anything
+- [ ] Hour-of-day / day-of-week / US-session effects: UNPROVEN until ≥ 28–56 days are recorded
+- [ ] Find which taker fee tier the account is on from the signed API (UNVERIFIED; research assumes 0.095)
