@@ -1,5 +1,15 @@
 # Handoff — 2026-11-12 (session 2, continued)
 
+SESSION 3 START (2026-11-12, ~21:00 UTC):
+- Work continues on `claude/ticklock-project-setup-58oowt`, fast-forwarded from
+  `claude/new-session-j7j0a7` (PR #15, still open — merging is the owner's). No code changed.
+- That first push was made with `[skip ci]` so it did not re-press the deploy buttons with the
+  same code (the request files differ from main). Later pushes diff from here as usual.
+- Read: research snapshot run 43297466994 (20:09 UTC) and scheduled health check 43294890518
+  (19:54 UTC, HEALTH_OK). No health check has run since deploys 43298836947 and 43301229188.
+- Proposed next: a read-only snapshot query for how often the market price itself is right
+  (by price band, time in window, coin) before building the market-price model (D32).
+
 === HANDOFF ===
 
 DONE (2026-11-12):
