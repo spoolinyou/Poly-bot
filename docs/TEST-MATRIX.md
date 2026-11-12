@@ -102,3 +102,22 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | A risk filter blocks trading but the call is still made, recorded, graded and announced once; LOCKED is not tradeable while blocked (D29) | `backend/tests/test_call_vs_trade_gate.py` (12); live: Research snapshot "since calls are recorded while trading is paused" | CI + Live |
 | Spoof gate: a level pushed down the book keeps its age; flicker never counts for sizing; block only when rested size < minimum depth (D30) | `test_call_vs_trade_gate.py`, `test_hard_rules.py` (spoof), `test_spoof_filter_bounded.py`; live: heartbeat gate counters in `5 · Health check` | CI + Live |
 | Paper holds to settlement; migration 0006 saves a new settings version and keeps every other saved value (D31) | `test_paper_holds_to_settlement_by_default`; migration run up, twice, and down on a scratch database; live: Research snapshot "paper trades by exit" | CI + Live |
+
+## Edge research (D34, D35)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| No feature can see the future: everything arriving after the decision second is rewritten and the label flipped, and every feature and quote stays identical (5m, 15m, 1h) | `test_edge_research.py::test_no_feature_can_see_the_future`; repeated on real markets by every run ("Look-ahead self-check") | CI + Live |
+| The look-ahead check can fail: a feature peeking 30 s ahead, one reading later spot, and one reading the result are all caught | `test_the_leak_check_catches_planted_leaks` | Unit |
+| Views cut index ticks by arrival time, futures candles by close, earlier results by publication | `test_views_cut_every_series_at_the_decision_second` | Unit |
+| Order-flow imbalance, trade flow, distance and streak features match hand-worked examples | `test_order_flow_imbalance_matches_a_hand_example`, `test_trade_flow_and_streak_features`, `test_distance_feature_has_the_sign_of_the_gap_to_the_price_to_beat` | Unit |
+| P&L includes the 0.095 taker fee and 1¢ slippage; "right 80% at 83¢" loses money | `test_pnl_includes_the_new_fee_tier_and_slippage` | Unit |
+| Intervals widen when rows move together | `test_rows_that_move_together_widen_the_interval` | Unit |
+| Train / choose / final slices are in time order with an hour's gap | `test_split_is_in_time_order_with_a_gap` | Unit |
+| A feature is credited only for what it adds beyond the price | `test_a_feature_is_judged_on_what_it_adds_beyond_the_price` | Unit |
+| A rule calls each market once, at the first qualifying checkpoint; verdict labels | `test_a_rule_calls_each_market_once_at_the_first_checkpoint_that_qualifies` | Unit |
+| No edge is "found" in an efficient simulated market; a planted 20 s lag is found, ranked first and beats the price out of sample | `test_pipeline_finds_no_edge_when_the_price_is_efficient`, `test_pipeline_finds_a_planted_lag_and_ranks_lead_lag_features_first` | Unit |
+| The loader returns exactly what was recorded (all 96 features equal a direct build), the job runs end to end, and its database session refuses a write | `tests/api/test_edge_loader.py` | API (Postgres) |
+| The nightly re-run reports ok / failed / timeout and never raises | `test_the_nightly_rerun_reports_ok_failure_and_timeout_without_raising` | Unit |
+| The button's arguments are a fixed list (a request file can't inject a command) | `infra/scripts/edge_job.sh` rejects unknown options and non-commit refs; `infra/tests/edge_job_test.sh` | CI |
+| A missing fee coefficient is charged at the highest tier | `test_call_ledger.py` (history row without a coefficient) | Unit |

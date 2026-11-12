@@ -83,7 +83,7 @@ def test_history_rebuild_from_logged_state_changes() -> None:
     assert r["lean"]["frac"] == 0.2 and r["called"]["conf"] == 0.78 and r["locked"]["side"] == "UP"
     assert r["final"]["right"] is True and row["source"] == "history" and row["traded_window"] is True
     assert "cp25" not in r                                                         # no checkpoint reads in history
-    assert abs(r["called"]["fee"] - 0.0695 * 0.66 * 0.34) < 1e-9                  # default θ when a market has none
+    assert abs(r["called"]["fee"] - 0.095 * 0.66 * 0.34) < 1e-9     # no coefficient on the market → the highest tier
     assert history_reads([(0.1, "NOT_A_STATE", "UP", 0.6, None)], "UP") == {}
 
 

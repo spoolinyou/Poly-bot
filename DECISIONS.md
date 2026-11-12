@@ -360,3 +360,62 @@ price + taker fee, no slippage; reads at several checkpoints of one market are n
   side costs ≥ `strategy_params.favorite_min_price` (default 85¢). It collects a clean, pre-declared
   sample; it passes nothing until the usual gates (≥ 300 holdout trades, FDR, deflated Sharpe).
 - Alternatives: restrict the existing strategies by price (would change what they measure mid-sample).
+
+## D34 — Edge research: a model that starts from the market price, judged once on the newest data (2026-11-12)
+
+The owner asked which early-window information predicts UP/DOWN better than the price, and for a
+call rule that is right as often as possible while the side is cheap. Design (`ticklock.research.edge`,
+method in `docs/edge-research.md`, reading in `docs/edge-research-notes.md`):
+
+- **Where it runs.** On the server, in a throwaway container (`infra/docker-compose.edge.yml`) started
+  by the `Edge research (read-only)` button. The 1-second recordings are several gigabytes, so they
+  can't be pulled through a workflow log; the code goes to the data. The container gets the database
+  address only (no `app.env`, no venue keys), one CPU and 1.4 GB; its session sets
+  `default_transaction_read_only = on` and the job refuses to start otherwise. It runs the research
+  code of the pushed commit mounted over the image, so studying new research code needs no deploy
+  and never restarts the Engine. Outputs are files on the data volume (dataset per day, `report.md`,
+  `report.json`), never database rows. Alternatives: SQL-only through the snapshot button (cannot fit
+  models or keep a final slice untouched); export to an Actions artifact (market data would leave
+  the server); run inside the long-lived research container (needs a deploy for every change).
+- **No look-ahead by construction.** Features only receive *views* cut at the decision second
+  (index ticks by arrival time, books and trades by local receive time, a perpetual candle only once
+  it has closed, an earlier window's result 2 s after its close). `test_no_feature_can_see_the_future`
+  rewrites everything after that second and flips the label; the job repeats the check on real
+  markets every run. The quote one second later and the result live in `x1_`/`y_` columns.
+- **The price is the baseline, not a feature to beat by accident.** Each feature is tested after a
+  price-only fit (logit of the mid, its cube, checkpoint and window terms); ranking is by
+  out-of-fold log-loss gain over that fit. State features (spread, volatility, time) are tested as
+  "does the favourite win more or less often than priced when …".
+- **One look at the newest 30%.** Oldest 55% train, next 15% choose settings, an hour's gap between
+  slices; screening, model choice and calibration use the first 70% only. A more complex model is
+  kept only if the middle slice improves by more than one standard error. All 600 rules (300 on the
+  model, 300 using the price itself as the model) are judged on the final slice with false-discovery
+  control and deflated Sharpe across all of them. Selecting the "best" rule from that table is itself
+  a choice made on the final slice, so a best rule is a candidate for paper, not a result.
+- **Errors bars assume rows move together.** Coins in the same quarter-hour and checkpoints of one
+  market are clustered for every interval and test.
+- **Costs.** Taker fee at Θ = 0.095 (see D35), 1¢ slippage, bought at the ask (UP) or 1 − bid (DOWN)
+  at the decision second; a second column fills at the quote one second later.
+- **Checkpoints** 5/10/25/50% of the window. Half of all 5-minute markets are first seen ~8% into
+  their window (D32), so the 5% row is missing for many of them — reported, not imputed.
+- **Not built:** spot order-book features (the recorder keeps no sizes), macro-release calendar,
+  funding/open interest/liquidations (not recorded), a hidden-Markov regime. Listed in every report.
+- **Re-run:** the research container re-runs the job after each nightly job (finished days are
+  cached, ~minutes); the button's daily schedule does the same once the workflow is on `main`.
+
+## D35 — Fee schedule changed on 2026-11-11; fall back to the highest tier (2026-11-12)
+
+Found while re-checking the docs for D34: taker Θ is now tiered by trailing-30-day taker volume
+(0.095 below $10k … 0.0695 from $250k; 0.0695 for an account's first 7 days), and the market list
+reports `feeCoefficient: 0.095` on Up/Down markets. The Engine already reads the coefficient per
+market, so markets listed since the change are priced at 0.095 in paper and in the call ledger;
+earlier rows carry 0.0695 and were right at the time.
+
+- **Chosen:** `DEFAULT_TAKER_THETA` (used only when a market has no coefficient) is now 0.095, the
+  highest tier — a missing value can only make a trade look worse. Edge research prices every call
+  at 0.095 whatever the market carried, and shows 0.0695 beside it.
+- **Consequence for earlier findings (D32, D33):** their expected values used 0.0695. At 0.095 every
+  one is lower by 0.0255 × p × (1 − p): 0.6¢ at 50¢, 0.4¢ at 80¢, 0.2¢ at 92¢. The "85¢+" region of
+  D33 (+3.3¢, CI +0.3…+6.3) keeps its sign but its lower bound moves to about +0.1¢.
+- UNVERIFIED: which tier this account is on, and whether the signed API reports the account's own
+  coefficient. Check `GET /v1/account/...` fee fields with the key before any live decision.

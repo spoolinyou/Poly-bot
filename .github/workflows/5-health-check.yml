@@ -164,7 +164,8 @@ jobs:
                    https://ws-feed.exchange.coinbase.com https://api.kraken.com/0/public/Time \
                    https://www.bitstamp.net/api/v2/ticker/btcusd/ https://api.gemini.com/v1/pubticker/btcusd \
                    https://api.crypto.com/exchange/v1/public/get-tickers?instrument_name=BTC_USD \
-                   https://api.binance.us/api/v3/time https://stream.binance.us:9443/ https://api.binance.com/api/v3/time; do
+                   https://api.binance.us/api/v3/time https://stream.binance.us:9443/ https://api.binance.com/api/v3/time \
+                   https://futures.kraken.com/derivatives/api/v3/tickers/PF_XBTUSD; do
             curl -s -o /dev/null -m 10 -w "%{http_code} connect=%{time_connect}s first_byte=%{time_starttransfer}s $u\n" "$u" || echo "000 unreachable $u"
           done
           echo "$marker"

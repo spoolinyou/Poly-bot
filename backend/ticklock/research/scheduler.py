@@ -11,17 +11,39 @@ from ticklock import events
 from ticklock.api.state import db_event_sink, redis
 from ticklock.research.backfill import run_backfill
 from ticklock.research.calls_backfill import backfill_call_records
+from ticklock.research.edge.schedule import run_edge_job
 from ticklock.research.jobs import recover_stale, run_next
 from ticklock.research.nightly import run_nightly
 
 log = logging.getLogger("ticklock.research")
 RUN_KEY = "ticklock:research:run"
 STATUS_KEY = "ticklock:research:status"
+EDGE_STATUS_KEY = "ticklock:research:edge:status"
 
 
 def next_run(now: datetime, hour: int = 7) -> datetime:
     target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
     return target if target > now else target + timedelta(days=1)
+
+
+async def edge_rerun() -> dict[str, str]:
+    """After the nightly job: rebuild the edge research report from the newest recordings
+    (read-only; finished days are cached). A failure is logged, never raised."""
+    try:
+        res = await run_edge_job()
+    except Exception as exc:
+        log.exception("edge research re-run failed to run")
+        res = {"status": "failed", "summary": str(exc)}
+    if res["status"] == "ok":
+        log.info("edge research re-run ok:\n%s", res["summary"])
+    else:
+        await events.emit("SYSTEM", "WARN", f"Edge research re-run {res['status']}",
+                    reason=res["summary"][:500], fix="Press 'Edge research (read-only)' and read its log.")
+    try:
+        await redis().set(EDGE_STATUS_KEY, f"{datetime.now(UTC).isoformat()} {res['status']}", ex=7 * 86400)
+    except Exception as exc:
+        log.debug("status write failed: %s", exc)
+    return res
 
 
 async def main() -> None:
@@ -66,6 +88,8 @@ async def main() -> None:
             except Exception as exc:
                 log.debug("status write failed: %s", exc)
             due = next_run(datetime.now(UTC))
+            if not manual:
+                await edge_rerun()
         await asyncio.sleep(5)
 
 

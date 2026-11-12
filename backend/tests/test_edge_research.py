@@ -243,3 +243,18 @@ def test_pipeline_finds_a_planted_lag_and_ranks_lead_lag_features_first(worlds: 
     from ticklock.research.edge import report
     text = report.render(rep)
     assert "## rank_all" in text and "FINAL SLICE" in text and all(len(s) < 20000 for s in text.split("## "))
+
+
+async def test_the_nightly_rerun_reports_ok_failure_and_timeout_without_raising() -> None:
+    import sys
+
+    from ticklock.research.edge.schedule import run_edge_job
+    ok = await run_edge_job((sys.executable, "-c", "print('EDGE RESEARCH — x'); print('EDGE_RUN_OK')"))
+    assert ok["status"] == "ok" and "EDGE RESEARCH" in ok["summary"]
+    bad = await run_edge_job((sys.executable, "-c", "import sys; print('boom', file=sys.stderr); sys.exit(3)"))
+    assert bad["status"] == "failed" and "boom" in bad["summary"]
+    # exit code 0 without the marker is not success (e.g. the job printed "not enough data" and stopped early)
+    assert (await run_edge_job((sys.executable, "-c", "print('hello')")))["status"] == "failed"
+    slow = await run_edge_job((sys.executable, "-c", "import time; time.sleep(30)"), timeout_s=0.5)
+    assert slow["status"] == "timeout"
+    assert (await run_edge_job(("/nonexistent/python",)))["status"] == "failed"

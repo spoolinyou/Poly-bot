@@ -65,6 +65,9 @@ jobs:
       - name: Deploy-script control flow (fake AWS CLI)
         working-directory: .
         run: bash infra/tests/cfn_deploy_test.sh
+      - name: Edge research button only accepts its fixed options
+        working-directory: .
+        run: bash infra/tests/edge_job_test.sh
 
   frontend:
     name: Frontend (vitest, typecheck, build)

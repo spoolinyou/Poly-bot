@@ -55,11 +55,11 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 | Item | Finding | Status | Source |
 |---|---|---|---|
 | Formula | fee = Θ × C × p × (1 − p) | ✅ | [Fee Schedule](https://docs.polymarket.us/fees) (2026-11-02) |
-| Taker Θ | **0.0695** from 2026-10-19 (Up/Down markets carry `feeCoefficient: 0.0695` in the API) | ⚠️ prompt said 0.06 | Fee schedule + live API |
+| Taker Θ | **Tiered since 2026-11-11 1:00 PM ET** by trailing-30-day taker volume: **0.095** below $10k, 0.085 below $50k, 0.075 below $250k, 0.0695 from $250k. New accounts pay 0.0695 for their first 7 days. The public market list now shows `feeCoefficient: 0.095` on every open Up/Down market (16 of 16, 2026-11-12). Before: flat 0.0695 from 2026-10-19 | ⚠️ changed; a small account pays 2.4¢ per contract at 50¢ instead of 1.7¢. UNVERIFIED which tier this account is on (the signed API would say) — research prices everything at 0.095 | [Fee Schedule](https://docs.polymarket.us/fees) (2026-11-12) + live `GET /v1/markets?categories=crypto&closed=false` |
 | Maker rebate | Tiered by prior-month maker volume: Tier 1 (< $10M) **none**; Tier 2 −0.0035 … Tier 4 −0.0104. The flat −0.0125 ended 2026-10-19; crypto's extra 17% weekly maker rebate ended 2026-10-15 | ⚠️ prompt said −0.0125 | Changelog 2026-10-12 |
-| Taker rebate | 0% below $250k/month taker volume | ✅ | Fee schedule |
+| Taker rebate | None below $250k of trailing-30-day taker volume (3% to 30% above) | ✅ | Fee schedule (2026-11-12) |
 | Rounding | Each fill rounded to the cent (banker's rounding); order total ≤ rounding of the cumulative exact fee. Small fills can round to $0 — TickLock never splits orders to exploit this | ✅ | Fee schedule |
-| Runtime | Fees read per market at runtime; never hardcoded (a missing coefficient falls back to 0.0695 with a WARN event) | ✅ in code | |
+| Runtime | Fees read per market at runtime; never hardcoded. A missing coefficient falls back to the highest tier, 0.095 (was 0.0695 until 2026-11-12), so a gap can only make a trade look worse | ✅ in code | |
 | Liquidity incentives | Programs exist (`GET /v1/incentives`, Max Spread rules); whether any cover Up/Down markets | ❓ UNVERIFIED — checked after deploy with the API key; strategies ignore rewards until verified | [Liquidity Incentive Program](https://docs.polymarket.us/incentives/liquidity) |
 
 ## 5. Trading mechanics
@@ -122,3 +122,14 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
   changed after first being served. So a 1 s candle is final when it appears, and the feed's 1 s
   cadence + 500 ms stale rule has ~0.5 s of real headroom. ✅ measured (health checks 42560242008,
   42560541826, 42562269344, 42562519187)
+
+## Free derivatives data reachable without a key (checked 2026-11-12 from the build machine)
+- Kraken Futures public API: `GET https://futures.kraken.com/api/charts/v1/trade/PF_XBTUSD/1m?from=&to=`
+  returns 1,440 one-minute perpetual candles per day (also `PF_ETHUSD`, `PF_SOLUSD`, `PF_XRPUSD`);
+  `/derivatives/api/v3/tickers/<symbol>` returns mark price, funding rate and open interest.
+  ✅ answered HTTP 200. Whether the server can reach it is recorded by every edge research run
+  ("Kraken perpetual candles: n of m fetches ok").
+- Coinbase Advanced Trade `GET /api/v3/brokerage/market/products?product_type=FUTURE` ✅ HTTP 200
+  (US-listed futures; not used yet).
+- Hyperliquid, Deribit, OKX, dYdX public endpoints answered too, but their terms restrict US persons
+  or the venue is offshore: not used (same policy as section 7).
