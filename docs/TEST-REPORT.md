@@ -68,6 +68,24 @@ Test accounts were disabled and their sessions revoked after the run (`E2E_USERS
 | Binance.US REST / stream | 200 / reachable | 3.6 ms / 151 ms | 177 ms / 465 ms |
 | api.binance.com | 451 (US blocked; TickLock never uses it) | — | — |
 
+### 2026-11-12 — calls graded while trading is paused, spoof gate, paper holds (D29–D31)
+
+Commit 290e988 · CI 43185080240 green (169 backend, 14 frontend, compose smoke) · deploys 43185079966
+(backend, migration 0006) and 43185079969 (frontend) · health check 43188238859 HEALTH_OK · research
+snapshot 43188238903. Independent review before deploy: 2 correctness findings fixed and tested.
+
+| Check on the live server, 09:05 UTC (23 min after the deploy) | Result |
+|---|---|
+| Markets settled since the deploy | 28 (5m 16, 15m 8, 1h 4): **0 "no call"**, 28 graded, 26 of them called while trading was paused. Before: 2,843 of 3,764 "no call". |
+| Final call right | 28 of 28 — n is far too small to mean anything (95% CI 87.9–100%); live calls, not trades |
+| First CALLED while paused, 5m | 8 of 14 right at 27% of the window on average, avg confidence 82.7%, avg price 75.1¢ — early calls stay unprofitable-looking; n small |
+| Spoof gate, one heartbeat | 16 open markets: 6 blocked, 1 of them for spoof-like liquidity; the old rule would have blocked 10 |
+| Saved settings | version 3 by `system:D31` at 08:42:40 UTC, exit policy `hold`; trades since: 8, all closed at settlement, none sold early |
+| Engine | 20.5% CPU, 177 MB, loop lag 2.4 ms, commit 290e988 |
+
+Not verified yet: the spoof gate's block rate over a full day (one heartbeat is one moment); accuracy of
+calls made while paused over a meaningful sample (wait for ≥ 300 per window).
+
 ## 3. Bugs found by testing (all fixed and re-tested)
 
 See [failures.md](failures.md) for root causes. Found during this verification:

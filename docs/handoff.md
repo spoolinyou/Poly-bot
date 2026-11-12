@@ -1,7 +1,25 @@
-# Handoff — 2026-11-09 (session 2, continued)
+# Handoff — 2026-11-12 (session 2, continued)
 
 === HANDOFF ===
 
+DONE (2026-11-12):
+- Owner's question: early reads are right but markets show "no call". Cause: a risk filter was on
+  ~99% of those windows and NO-TRADE: RISK erased the call (2,843 of 3,764 markets). Fixed: the call
+  is recorded, shown and graded while trading is paused (D29); spoof gate blocks on rested size, not
+  flicker (D30); paper holds to settlement, migration 0006 → settings v3 (D31); what the live reads
+  say about confidence bar and call time (D32: 75% bar is calibrated; no bar or time has positive EV).
+- New button `Research snapshot (read-only)` (`ops/requests/research-report.json`, SQL in
+  `infra/research/`). Read results with `mcp__github__get_job_logs` (tail 75–125 lines).
+- Deployed 290e988 and verified 09:05 UTC (TEST-REPORT, 2026-11-12 block): 28 markets since deploy,
+  0 "no call"; heartbeat gate counters live; settings v3 `hold`.
+
+NEXT STEP:
+- After ≥ 24 h: press the research snapshot and the health check; read accuracy of calls made while
+  paused vs tradeable, the spoof-gate counters (`blocked_spoof` vs `flicker3_markets`), and paper
+  trades held to settlement. Then TODO §13: a model that starts from the market price (D32).
+- Review leftovers in TODO: paper fills use the raw book; `_enter`'s post-jitter re-check is a no-op.
+
+EARLIER — 2026-11-09:
 DONE (2026-11-09):
 - 6-day check found the Engine at **100% CPU**, index feed "stale" ~3,100×/day, venue WS dropping
   every minute. Measured from the server: the venue publishes each 1 s candle ~0.1–0.6 s into its
