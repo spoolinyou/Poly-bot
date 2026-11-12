@@ -2,6 +2,7 @@ import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { color, LineChart, type Mark, type Pt } from "../components/Chart";
+import { SidePrices, type Quote } from "../components/SidePrices";
 import { Card, Empty, ErrorBox, ModeTag, Spinner, StateBadge } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { cents, clock, countdown, num, pct, time, usd } from "../lib/format";
@@ -18,7 +19,7 @@ type Meta = {
   signals: { ts: string; state: string; prev_state: string | null; side: string | null; confidence: number | null; edge: number | null; fair_up: number | null; market_price: number | null; reason: string; call?: string | null }[];
   trades?: { id: string; mode: string; side: string; qty: string; avg_cost: string; fees: string; outcome: string | null; pnl: string | null; strategy_id: string; state_at_entry: string; opened_at: string }[];
 };
-type Series = { index: Pt[]; spot: Pt[]; fair: [number, number | null, number | null][] };
+type Series = { index: Pt[]; spot: Pt[]; fair: [number, number | null, number | null][]; book?: Quote[] };
 
 function Ladder({ book }: { book: MarketLive | null }) {
   if (!book) return <Empty>No live order book (the market may have closed).</Empty>;
@@ -153,6 +154,10 @@ export default function MarketPage() {
           )}
         </Card>
         <Card title="Order book (Up)"><Ladder book={book} /></Card>
+        <Card title="What each side cost, start to finish (1¢–99¢)" className="lg:col-span-2">
+          <SidePrices book={series.data?.book ?? []} calls={calls.map((c) => ({ ...c, price: null, why: "" }))} outcome={m.outcome} range={span} />
+          <p className="mt-2 text-xs text-muted">Green: price to buy UP. Red: price to buy DOWN. Arrows: calls, with the price that side cost then{m.outcome ? " and ✓/✗ for the result" : ""}. Stored prices load with the page; reload to refresh a live market.</p>
+        </Card>
         <Card title="Model probability vs market price" className="lg:col-span-2">
           <LineChart label="Fair value chart" lines={fairLines} percent height={220} />
         </Card>

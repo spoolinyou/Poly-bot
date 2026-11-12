@@ -93,6 +93,18 @@ async def series(slug: str, auth: Auth = Depends(require_user), session: AsyncSe
             m.SignalEvent.slug == slug).order_by(m.SignalEvent.ts))).all()
         fair = [[int(t.timestamp() * 1000), float(f) if f is not None else None, float(p) if p is not None else None]
                 for t, f, p in sigs]
-    return {"index": [[int(t.timestamp() * 1000), float(v)] for t, v in idx],
+    # What each side cost through the window: best bid / ask of the Up book, one point a second.
+    quotes = (await session.execute(select(m.BookSnapshot.ts, m.BookSnapshot.best_bid, m.BookSnapshot.best_ask).where(
+        m.BookSnapshot.slug == slug, m.BookSnapshot.ts >= start, m.BookSnapshot.ts <= end)
+        .order_by(m.BookSnapshot.ts).limit(40_000))).all()
+    book: list[list[Any]] = []
+    for t, bid, ask in quotes:
+        row = [int(t.timestamp()) * 1000, float(bid) if bid is not None else None, float(ask) if ask is not None else None]
+        if book and book[-1][0] == row[0]:
+            book[-1] = row          # keep the last quote of each second
+        else:
+            book.append(row)
+    return {"book": book,
+            "index": [[int(t.timestamp() * 1000), float(v)] for t, v in idx],
             "spot": [[int(t.timestamp() * 1000), float(v)] for t, v in spot if v is not None],
             "fair": fair}

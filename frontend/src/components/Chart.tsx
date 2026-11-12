@@ -40,10 +40,14 @@ function toSeries(data: Pt[]) {
 }
 
 /** Line chart (lightweight-charts) with optional horizontal reference lines and markers. */
-export function LineChart({ lines, refs = [], marks = [], height = 260, percent = false, label, range }: {
+export function LineChart({ lines, refs = [], marks = [], height = 260, percent = false, label, range, fixed, unit }: {
   lines: Line[]; refs?: { price: number; label: string; color: string }[]; marks?: Mark[]; height?: number; percent?: boolean; label: string;
   /** Show this whole span (ms) instead of only the newest points — e.g. a market's full window. */
   range?: [number, number];
+  /** Keep the price axis on this fixed span (e.g. 0–100 for cents) instead of auto-fitting. */
+  fixed?: [number, number];
+  /** Unit shown after axis values, e.g. "¢". */
+  unit?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -63,7 +67,8 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
                    tickMarkFormatter: (t: Time) => clock((t as number) * 1000) },
       // 12-hour clock in the viewer's time zone (the library's default is 24-hour UTC)
       localization: { timeFormatter: (t: Time) => clock((t as number) * 1000),
-                      ...(percent ? { priceFormatter: (p: number) => `${(p * 100).toFixed(1)}%` } : {}) },
+                      ...(percent ? { priceFormatter: (p: number) => `${(p * 100).toFixed(1)}%` } : {}),
+                      ...(unit ? { priceFormatter: (p: number) => `${p.toFixed(0)}${unit}` } : {}) },
       crosshair: { mode: 0 },
     });
     chart.current = c;
@@ -75,7 +80,7 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
       markers.current = null;
       refLines.current = [];
     };
-  }, [height, percent]);
+  }, [height, percent, unit]);
 
   useEffect(() => {
     const c = chart.current;
@@ -85,7 +90,8 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
       seen.add(l.id);
       let s = series.current.get(l.id);
       if (!s) {
-        s = c.addSeries(LineSeries, { color: l.color, lineWidth: l.width ?? 2, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, title: l.label, priceLineVisible: false, lastValueVisible: true });
+        s = c.addSeries(LineSeries, { color: l.color, lineWidth: l.width ?? 2, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, title: l.label, priceLineVisible: false, lastValueVisible: true,
+                                        ...(fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: fixed[0], maxValue: fixed[1] } }) } : {}) });
         series.current.set(l.id, s);
       }
       s.setData(toSeries(l.data));

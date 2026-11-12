@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "final state of a call is no longer overwritten by the closing halt"
+  "reason": "market series returns bid/ask through the window"
 }

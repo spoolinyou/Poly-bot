@@ -2,6 +2,7 @@ import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { color, LineChart, type Pt } from "../components/Chart";
+import { buyPrice, SidePrices, type Quote } from "../components/SidePrices";
 import { Card, Empty, ErrorBox, Spinner, StateBadge } from "../components/ui";
 import { callLabel, callMarks, callsOf, type SignalEvent } from "../lib/calls";
 import { clock, num, pct } from "../lib/format";
@@ -14,7 +15,7 @@ type Meta = {
     price_to_beat: string | null; settlement_price: string | null; outcome: string | null };
   signals: SignalEvent[];
 };
-type Series = { index: Pt[]; spot: Pt[]; fair: [number, number | null, number | null][] };
+type Series = { index: Pt[]; spot: Pt[]; fair: [number, number | null, number | null][]; book?: Quote[] };
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const verdict = (r: string) => (r === "WIN" ? "right" : r === "LOSS" ? "wrong" : "no call");
@@ -57,25 +58,32 @@ function Snapshot({ slug }: { slug: string }) {
       </div>
       {series.error ? <ErrorBox error={series.error} /> : <LineChart label="Whole-window price chart" lines={lines} refs={refs} marks={marks} range={span} height={300} />}
       <p className="text-xs text-muted">Whole window. Blue: the settlement index. Orange dashed: price to beat (above at the end = UP). Dots: leans. Arrows: calls with confidence; ⏸ = trading was paused. Drag the chart to move in time, scroll to zoom.</p>
+      <div>
+        <h3 className="mb-1 text-sm font-semibold">What each side cost, start to finish (1¢–99¢)</h3>
+        <SidePrices book={series.data?.book ?? []} calls={calls} outcome={m.outcome} range={span} />
+        <p className="mt-1 text-xs text-muted">Green: the price to buy UP. Red: the price to buy DOWN. The side that wins ends near 99¢, the other near 1¢. Each arrow is a call with the price you could have bought that side for at that moment, and ✓ or ✗ for whether it was right.</p>
+      </div>
       <LineChart label="Model confidence and market price" lines={fair} percent height={160} range={span} />
       <div>
         <h3 className="mb-1 text-sm font-semibold">Every call in this market</h3>
         {calls.length === 0 ? <p className="text-xs text-muted">No lean or call was recorded in this window.</p> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] text-xs">
-              <thead><tr><th className="th">Time</th><th className="th">Into window</th><th className="th">Call</th><th className="th text-right">Confidence</th><th className="th text-right">Price then</th><th className="th">Was it right?</th></tr></thead>
+              <thead><tr><th className="th">Time</th><th className="th">Into window</th><th className="th">Call</th><th className="th text-right">Confidence</th><th className="th text-right">Could buy at</th><th className="th">Was it right?</th><th className="th text-right">Per $1 contract</th></tr></thead>
               <tbody>
                 {calls.map((c, i) => {
                   const frac = (Date.parse(c.ts) - Date.parse(m.window_start)) / Math.max(1, Date.parse(m.window_end) - Date.parse(m.window_start));
                   const right = m.outcome && c.side ? c.side === m.outcome : null;
+                  const paid = buyPrice(series.data?.book ?? [], Date.parse(c.ts), c.side) ?? c.price;
                   return (
                     <tr key={i} className="border-t border-line">
                       <td className="td num text-muted">{clock(c.ts)}</td>
                       <td className="td num">{frac < 0 ? "before open" : `${(Math.min(1, frac) * 100).toFixed(0)}%`}</td>
                       <td className="td"><StateBadge state={c.call} side={c.side} />{c.call === "NO_TRADE_NO_EDGE" && c.side && <span className={c.side === "UP" ? "text-up" : "text-down"}> {c.side}</span>}{c.paused && <span className="text-warn" title={`Trading was paused: ${c.why}`}> ⏸</span>}</td>
                       <td className="td num text-right">{pct(c.confidence)}</td>
-                      <td className="td num text-right">{c.price == null ? "—" : `${(c.price * 100).toFixed(0)}¢`}</td>
+                      <td className="td num text-right">{paid == null ? "—" : `${(paid * 100).toFixed(0)}¢`}</td>
                       <td className={clsx("td font-semibold", right == null ? "text-muted" : right ? "text-up" : "text-down")}>{right == null ? "—" : right ? "✓ right" : "✗ wrong"}{c.call === "LEAN" && <span className="font-normal text-muted"> (lean, not a call)</span>}</td>
+                      <td className={clsx("td num text-right", right == null || paid == null ? "text-muted" : right ? "text-up" : "text-down")}>{right == null || paid == null ? "—" : right ? `+${((1 - paid) * 100).toFixed(0)}¢` : `−${(paid * 100).toFixed(0)}¢`}</td>
                     </tr>
                   );
                 })}
@@ -83,7 +91,7 @@ function Snapshot({ slug }: { slug: string }) {
             </table>
           </div>
         )}
-        <p className="mt-1 text-[11px] text-muted">{callLabel("LOCKED")} is the final call; otherwise the last CALLED side is graded. A right call is not a profitable one: compare the price paid with how often that kind of call is right on the Calls page.</p>
+        <p className="mt-1 text-[11px] text-muted">{callLabel("LOCKED")} is the final call; otherwise the last CALLED side is graded. "Per $1 contract" is what one contract bought at that price would have made or lost at settlement, before the fee (about 1–2¢) and slippage. A right call is not a profitable one: compare the price paid with how often that kind of call is right on the Calls page.</p>
       </div>
     </div>
   );
