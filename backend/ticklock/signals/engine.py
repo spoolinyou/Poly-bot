@@ -212,7 +212,9 @@ def apply(call: MarketCall, sig: Signal, now_ms: int) -> bool:
     if eff in (State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED) and sig.side:
         changed = changed or call.called_side != sig.side
         call.called_side = sig.side
-    call.state, call.side, call.call_state = sig.state, sig.side, eff
+    call.state, call.side = sig.state, sig.side
+    if eff not in (State.HALTED, State.WATCHING):
+        call.call_state = eff           # a halt or a data gap does not erase what the call was
     if changed:
         call.history.append((now_ms, eff.value if sig.blocked and eff in CALL_STATES else sig.state.value, sig.side))
     return changed

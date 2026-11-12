@@ -301,3 +301,12 @@ ROOT CAUSE:     entry needs model > price by 2¢, exit fired at model < bid by 2
 FIX:            paper holds to settlement by default; migration 0006 applies it to the saved
                 settings (D31).
 GENERALIZES TO: paper must do exactly what live would do, or its numbers describe a third system.
+
+## 2026-11-12 — Every graded market's "final state" read HALTED
+TRIED:          counted final calls by the state they ended in (Research snapshot run 43297466994).
+OBSERVED:       1,693 of 1,694 graded markets had final_state HALTED.
+ROOT CAUSE:     the state is read at grading, after the window closed and the market halted; the
+                last halt overwrote what the call had been.
+FIX:            a halt or a data gap no longer overwrites the remembered call state (`apply`).
+                Rows already recorded keep HALTED; the graded side and result were never affected.
+GENERALIZES TO: read a value at the moment it means something, not at teardown.

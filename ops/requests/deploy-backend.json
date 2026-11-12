@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "market API returns the call made while paused"
+  "reason": "final state of a call is no longer overwritten by the closing halt"
 }
