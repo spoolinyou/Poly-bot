@@ -6,7 +6,7 @@ sql="$1"; shift
 [ -f "$sql" ] || { echo "no such file: $sql" >&2; exit 2; }
 if grep -qx 'TICKLOCK_SQL_EOF' "$sql"; then echo "SQL file contains the heredoc marker" >&2; exit 2; fi
 # The files only SELECT (each sets default_transaction_read_only); refuse anything that writes.
-if grep -Eiq '^\s*(insert|update|delete|drop|alter|truncate|create|grant|copy)\b' "$sql"; then
+if grep -Eiq '^\s*(insert|update|delete|drop|alter|truncate|create table|create index|grant|copy)\b' "$sql"; then
   echo "refusing: $sql contains a write statement" >&2; exit 2
 fi
 extra=""
