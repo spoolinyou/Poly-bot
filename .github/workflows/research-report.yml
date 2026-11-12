@@ -1,0 +1,65 @@
+name: "Research snapshot (read-only)"
+
+# Reads the live call ledger on the server with fixed, read-only SQL (infra/research/*.sql)
+# and prints the tables on this run's page. It changes nothing and never touches trading.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["ops/requests/research-report.json"]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Read the call ledger
+    # A request-file push starts this button only when the repository owner made it (DECISIONS D18).
+    if: github.event_name != 'push' || github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      VAR_AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load settings
+        run: |
+          bash infra/scripts/settings.sh
+      - name: Find the server
+        run: |
+          echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
+          v="$(aws ssm get-parameter --region "$AWS_REGION" --name /ticklock/config/INSTANCE_ID --query Parameter.Value --output text)"
+          echo "INSTANCE_ID=$v" >> "$GITHUB_ENV"
+      - name: Overview (why markets end without a call)
+        run: |
+          bash infra/scripts/research_sql.sh infra/research/ledger_overview.sql > /tmp/overview.sh
+          SSM_OUTPUT_FILE=/tmp/overview.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/overview.sh 600
+      - name: Checkpoint reads by confidence
+        run: |
+          bash infra/scripts/research_sql.sh infra/research/ledger_grid.sql -v "pat=cp%" -v "notpat=zz%" > /tmp/grid_cp.sh
+          SSM_OUTPUT_FILE=/tmp/grid_cp.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/grid_cp.sh 600
+      - name: First LEAN, CALLED, LOCKED and final calls by confidence
+        run: |
+          bash infra/scripts/research_sql.sh infra/research/ledger_grid.sql -v "pat=%" -v "notpat=cp%" > /tmp/grid_calls.sh
+          SSM_OUTPUT_FILE=/tmp/grid_calls.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/grid_calls.sh 600
+      - name: Call rules (confidence bar x earliest time)
+        run: |
+          bash infra/scripts/research_sql.sh infra/research/ledger_rules.sql > /tmp/rules.sh
+          SSM_OUTPUT_FILE=/tmp/rules.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/rules.sh 600
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Research snapshot — $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo "Live calls graded against the official settlement (not a backtest). Prices exclude slippage."
+            for f in overview grid_cp grid_calls rules; do
+              echo ""; echo "### $f"; echo '```'
+              cut -c1-600 "/tmp/$f.out" 2>/dev/null || echo "not run"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
