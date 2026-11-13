@@ -542,7 +542,8 @@ class Engine:
         if side and mk.horizon in self.runtime.windows:
             await events.emit("SIGNAL", "INFO", f"{mk.slug}: call {side} → {result}", actor="bot",
                               reason=(f"The call reversed from {ctx.call.first_side} to {side} and never came back: "
-                                      "graded a loss whatever the outcome." if ctx.call.reversed_call else ""),
+                                      "graded a loss whatever the outcome."
+                                      if ctx.call.reversed_call and result == "LOSS" else ""),
                               trace_id=trace_for(mk.slug), data={"outcome": outcome})
         await self._close_positions(ctx, outcome)
 

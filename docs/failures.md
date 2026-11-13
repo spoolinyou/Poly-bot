@@ -310,3 +310,12 @@ ROOT CAUSE:     the state is read at grading, after the window closed and the ma
 FIX:            a halt or a data gap no longer overwrites the remembered call state (`apply`).
                 Rows already recorded keep HALTED; the graded side and result were never affected.
 GENERALIZES TO: read a value at the moment it means something, not at teardown.
+
+## 2026-11-13 — A research snapshot query timed out while the edge research job was running
+TRIED:          pressed Research snapshot and Edge research in the same push (run 43351940891).
+OBSERVED:       "canceling statement due to statement timeout" on the window-time query (240 s);
+                the same query finished well inside the limit when run alone (run 43297466994).
+ROOT CAUSE:     both jobs read the large signal_events / book_snapshots tables at once on a 2-vCPU
+                server; neither knew about the other.
+FIX:            both buttons share one GitHub concurrency group (`server-research`), so they queue.
+GENERALIZES TO: heavy read jobs on a single small server need one queue, not just their own limits.

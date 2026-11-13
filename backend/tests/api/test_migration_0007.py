@@ -26,7 +26,11 @@ ROWS = {
                                                  "locked": {"side": "DOWN", "right": True},
                                                  "final": {"side": "DOWN", "right": True}}),
     "no-call": ("VOID", None, {"cp25": {"side": "UP", "right": True}}),
+    "no-right-key": ("WIN", "DOWN", {"called": {"side": "UP"}, "final": {"side": "DOWN"}}),
+    "final-null": ("WIN", "DOWN", {"called": {"side": "UP"}, "final": None}),
 }
+NEW_ENGINE_ROW = ("LOSS", "DOWN", {"called": {"side": "UP", "right": False},
+                                    "final": {"side": "DOWN", "right": False, "flipped_from": "UP"}})
 
 
 def _alembic(*args: str) -> None:
@@ -73,17 +77,27 @@ def test_reversed_calls_are_regraded_labelled_and_restorable() -> None:
         assert res == "LOSS" and reads["final"]["flipped_from"] == "UP" and reads["locked"]["right"] is True
         # already a loss: labelled only
         res, reads = after["flip-loss"]
-        assert res == "LOSS" and reads["final"] == {"side": "DOWN", "right": False, "flipped_from": "UP"}
-        # everything else is byte-for-byte what it was
-        for k in ("steady-win", "lock-only", "no-call"):
+        assert res == "LOSS" and reads["final"] == {"side": "DOWN", "right": False, "flipped_from": "UP",
+                                                    "labelled": "D36"}
+        res, reads = after["no-right-key"]
+        assert res == "LOSS" and reads["final"]["right_before"] is None and reads["final"]["right"] is False
+        # everything else is byte-for-byte what it was (a null final read is left alone)
+        for k in ("steady-win", "lock-only", "no-call", "final-null"):
             assert after[k] == before[k]
         # running the statements again changes nothing (a retried deploy is safe)
         _alembic("stamp", "0006")
         _alembic("upgrade", "0007")
         assert _state() == after
-        # and it can be undone exactly
+        # a row the new Engine writes after the upgrade
+        _sql("INSERT INTO call_records (slug, asset, horizon, window_start, window_end, outcome, result, final_side, "
+             "final_state, flips, reads, source, traded_window) VALUES ('m7-new-engine', 'btc', '5m', :t, :t, 'DOWN', "
+             ":result, 'DOWN', 'CALLED', 1, CAST(:reads AS jsonb), 'live', true)",
+             {"t": now, "result": NEW_ENGINE_ROW[0], "reads": json.dumps(NEW_ENGINE_ROW[2])})
+        # undoing restores exactly the rows the migration changed, and leaves the new one alone
         _alembic("downgrade", "0006")
-        assert _state() == before
+        restored = _state()
+        assert restored.pop("new-engine") == (NEW_ENGINE_ROW[0], NEW_ENGINE_ROW[2])
+        assert restored == before
     finally:
         _sql("DELETE FROM call_records WHERE slug LIKE 'm7-%'")
         _alembic("upgrade", "head")

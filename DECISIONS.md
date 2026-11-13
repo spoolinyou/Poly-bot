@@ -449,3 +449,30 @@ call had already failed.
   gates, the trade gate, and the edge research.
 - If the Engine restarts mid-window the first call made before the restart is forgotten, so a
   reversal across a restart is not caught (rare; a deploy restarts it).
+
+## D34 addendum — review fixes to the edge research (2026-11-13)
+
+An independent review of the research code (60 findings) led to these changes; the rest are listed
+in `docs/edge-research-results.md` §8 as known limits.
+
+- **Timing.** A spot sample is stamped with the second it was taken in, so it only counts once that
+  second is over. Features read a window's open value from the index tick that had arrived, never the
+  venue's later stamp; before the open they are empty. A futures candle counts 2 s after it closes.
+  The look-ahead self-check on real data now covers the 5% checkpoint and features 60 s old.
+- **Who the job is on the server.** The research container signs in as `ticklock_research`, a role
+  that can only read, with a password made for each run and locked afterwards. Its container
+  definition comes from the deployed checkout, never from the commit being studied, and each commit's
+  code sits in its own folder so a running job's code is never swapped. It uses its own fetch token.
+  The nightly re-run inside the research container uses that container's (deployed, reviewed) code.
+- **Runs and caches.** One run at a time (a lock in the output folder, shared by the button and the
+  nightly re-run). Files are written atomically. A cached day is reused only if the exact feature code
+  built it, it covers the period asked for, and the futures candles were fetched. A run that could not
+  finish never replaces the last complete report, and says EDGE_RUN_INCOMPLETE rather than OK.
+- **Statistics.** Intervals on hit rates, fifths and calibration bands allow for rows that share an
+  outcome; coefficient tests use t with the number of clock hours; under three hours no interval is
+  claimed. Price + slippage may reach $1. Duplicate indicators count once. A feature with fewer than
+  1,000 rows can't "survive". Every share in the report carries an interval, and "best" rules carry a
+  warning that they were picked by looking at the final slice.
+- **Known, not changed:** the walk-forward model choice reuses settings picked on the middle slice
+  (so it leans optimistic; the final slice still judges); a quiet book's last snapshot is treated as
+  current; earlier results count as known 2 s after their window closes.

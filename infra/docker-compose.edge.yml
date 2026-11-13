@@ -2,8 +2,9 @@
 # infra/scripts/edge_job.sh (the "Edge research (read-only)" button); `up` never starts it.
 #   - runs the research code of the commit being studied (mounted read-only over the image's),
 #     so studying new research code never rebuilds or restarts the Engine
-#   - gets the database address and nothing else: no venue keys, no app.env
-#   - its database session is read-only (set by the code, checked before any query)
+#   - gets a database address and nothing else: no venue keys, no app.env
+#   - signs in as ticklock_research, a role that can only read, with a password made for one run
+#     (infra/scripts/edge_job.sh); the code also checks its session is read-only before any query
 #   - capped at one CPU and 1.4 GB so it cannot starve the Engine
 services:
   edge:
@@ -11,7 +12,7 @@ services:
     profiles: ["edge"]
     restart: "no"
     environment:
-      DATABASE_URL: postgresql+asyncpg://ticklock:${POSTGRES_PASSWORD}@db:5432/ticklock
+      DATABASE_URL: ${EDGE_DATABASE_URL:?the edge job passes a read-only database address}
       OMP_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"
       POLARS_MAX_THREADS: "1"

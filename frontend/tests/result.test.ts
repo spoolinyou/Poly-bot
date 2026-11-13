@@ -15,6 +15,7 @@ describe("how a settled call is shown", () => {
     expect(r.title).toMatch(/whatever the outcome/);
   });
   it("never calls a reversed call right", () => {
+    expect(resultLabel("WIN", "UP", "DOWN").text).toBe("wrong (flipped)");
     expect(resultLabel("WIN", null).text).toBe("right");
     expect(resultLabel("LOSS", undefined, "DOWN").text).toBe("wrong");
   });

@@ -32,5 +32,9 @@ async def run_edge_job(cmd: Sequence[str] = DEFAULT_CMD, timeout_s: float = 3 * 
     text = out.decode(errors="replace")
     if proc.returncode == 0 and "EDGE_RUN_OK" in text:
         return {"status": "ok", "summary": "\n".join(text.splitlines()[:12])[:2000]}
+    if proc.returncode == 0 and "EDGE_RUN_INCOMPLETE" in text:
+        return {"status": "incomplete", "summary": "\n".join(text.splitlines()[:6])[:2000]}
+    if proc.returncode == 3 and "EDGE_RUN_BUSY" in text:
+        return {"status": "busy", "summary": "another run (the button) was in progress; skipped"}
     tail = (err.decode(errors="replace") or text).strip().splitlines()[-6:]
     return {"status": "failed", "summary": "\n".join(tail)[:2000]}

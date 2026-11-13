@@ -173,7 +173,12 @@ def test_edge_job_reads_the_recorded_data_exactly_and_cannot_write(tmp_path: Pat
                                               atol=1e-7, equal_nan=True)]
     assert bad == [], bad
     assert got[got["cp"] == 0.25]["base_model_p_up"].iloc[0] == pytest.approx(0.61)
-    assert np.isfinite(got["cu_sibling_gap"]).all() and np.isfinite(got["ll_btc_pos_z"]).all()
+    # rows decided before the window opened have no open value yet: empty, not guessed
+    opened = got["t"] >= md.t_open
+    for col in ("cu_sibling_gap", "ll_btc_pos_z", "pos_z"):
+        assert np.isfinite(got.loc[opened, col]).all(), col
+        assert np.isnan(got.loc[~opened, col]).all(), col
+    assert (~opened).sum() == 2                       # 5% and 10% checkpoints, feature 60 s old
     # the previous window's result only counts once it is public (2 s after its close)
     known = got["t"] >= md.t_open + 2
     assert (got.loc[known, "st_prev1"] == md.prior[-1][1]).all()

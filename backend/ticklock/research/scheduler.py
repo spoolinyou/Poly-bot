@@ -37,8 +37,11 @@ async def edge_rerun() -> dict[str, str]:
     if res["status"] == "ok":
         log.info("edge research re-run ok:\n%s", res["summary"])
     else:
-        await events.emit("SYSTEM", "WARN", f"Edge research re-run {res['status']}",
-                    reason=res["summary"][:500], fix="Press 'Edge research (read-only)' and read its log.")
+        try:
+            await events.emit("SYSTEM", "WARN", f"Edge research re-run {res['status']}",
+                              reason=res["summary"][:500], fix="Press 'Edge research (read-only)' and read its log.")
+        except Exception:
+            log.exception("could not record the edge research warning")
     try:
         await redis().set(EDGE_STATUS_KEY, f"{datetime.now(UTC).isoformat()} {res['status']}", ex=7 * 86400)
     except Exception as exc:
@@ -64,6 +67,7 @@ async def main() -> None:
     except Exception:
         log.exception("backtest queue recovery failed")
     due = next_run(datetime.now(UTC))
+    edge_task: asyncio.Task[dict[str, str]] | None = None
     while True:
         try:
             while await run_next():        # dashboard backtests first: they're quick and someone is waiting
@@ -88,8 +92,9 @@ async def main() -> None:
             except Exception as exc:
                 log.debug("status write failed: %s", exc)
             due = next_run(datetime.now(UTC))
-            if not manual:
-                await edge_rerun()
+            # in the background: quick backtests from the dashboard keep running meanwhile
+            if not manual and (edge_task is None or edge_task.done()):
+                edge_task = asyncio.create_task(edge_rerun())
         await asyncio.sleep(5)
 
 

@@ -21,7 +21,8 @@ case "$mode" in
     done ;;
   show)
     [ $# -ge 1 ] || { echo "show needs a section" >&2; exit 2; }
-    for s in "$@"; do [[ "$s" =~ ^[a-z0-9_]{2,16}$ ]] || { echo "bad section: $s" >&2; exit 2; }; done
+    SECTIONS=" summary coverage baselines lag rank_all rank_5m rank_15m rank_1h fifths models rules cheap gaps "
+    for s in "$@"; do [[ "$SECTIONS" == *" $s "* ]] || { echo "bad section: $s" >&2; exit 2; }; done
     args=("$@") ;;
   *) echo "mode must be run or show" >&2; exit 2 ;;
 esac
@@ -37,34 +38,71 @@ tok="$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-me
 AWS_REGION="$(curl -fsS -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/placement/region)"
 export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION"
 CUR="$(readlink -f /opt/ticklock/current-src)"
-SRC=/opt/ticklock/edge-src
-if [ ! -d "$SRC/.git" ]; then
-  git init --quiet "$SRC"
-  git -C "$SRC" remote add origin "$(git -C "$CUR" remote get-url origin)"
-fi
-if ! git -C "$SRC" cat-file -e "${REF}^{commit}" 2>/dev/null; then
-  token="$(aws ssm get-parameter --name /ticklock/deploy/git-token --with-decryption --query Parameter.Value --output text 2>/dev/null || true)"
-  if [ -n "$token" ]; then
-    git -C "$SRC" -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)" fetch --quiet --force --depth 50 origin "$REF"
-  else
-    git -C "$SRC" fetch --quiet --force --depth 50 origin "$REF"
+DC=(docker compose --env-file /etc/ticklock/compose.env -f "$CUR/infra/docker-compose.yml")
+ROOT=/opt/ticklock/edge-src
+SRC="$ROOT/${REF:0:12}"                 # one folder per commit: a running job's code is never swapped
+mkdir -p "$ROOT"
+exec 8>/var/lock/ticklock-edge-src.lock
+flock -w 600 8 || { echo "timed out waiting to prepare the research code"; exit 1; }
+if [ ! -d "$SRC/backend/ticklock" ]; then
+  REPO="$ROOT/.repo"
+  if [ ! -d "$REPO/.git" ]; then
+    git init --quiet "$REPO"
+    git -C "$REPO" remote add origin "$(git -C "$CUR" remote get-url origin)"
   fi
+  if ! git -C "$REPO" cat-file -e "${REF}^{commit}" 2>/dev/null; then
+    token="$(aws ssm get-parameter --name /ticklock/research/git-token --with-decryption --query Parameter.Value --output text 2>/dev/null || true)"
+    if [ -n "$token" ]; then
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+        GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)" \
+        git -C "$REPO" fetch --quiet --force --depth 50 origin "$REF"
+    else
+      git -C "$REPO" fetch --quiet --force --depth 50 origin "$REF"
+    fi
+  fi
+  tmp="$SRC.tmp.$$"; rm -rf "$tmp"; mkdir -p "$tmp"
+  git -C "$REPO" archive "$REF" backend/ticklock | tar -x -C "$tmp"
+  chmod -R a+rX "$tmp"
+  mv "$tmp" "$SRC"
+  # keep the five newest commits' code; the shared history is compacted now and then
+  ls -1dt "$ROOT"/*/ 2>/dev/null | tail -n +6 | xargs -r rm -rf
+  git -C "$REPO" gc --quiet --prune=now 2>/dev/null || true
 fi
-git -C "$SRC" checkout --quiet --force --detach "$REF"
-chmod -R a+rX "$SRC/backend/ticklock" "$SRC/infra"
+flock -u 8
 export EDGE_SRC="$SRC"
-EDGE=(docker compose --env-file /etc/ticklock/compose.env -f "$CUR/infra/docker-compose.yml"
-      -f "$SRC/infra/docker-compose.edge.yml" --profile edge run --rm --no-deps -T edge
+# The research container signs in as a role that can only read (SELECT, read-only by default), with a
+# password made for this run alone: a bug in research code cannot write to the live database.
+RO_PW="$(openssl rand -hex 24)"
+"${DC[@]}" exec -T db psql -U ticklock -d ticklock -q -v ON_ERROR_STOP=1 -v pw="$RO_PW" <<'SQL' >/dev/null
+SELECT format('CREATE ROLE ticklock_research LOGIN PASSWORD %L', :'pw')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ticklock_research') \gexec
+SELECT format('ALTER ROLE ticklock_research LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', :'pw') \gexec
+ALTER ROLE ticklock_research SET default_transaction_read_only = on;
+GRANT CONNECT ON DATABASE ticklock TO ticklock_research;
+GRANT USAGE ON SCHEMA public TO ticklock_research;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO ticklock_research;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = '_timescaledb_internal') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA _timescaledb_internal TO ticklock_research';
+    EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA _timescaledb_internal TO ticklock_research';
+  END IF;
+END $$;
+SQL
+export EDGE_DATABASE_URL="postgresql+asyncpg://ticklock_research:${RO_PW}@db:5432/ticklock"
+# The container definition always comes from the deployed checkout, never from the commit studied.
+EDGE=("${DC[@]}" -f "$CUR/infra/docker-compose.edge.yml" --profile edge run --rm --no-deps -T -e EDGE_DATABASE_URL edge
       python -m ticklock.research.edge)
+lock_password() {
+  "${DC[@]}" exec -T db psql -U ticklock -d ticklock -q -c "ALTER ROLE ticklock_research NOLOGIN" >/dev/null 2>&1 || true
+}
+trap lock_password EXIT
 if [ "$MODE" = run ]; then
-  exec 9>/var/lock/ticklock-edge.lock
-  flock -n 9 || { echo "another edge research run is in progress"; exit 1; }
   echo "edge research: commit ${REF:0:12}, options: ${ARGS[*]:-none}"
   "${EDGE[@]}" run "${ARGS[@]}"
 else
   for s in "${ARGS[@]}"; do
     echo "=== $s ==="
-    "${EDGE[@]}" show "$s" | cut -c1-900
+    "${EDGE[@]}" show "$s" | fold -w 900
   done
 fi
 BODY

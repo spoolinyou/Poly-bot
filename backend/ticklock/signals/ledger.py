@@ -33,6 +33,7 @@ CHECKPOINTS: tuple[tuple[str, float], ...] = (("cp10", 0.10), ("cp25", 0.25), ("
                                               ("cp90", 0.90))
 FIRSTS: dict[State, str] = {State.LEAN: "lean", State.CALLED: "called", State.NO_TRADE_NO_EDGE: "called",
                             State.LOCKED: "locked", State.LOCKED_AT_RISK: "locked"}
+CALLED_STATES = {State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED}
 TYPE_ORDER = ["cp10", "cp25", "cp50", "cp75", "cp90", "lean", "called", "locked", "final"]
 TYPE_LABEL = {"cp10": "Read at 10% of window", "cp25": "Read at 25%", "cp50": "Read at 50%",
               "cp75": "Read at 75%", "cp90": "Read at 90%", "lean": "First LEAN", "called": "First CALLED",
@@ -66,6 +67,7 @@ class CallLedger:
     observed_from: float | None = None     # fraction of the window when the Engine first saw it
     reads: dict[str, dict[str, Any]] = field(default_factory=dict)
     flips: int = 0
+    last_call: dict[str, Any] | None = None   # the read when the called side last changed (the final call's own read)
 
     def observe(self, sig: Signal, frac: float, book: Book | None, theta: Decimal | None) -> None:
         if frac < 0 or frac > 1:
@@ -86,15 +88,22 @@ class CallLedger:
                 self.reads[key] = read(lean_side, conf, p, side_price(book, lean_side), frac, sig.call.value, theta,
                                        blocked)
         kind = FIRSTS.get(sig.call)
-        if kind and kind not in self.reads and sig.side:
-            c = sig.confidence if sig.confidence is not None else conf
+        if not sig.side:
+            return
+        c = sig.confidence if sig.confidence is not None else conf
+        if kind and kind not in self.reads:
             self.reads[kind] = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
+        if sig.call in CALLED_STATES and (self.last_call is None or self.last_call["side"] != sig.side):
+            self.last_call = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
 
     def row(self, *, outcome: str | None, result: str, final_side: str | None, final_state: str,
             final_conf: float | None, first_side: str | None = None) -> dict[str, Any]:
         reads = dict(self.reads)
         if final_side:
-            src = reads.get("locked") if reads.get("locked", {}).get("side") == final_side else reads.get("called")
+            # the final call's own read: the lock if it is on that side, else the moment the call last
+            # changed to that side (after a flip that is not the first CALLED read — that was the other side)
+            src = next((r for r in (reads.get("locked"), self.last_call, reads.get("called"))
+                        if r is not None and r.get("side") == final_side), None)
             reads["final"] = {**(src or {}), "side": final_side, "state": final_state,
                               "conf": round(final_conf, 5) if final_conf is not None else (src or {}).get("conf")}
         for r in reads.values():

@@ -9,10 +9,13 @@ Nothing here writes to the database. Outputs go to files under the output direct
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import hashlib
 import json
 import logging
 import math
 import os
+import resource
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -29,6 +32,23 @@ from ticklock.research.edge import config as cfg
 from ticklock.research.edge.series import AssetData, MarketData
 
 log = logging.getLogger("ticklock.research.edge")
+
+
+def _cache_version() -> str:
+    """Cache key for built days: the declared feature version plus a hash of the code that defines
+    a row, so a changed feature can never be mixed with rows built by older code."""
+    h = hashlib.sha256()
+    here = Path(__file__).parent
+    for name in ("features.py", "series.py", "dataset.py"):
+        h.update((here / name).read_bytes())
+    return f"{cfg.FEATURE_VERSION}-{h.hexdigest()[:8]}"
+
+
+VER = _cache_version()
+
+
+class AlreadyRunning(RuntimeError):
+    """Another edge research run holds the output directory."""
 LAG_RANGE = np.arange(-5, 21)        # seconds the Polymarket mid trails (+) or leads (−) spot
 
 
@@ -80,7 +100,8 @@ def _day_bounds(day: str) -> tuple[int, int]:
 
 
 async def build_day(engine: Any, day: str, markets: list[dict[str, Any]], all_markets: list[dict[str, Any]],
-                    trusted: set[str], out_dir: Path, perp: bool, notes: dict[str, Any]) -> pd.DataFrame:
+                    trusted: set[str], out_dir: Path, perp: bool, notes: dict[str, Any],
+                    covered_from: int = 0) -> pd.DataFrame:
     """Rows for every trusted market whose window ended on `day` (UTC)."""
     d0, d1 = _day_bounds(day)
     lo = d0 - 3600 - cfg.LOOKBACK_S - 900
@@ -125,7 +146,7 @@ async def build_day(engine: Any, day: str, markets: list[dict[str, Any]], all_ma
                 acc.setdefault("markets", np.zeros(1))[0] += 1
             if n_done < 3:                # self-check on real data: can any feature see the future?
                 bad = leakcheck.leaking_columns(md, asset, assets["btc"] if m["asset"] != "btc" else None,
-                                                checkpoints=(0.25,), lags=(0, 15))
+                                                checkpoints=(0.05, 0.25), lags=(0, 15, 60))
                 lk = notes.setdefault("leak", {"markets": 0, "columns": []})
                 lk["markets"] += 1
                 lk["columns"] = sorted(set(lk["columns"]) | bad)
@@ -144,62 +165,121 @@ async def build_day(engine: Any, day: str, markets: list[dict[str, Any]], all_ma
                 model_p[(slug, cp)] = float(p_up)
     df = pd.DataFrame(rows, columns=dataset.COLUMNS)
     df["base_model_p_up"] = [model_p.get((s, c), np.nan) for s, c in zip(df["slug"], df["cp"], strict=True)]
-    _save_day(out_dir, day, df, {"final": d1 + 2 * 3600 < time.time(), "markets_listed": len(markets),
+    perp_ok = (not perp) or all(str(v).startswith("ok") for k, v in notes.get("perp", {}).items()
+                                if k.startswith(f"{day}:"))
+    _save_day(out_dir, day, df, {"final": d1 + 2 * 3600 < time.time(), "covered_from": covered_from,
+                                 "perp_ok": bool(perp and perp_ok), "markets_listed": len(markets),
                                  "markets_trusted": len(todo),
                                  "lag": {h: {k: a.tolist() for k, a in acc.items()} for h, acc in lag_acc.items()}})
     return df
 
 
+def _atomic_write(path: Path, data: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(data)
+    tmp.replace(path)
+
+
 def _save_day(out_dir: Path, day: str, df: pd.DataFrame, meta: dict[str, Any]) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    tmp = out_dir / f"rows-{day}-v{cfg.FEATURE_VERSION}.parquet.tmp"
+    tmp = out_dir / f".rows-{day}-v{VER}.{os.getpid()}.tmp"
     df.to_parquet(tmp, index=False)
-    tmp.replace(out_dir / f"rows-{day}-v{cfg.FEATURE_VERSION}.parquet")
-    (out_dir / f"lag-{day}-v{cfg.FEATURE_VERSION}.json").write_text(json.dumps(meta))
+    tmp.replace(out_dir / f"rows-{day}-v{VER}.parquet")
+    _atomic_write(out_dir / f"lag-{day}-v{VER}.json", json.dumps(meta))
 
 
-def _cached_day(out_dir: Path, day: str) -> pd.DataFrame | None:
-    f = out_dir / f"rows-{day}-v{cfg.FEATURE_VERSION}.parquet"
-    meta = out_dir / f"lag-{day}-v{cfg.FEATURE_VERSION}.json"
-    if f.exists() and meta.exists() and json.loads(meta.read_text()).get("final"):
-        return pd.read_parquet(f)
-    return None
+def _cached_day(out_dir: Path, day: str, need_from: int, perp: bool) -> pd.DataFrame | None:
+    """A finished day from an earlier run — only if it was built by this exact feature code, was
+    complete (covers the day from `need_from` on), and had the futures candles when they are wanted."""
+    f = out_dir / f"rows-{day}-v{VER}.parquet"
+    meta_f = out_dir / f"lag-{day}-v{VER}.json"
+    if not (f.exists() and meta_f.exists()):
+        return None
+    try:
+        meta = json.loads(meta_f.read_text())
+    except ValueError:
+        return None
+    if not meta.get("final") or meta.get("covered_from", 1 << 62) > need_from or (perp and not meta.get("perp_ok")):
+        return None
+    return pd.read_parquet(f)
+
+
+def _drop_old_versions(out_dir: Path) -> None:
+    for f in list(out_dir.glob("rows-*-v*.parquet")) + list(out_dir.glob("lag-*-v*.json")):
+        if f"-v{VER}." not in f.name:
+            f.unlink(missing_ok=True)
 
 
 def _save_report(out_dir: Path, rep: dict[str, Any]) -> None:
+    """Write the report. A run that could not finish its analysis (too little data, say) never
+    replaces an earlier complete report: it is saved beside it as report-incomplete.json."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "report.json").write_text(json.dumps(rep, default=_json))
-    (out_dir / "report.md").write_text(report.render(rep))
+    name = "report"
+    if rep.get("status") != "ok":
+        try:
+            if json.loads((out_dir / "report.json").read_text()).get("status") == "ok":
+                name = "report-incomplete"
+        except (OSError, ValueError):
+            pass
+    _atomic_write(out_dir / f"{name}.json", json.dumps(rep, default=_json))
+    _atomic_write(out_dir / f"{name}.md", report.render(rep))
 
 
-def lag_report(out_dir: Path) -> dict[str, Any]:
+def lag_report(out_dir: Path, days: list[str] | None = None) -> dict[str, Any]:
     acc: dict[str, dict[str, np.ndarray]] = {}
-    for f in sorted(out_dir.glob(f"lag-*-v{cfg.FEATURE_VERSION}.json")):
-        for h, d in json.loads(f.read_text()).get("lag", {}).items():
+    for f in sorted(out_dir.glob(f"lag-*-v{VER}.json")):
+        if days is not None and f.name.split("-")[1] not in days:
+            continue
+        try:
+            lag = json.loads(f.read_text()).get("lag", {})
+        except ValueError:
+            continue
+        for h, d in lag.items():
             a = acc.setdefault(h, {k: np.zeros(len(v)) for k, v in d.items()})
             for k, v in d.items():
                 a[k] += np.asarray(v)
     out: dict[str, Any] = {}
     for h, a in acc.items():
         denom = math.sqrt(float(a["xx"][0]) * float(a["yy"][0]))
-        corr = (a["xy"] / denom).tolist() if denom > 0 else []
+        if not denom > 0:
+            continue                                  # nothing moved (static books): no delay to report
+        corr = (a["xy"] / denom).tolist()
         pos = np.asarray([c for lag, c in zip(LAG_RANGE, corr, strict=True) if lag >= 0])
-        best = int(LAG_RANGE[int(np.argmax(corr))]) if corr else None
         tot = float(np.clip(pos, 0, None).sum())
         within = {str(s): (float(np.clip(pos[:s + 1], 0, None).sum()) / tot if tot > 0 else NAN_)
                   for s in (0, 1, 2, 5, 10)}
         out[h] = {"markets": int(a.get("markets", np.zeros(1))[0]), "corr": [round(c, 4) for c in corr],
-                  "peak_lag_s": best, "share_within": within}
+                  "peak_lag_s": int(LAG_RANGE[int(np.argmax(corr))]), "share_within": within}
     return out
 
 
 NAN_ = float("nan")
 
 
-async def run(out_dir: Path, days: int = 45, perp: bool = True, rebuild: bool = False,
+def _open_lock(out_dir: Path) -> Any:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return (out_dir / ".lock").open("w")
+
+
+async def run(out_dir: Path, days: int = 30, perp: bool = True, rebuild: bool = False,
               url: str | None = None) -> dict[str, Any]:
+    lock = _open_lock(out_dir)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        lock.close()
+        raise AlreadyRunning("another edge research run is writing to this directory") from exc
+    try:
+        return await _run_locked(out_dir, days, perp, rebuild, url)
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+
+
+async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: str | None) -> dict[str, Any]:
     started = time.time()
-    notes: dict[str, Any] = {}
+    notes: dict[str, Any] = {"cache_version": VER}
+    _drop_old_versions(out_dir)
     engine = loader.read_only_engine(url)
     try:
         async with engine.connect() as conn:
@@ -209,7 +289,7 @@ async def run(out_dir: Path, days: int = 45, perp: bool = True, rebuild: bool = 
                 raise RuntimeError("edge research refuses to run on a session that can write")
             clean = await loader.first_clean_second(conn)
             now = int(time.time())
-            since = max(now - days * 86400, (clean or now) + 40 * 60)
+            since = max(now - max(days, 1) * 86400, (clean or now) + 40 * 60)
             all_m = await loader.list_markets(conn, since - 6 * 3600, now)
             cand = [m for m in all_m if m["t_close"] >= since]
             trusted = await loader.trusted(conn, cand)
@@ -221,22 +301,32 @@ async def run(out_dir: Path, days: int = 45, perp: bool = True, rebuild: bool = 
             by_day[datetime.fromtimestamp(m["t_close"], UTC).strftime("%Y%m%d")].append(m)
         frames = []
         for day in sorted(by_day):
-            cached = None if rebuild else _cached_day(out_dir, day)
+            need_from = max(_day_bounds(day)[0], since)
+            cached = None if rebuild else _cached_day(out_dir, day, need_from, perp)
             if cached is not None:
-                frames.append(cached)
+                frames.append(_slim(cached[cached["t_close"] >= since]))
                 notes.setdefault("days_cached", []).append(day)
                 continue
             t = time.time()
-            frames.append(await build_day(engine, day, by_day[day], all_m, trusted, out_dir, perp, notes))
+            frames.append(_slim(await build_day(engine, day, by_day[day], all_m, trusted, out_dir, perp, notes,
+                                                covered_from=need_from)))
             notes.setdefault("days_built", {})[day] = round(time.time() - t, 1)
     finally:
         await engine.dispose()
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=dataset.COLUMNS)
+    del frames
     rep = analyse(df, notes)
-    rep["lag"] = lag_report(out_dir)
+    rep["lag"] = lag_report(out_dir, sorted(by_day))
     rep["notes"]["seconds"] = round(time.time() - started, 1)
+    rep["notes"]["peak_memory_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
     _save_report(out_dir, rep)
     return rep
+
+
+def _slim(df: pd.DataFrame) -> pd.DataFrame:
+    """Feature columns as 32-bit floats: half the memory, far more precision than the data has."""
+    cols = [c for c in features.NAMES if c in df.columns]
+    return df.astype(dict.fromkeys(cols, np.float32))
 
 
 def _json(o: Any) -> Any:
@@ -276,7 +366,7 @@ def analyse(df: pd.DataFrame, notes: dict[str, Any] | None = None) -> dict[str, 
     rep["models_test"] = analysis.judge_models(comb)
     te, chosen = comb["_test_frame"], comb["chosen"]
     p = comb["_test_pred"][chosen]
-    rep["reliability"] = analysis.reliability(p, comb["_yte"])
+    rep["reliability"] = analysis.reliability(p, comb["_yte"], te["cluster"].to_numpy())
     rules = analysis.rule_grid(te, p, "model")
     rules += analysis.rule_grid(te, np.clip(te["mid"].to_numpy(float), 0.01, 0.99), "price")
     rep["rules"] = analysis.judge_rules(rules)

@@ -33,6 +33,8 @@ from ticklock.research.edge.stats import (
 )
 
 WINDOWS = ("all", "5m", "15m", "1h")
+# Indicators that are the same number under another name: measured, never counted twice.
+ALIASES = {"ci_willr14": "ci_stoch14"}
 MONOTONE_UP = ("L", "pos_z", "pos_z_index")
 
 
@@ -216,8 +218,8 @@ def screen_one(s: pd.DataFrame, name: str, lagged: dict[int, pd.DataFrame], with
     for b in sorted(set(int(v) for v in bins)):
         m = np.asarray(bins) == b
         n = int(m.sum())
-        lo, hi2 = rstats.wilson(int(hit[m].sum()), n)
-        fifths.append({"n": n, "rate": float(hit[m].mean()), "lo": lo, "hi": hi2, "priced": float(implied[m].mean())})
+        rate, lo, hi2 = share_ci(hit[m], g[m])
+        fifths.append({"n": n, "rate": rate, "lo": lo, "hi": hi2, "priced": float(implied[m].mean())})
     res["fifths"] = fifths
     res["status"] = "ok"
     return res
@@ -244,7 +246,8 @@ def screen(d: pd.DataFrame, df: pd.DataFrame) -> list[dict[str, Any]]:
             r = screen_one(s, name, lagged, with_h=(win == "all"))
             r["window"] = win
             out.append(r)
-    pv = {f"{r['window']}|{r['feature']}": r["p"] for r in out if r.get("status") == "ok" and math.isfinite(r["p"])}
+    pv = {f"{r['window']}|{r['feature']}": r["p"] for r in out
+          if r.get("status") == "ok" and math.isfinite(r["p"]) and r["feature"] not in ALIASES}
     passed = rstats.benjamini_hochberg(pv, cfg.FDR_Q) if pv else {}
     days = (d["t_close"].max() - d["t_open"].min()) / 86400 if len(d) else 0.0
     for r in out:
@@ -252,8 +255,9 @@ def screen(d: pd.DataFrame, df: pd.DataFrame) -> list[dict[str, Any]]:
         need = cfg.NEEDS_DAYS.get(r["feature"])
         r["unproven"] = bool((need is not None and days < need) or r["n"] < 1000)
         r["needs_days"] = need
-        r["survives"] = bool(r.get("status") == "ok" and r["fdr"] and r.get("sign_holds")
-                             and math.isfinite(r.get("gain", NAN)) and r["gain"] > 0 and not (need and days < need))
+        r["alias_of"] = ALIASES.get(r["feature"])
+        r["survives"] = bool(r.get("status") == "ok" and r["fdr"] and r.get("sign_holds") and not r["unproven"]
+                             and math.isfinite(r.get("gain", NAN)) and r["gain"] > 0 and not r["alias_of"])
     return out
 
 
@@ -457,7 +461,7 @@ def judge_models(comb: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def reliability(p: np.ndarray, y: np.ndarray) -> list[dict[str, float]]:
+def reliability(p: np.ndarray, y: np.ndarray, groups: np.ndarray) -> list[dict[str, float]]:
     """Is "70%" right about 70% of the time? Confidence in the called side, in 5-point bands."""
     conf = np.maximum(p, 1 - p)
     hit = (p >= 0.5) == (y == 1)
@@ -465,9 +469,9 @@ def reliability(p: np.ndarray, y: np.ndarray) -> list[dict[str, float]]:
     for lo in np.arange(0.5, 1.0, 0.05):
         m = (conf >= lo) & (conf < lo + 0.05)
         if m.sum() >= 20:
-            a, b = rstats.wilson(int(hit[m].sum()), int(m.sum()))
+            right, a, b = share_ci(hit[m], groups[m])
             out.append({"band": float(lo), "n": int(m.sum()), "said": float(conf[m].mean()),
-                        "right": float(hit[m].mean()), "lo": a, "hi": b})
+                        "right": right, "lo": a, "hi": b})
     return out
 
 
@@ -511,13 +515,14 @@ def rule_grid(te: pd.DataFrame, p: np.ndarray, source: str) -> list[dict[str, An
                         el &= cost <= maxp + 1e-9
                     # first eligible row per market
                     pick = el & (pd.Series(el).groupby(codes).cumsum().to_numpy() == 1)
-                    sel = te[pick].assign(_win=win[pick], _cost=cost[pick], _c1=c1[pick]).sort_values("t")
+                    sel = te[pick].assign(_win=win[pick], _cost=cost[pick], _c1=c1[pick]).sort_values(
+                        ["t", "slug"], kind="stable")
                     w, c, g = sel["_win"].to_numpy(), sel["_cost"].to_numpy(float), sel["cluster"].to_numpy()
                     r = _trade_summary(w, c, g)
                     rule = {"source": source, "bar": bar, "max_price": maxp, "latest": latest, "skip": sk, **r}
                     if r["n"]:
                         pnl = pnl_per_contract(w, c, cfg.THETA_TIER1, cfg.SLIPPAGE)
-                        paid = np.minimum(c + cfg.SLIPPAGE, 0.99)
+                        paid = np.minimum(c + cfg.SLIPPAGE, 1.0)
                         ret = pnl / paid
                         rule["per_day"] = r["n"] / days
                         rule["ev_fill_1s_later"] = float(pnl_per_contract(w, sel["_c1"].to_numpy(float),

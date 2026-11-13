@@ -146,7 +146,7 @@ NOT_RECORDED: list[tuple[str, str, str]] = [
      "the recorder stores spot best bid/ask and signed volume per second, no sizes and no levels"),
     ("1 order flow & book", "Spot large-trade share", "spot trades are stored as per-second totals"),
     ("4 time structure", "Minutes to scheduled macro releases",
-     "no release calendar is recorded, and ~3 days hold at most one or two releases"),
+     "no release calendar is recorded, and a few days hold at most one or two releases"),
     ("6 derivatives", "Funding rate, open-interest change, liquidation bursts, long/short ratio",
      "not recorded; funding changes hourly at most, the rest need a 1-second recorder (see the report)"),
     ("8 streaks & regimes", "Two-state hidden Markov regime",

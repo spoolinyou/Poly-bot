@@ -15,8 +15,8 @@ export const STATE_STYLE: Record<string, { cls: string; label: string; help: str
 /** How a settled market's graded call reads. A call that reversed and never came back is wrong
  *  even when the side it ended on won (the first call was wrong). */
 export function resultLabel(result: string, flippedFrom?: string | null, finalSide?: string | null): { text: string; title: string } {
-  if (result === "WIN") return { text: "right", title: "" };
-  if (result === "LOSS") {
+  if (result === "WIN" && !flippedFrom) return { text: "right", title: "" };
+  if (result === "LOSS" || (result === "WIN" && flippedFrom)) {
     if (flippedFrom) {
       return {
         text: "wrong (flipped)",

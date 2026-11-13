@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from ticklock.research.dataset import HISTORY_S, REQUIRED, degraded_slugs
-from ticklock.research.edge.config import BOOK_PRE_S, EXCHANGES, HORIZON_S, THETA_TIER4
+from ticklock.research.edge.config import BOOK_PRE_S, EXCHANGES, HORIZON_S, THETA_TIER1
 from ticklock.research.edge.series import NAN, AssetData, MarketData
 
 log = logging.getLogger("ticklock.research.edge")
@@ -67,11 +67,11 @@ async def trusted(conn: AsyncConnection, markets: list[dict[str, Any]]) -> set[s
     feeds = [*REQUIRED] + [f"index:{a}" for a in sorted({m["asset"] for m in markets})]
     bad: dict[str, list[int]] = defaultdict(list)
     for feed, ts in (await conn.execute(text(
-            "SELECT feed, extract(epoch FROM ts)::bigint FROM feed_health WHERE feed = ANY(:f) AND status <> 'ok' "
+            "SELECT feed, floor(extract(epoch FROM ts))::bigint FROM feed_health WHERE feed = ANY(:f) AND status <> 'ok' "
             "AND ts >= :lo AND ts <= :hi ORDER BY ts"), {"f": feeds, "lo": _dt(lo), "hi": _dt(hi)})).all():
         bad[feed].append(int(ts))
     covered = {int(r[0]) for r in (await conn.execute(text(
-        "SELECT DISTINCT (extract(epoch FROM ts)::bigint / 60) * 60 FROM feed_health WHERE feed = 'engine:loop' "
+        "SELECT DISTINCT (floor(extract(epoch FROM ts))::bigint / 60) * 60 FROM feed_health WHERE feed = 'engine:loop' "
         "AND ts >= :lo AND ts <= :hi"), {"lo": _dt(lo), "hi": _dt(hi)})).all()}
     deg = degraded_slugs([(m["slug"], m["asset"], m["t_open"], m["t_close"]) for m in markets], bad, covered)
     return {m["slug"] for m in markets} - deg
@@ -133,7 +133,7 @@ async def load_market(conn: AsyncConnection, m: dict[str, Any], sibling: dict[st
         "WHERE slug = :s AND ts >= :lo AND ts <= :hi ORDER BY ts"), {"s": m["slug"], "lo": _dt(lo), "hi": _dt(hi)})).all()
     sign = np.asarray([1.0 if "BUY" in (r[3] or "") else (-1.0 if "SELL" in (r[3] or "") else 0.0) for r in tr])
     md = MarketData(m["slug"], m["asset"], m["horizon"], m["t_open"], m["t_close"], float(m["o"]), m["outcome"],
-                    float(m["theta"]) if m["theta"] else THETA_TIER4, ts, bp, bq, ap, aq,
+                    float(m["theta"]) if m["theta"] else THETA_TIER1, ts, bp, bq, ap, aq,
                     np.asarray([r[0] for r in tr], dtype=float), np.asarray([r[1] for r in tr], dtype=float),
                     np.asarray([r[2] for r in tr], dtype=float), sign, prior=prior, btc_price_to_beat=btc_o)
     if sibling is not None:
@@ -159,14 +159,19 @@ def fetch_perp(asset: str, lo: int, hi: int, timeout: float = 20.0) -> tuple[np.
     try:
         with httpx.Client(timeout=timeout) as cl:
             cur = lo
-            while cur < hi:
+            for _ in range(400):                       # bounded: one request covers a day unless it is cut short
+                if cur >= hi:
+                    break
                 end = min(cur + 86400, hi)
                 r = cl.get(KRAKEN_URL.format(symbol=sym), params={"from": cur, "to": end})
                 r.raise_for_status()
-                for k in r.json().get("candles", []):
-                    t.append(int(k["time"]) // 1000)
-                    c.append(float(k["close"]))
-                cur = end
+                body = r.json()
+                got = [(int(k["time"]) // 1000, float(k["close"])) for k in body.get("candles", [])]
+                for ts_k, close in got:
+                    t.append(ts_k)
+                    c.append(close)
+                # a truncated answer says so: carry on from the last candle instead of skipping the rest
+                cur = max(ts_k for ts_k, _ in got) + 60 if body.get("more_candles") and got else end
     except Exception as exc:
         return np.zeros(0, dtype=np.int64), np.zeros(0), f"unreachable: {type(exc).__name__}"
     order = np.argsort(np.asarray(t, dtype=np.int64)) if t else np.zeros(0, dtype=np.int64)

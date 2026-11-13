@@ -71,7 +71,9 @@ def coef_z(x: np.ndarray, y: np.ndarray, groups: np.ndarray, col: int = -1) -> t
     if not (v > 0):
         return float(b[col]), NAN, NAN
     z = float(b[col] / math.sqrt(v))
-    return float(b[col]), z, float(2 * st.norm.sf(abs(z)))
+    g = int(np.unique(groups).shape[0])
+    # few clusters: a t distribution, like every other interval here (the normal is too confident)
+    return float(b[col]), z, float(2 * st.t.sf(abs(z), g - 1)) if g > 1 else NAN
 
 
 def logloss(p: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -106,6 +108,8 @@ def share_ci(wins: np.ndarray, groups: np.ndarray) -> tuple[float, float, float]
         return NAN, 0.0, 1.0
     p = float(wins.mean())
     _, _, _, se, _ = cluster_mean(wins.astype(float), groups)
+    if not math.isfinite(se):
+        return p, 0.0, 1.0          # under three clusters: nothing can be said about the spread
     iid = math.sqrt(p * (1 - p) / n) if 0 < p < 1 else 0.0
     deff = max(1.0, (se / iid) ** 2) if iid > 0 and math.isfinite(se) else 1.0
     n_eff = max(1.0, n / deff)
@@ -115,7 +119,7 @@ def share_ci(wins: np.ndarray, groups: np.ndarray) -> tuple[float, float, float]
 
 def pnl_per_contract(win: np.ndarray, cost: np.ndarray, theta: float, slippage: float) -> np.ndarray:
     """Profit per $1 contract bought at `cost` + slippage, taker fee included, held to settlement."""
-    paid = np.minimum(cost + slippage, 0.99)
+    paid = np.minimum(cost + slippage, 1.0)       # a 99c quote plus 1c slippage costs the full dollar
     return win.astype(float) - paid - theta * paid * (1 - paid)
 
 

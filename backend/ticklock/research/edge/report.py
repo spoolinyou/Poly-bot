@@ -52,15 +52,17 @@ def best_rules(rep: dict[str, Any]) -> dict[str, Any]:
 def _rule_sentence(r: dict[str, Any]) -> str:
     be = r["price"] + cfg.SLIPPAGE + cfg.THETA_TIER1 * (r["price"] + cfg.SLIPPAGE) * (1 - r["price"] - cfg.SLIPPAGE)
     return (f"{_rule_name(r)}: {r['n']} calls ({_f(r.get('per_day'), 0)}/day), right {_f(r['right'], 1, True)}% "
-            f"(95% CI {_f(r['right_lo'], 1, True)}–{_f(r['right_hi'], 1, True)}%), paid {_f(r['price'] * 100, 1)}c, "
+            f"(95% CI {_f(r['right_lo'], 1, True)}–{_f(r['right_hi'], 1, True)}%), quoted {_f(r['price'] * 100, 1)}c "
+            f"(+{round(cfg.SLIPPAGE * 100)}c slippage), "
             f"break-even {_f(be * 100, 1)}%, EV {_c(r['ev'])}c per contract (CI {_c(r['ev_lo'])}…{_c(r['ev_hi'])}c) "
-            f"→ {r['verdict'].upper()}{' · UNPROVEN (under 300 calls)' if r['unproven'] else ''}")
+            f"→ {r['verdict'].upper()}"
+            f"{f' · UNPROVEN (under {cfg.GATE_MIN_TRADES} calls)' if r['unproven'] else ''}")
 
 
 def summary(rep: dict[str, Any]) -> list[str]:
     cov = rep.get("coverage", {})
     out = [f"EDGE RESEARCH — {rep.get('generated')}  (backtest on recorded live data; final-slice numbers are "
-           "out of sample; fees Θ=0.095 and 1c slippage included)",
+           f"out of sample; fees Θ={cfg.THETA_TIER1} and {round(cfg.SLIPPAGE * 100)}c slippage included)",
            f"Status: {rep.get('status')}",
            f"Data: {cov.get('markets', 0)} markets over {cov.get('days', 0)} days "
            f"({_ts(cov.get('first_open'))} → {_ts(cov.get('last_close'))} UTC)."]
@@ -70,6 +72,7 @@ def summary(rep: dict[str, Any]) -> list[str]:
     for b in te:
         if b["cp"] in (0.10, 0.50):
             out.append(f"Follow the price, {b['window']} at {round(b['cp'] * 100)}%: right {_f(b['right'], 1, True)}% "
+                       f"(CI {_f(b['right_lo'], 1, True)}–{_f(b['right_hi'], 1, True)}) "
                        f"at {_f(b['price'] * 100, 1)}c, EV {_c(b['ev'])}c (CI {_c(b['ev_lo'])}…{_c(b['ev_hi'])}c), "
                        f"n={b['n']}")
     scr = [r for r in rep["screen"] if r["window"] == "all" and r.get("status") == "ok"]
@@ -81,17 +84,24 @@ def summary(rep: dict[str, Any]) -> list[str]:
     ch = mt.get((comb["chosen"], "all"), {})
     out.append(f"Model chosen walk-forward on the first 70%: {comb['chosen']}. On the final slice its log-loss gain over the "
                f"price-only fit is {_f(ch.get('gain_vs_price'), 1, sign=True)} (×1e-4; CI "
-               f"{_f(ch.get('gain_lo'), 1, sign=True)}…{_f(ch.get('gain_hi'), 1, sign=True)}); accuracy "
-               f"{_f(ch.get('accuracy'), 1, True)}% vs price-only "
-               f"{_f(mt.get(('M0 price only', 'all'), {}).get('accuracy'), 1, True)}%.")
-    lo = ch.get("gain_lo")
+               f"{_f(ch.get('gain_lo'), 1, sign=True)}…{_f(ch.get('gain_hi'), 1, sign=True)}).")
+    lo, hi = ch.get("gain_lo"), ch.get("gain_hi")
     if comb["chosen"] == "M0 price only":
         out.append("→ Nothing clearly improved on the price walk-forward, so the model IS the calibrated price.")
-    elif isinstance(lo, float) and lo > 0:
+    elif not (isinstance(lo, float) and math.isfinite(lo) and isinstance(hi, float) and math.isfinite(hi)):
+        out.append("→ The model could not be compared with the price out of sample (too few independent hours).")
+    elif lo > 0:
         out.append("→ The model beats the price out of sample.")
+    elif hi < 0:
+        out.append("→ The model is WORSE than the price out of sample: the features that passed the screen on "
+                   "older data pointed the wrong way on the newest data.")
     else:
         out.append("→ The model does NOT beat the price out of sample (the interval includes zero): the features "
                    "that passed the screen on older data did not hold up on the newest data.")
+    n_rules = len(rep.get("rules", []))
+    out.append(f"The 'best' rules below are picked from {n_rules} rules by looking at the final slice, so their "
+               "intervals are optimistic: they describe, they are not candidates. Only the profit gate is corrected "
+               "for the number tried.")
     br = best_rules(rep)
     if br["win"]:
         out.append(f"Best rule for win rate (≥{br['win_floor']} calls): " + _rule_sentence(br["win"]))
@@ -117,7 +127,8 @@ def coverage(rep: dict[str, Any]) -> list[str]:
     out = [f"markets listed {notes.get('markets_listed')} · trusted recording {notes.get('markets_trusted')} · "
            f"in dataset {cov.get('markets')} · rows {cov.get('rows')} · days {cov.get('days')}",
            f"clean recording starts {_ts(notes.get('first_clean'))} UTC · database session read-only: "
-           f"{notes.get('db_read_only')} · run took {notes.get('seconds')} s",
+           f"{notes.get('db_read_only')} · run took {notes.get('seconds')} s · peak memory "
+           f"{notes.get('peak_memory_mb')} MB",
            "window | markets | rows with a two-sided quote at 5% | 10% | 25% | 50%"]
     for hz, v in cov.get("by_window", {}).items():
         qd = v["quoted"]
@@ -168,7 +179,8 @@ def rank(rep: dict[str, Any], window: str) -> list[str]:
            "old/new = z in the older 60% / newer 40%; decay = z when the feature is 5/15/60 s old.",
            "# | feature | kind | n | gain ±se | z | FDR | old | new | sign holds | decay 5/15/60 | verdict"]
     for i, r in enumerate(ok, 1):
-        verdict = "ADDS" if r["survives"] else ("unproven" if r["unproven"] else "nothing")
+        verdict = ("ADDS" if r["survives"] else f"same as {r['alias_of']}" if r.get("alias_of") else
+                   "unproven" if r["unproven"] else "nothing")
         kind = next((s["kind"] for s in rep["specs"] if s["name"] == r["feature"]), "")
         out.append(f"{i} | {r['feature']} | {kind} | {r['n']} | {_f(r['gain'], 1, sign=True)} ±{_f(r['gain_se'], 1)} | "
                    f"{_f(r['z'], 1, sign=True)} | {'y' if r['fdr'] else 'n'} | {_f(r['z_old'], 1, sign=True)} | "
@@ -199,19 +211,19 @@ def models(rep: dict[str, Any]) -> list[str]:
     out = [f"rows: {comb.get('n')} · features given to the logistic model: {comb.get('survivors') or 'none'}",
            f"settings chosen on the middle slice: {comb.get('settings')} · model chosen walk-forward: {comb.get('chosen')}",
            f"calibration maps (intercept, slope; 0 and 1 = left alone): {comb.get('calibration')}",
-           "MIDDLE SLICE (used to choose settings) — model | log-loss | Brier | accuracy % | gain vs price ×1e-4 (CI)"]
+           "MIDDLE SLICE (used to choose settings) — model | log-loss | Brier | gain vs price ×1e-4 (CI)"]
     for m in comb.get("valid", []):
-        out.append(f"{m['model']} | {_f(m['logloss'], 4)} | {_f(m['brier'], 4)} | {_f(m['accuracy'], 1, True)} | "
+        out.append(f"{m['model']} | {_f(m['logloss'], 4)} | {_f(m['brier'], 4)} | "
                    f"{_f(m['gain_vs_price'], 1, sign=True)} ({_f(m['gain_lo'], 1, sign=True)}…{_f(m['gain_hi'], 1, sign=True)})")
-    out.append("WALK-FORWARD over the first 70% (used to choose the model) — model | n | log-loss | accuracy % | "
+    out.append("WALK-FORWARD over the first 70% (used to choose the model) — model | n | log-loss | "
                "gain vs price ×1e-4 (CI)")
     for m in comb.get("walk_forward", []):
-        out.append(f"{m['model']} | {m['n']} | {_f(m['logloss'], 4)} | {_f(m['accuracy'], 1, True)} | "
+        out.append(f"{m['model']} | {m['n']} | {_f(m['logloss'], 4)} | "
                    f"{_f(m['gain_vs_price'], 1, sign=True)} ({_f(m['gain_lo'], 1, sign=True)}…{_f(m['gain_hi'], 1, sign=True)})")
-    out.append("FINAL SLICE (read once) — model | window | n | log-loss | Brier | accuracy % | gain vs price ×1e-4 (CI)")
+    out.append("FINAL SLICE — model | window | n | log-loss | Brier | gain vs price ×1e-4 (CI)")
     for m in rep.get("models_test", []):
         out.append(f"{m['model']} | {m['window']} | {m['n']} | {_f(m['logloss'], 4)} | {_f(m['brier'], 4)} | "
-                   f"{_f(m['accuracy'], 1, True)} | {_f(m['gain_vs_price'], 1, sign=True)} "
+                   f"{_f(m['gain_vs_price'], 1, sign=True)} "
                    f"({_f(m['gain_lo'], 1, sign=True)}…{_f(m['gain_hi'], 1, sign=True)})")
     if comb.get("m1_coefs"):
         out.append("logistic coefficients per 1 sd: " + ", ".join(f"{k} {v:+.3f}" for k, v in comb["m1_coefs"].items()))
@@ -233,8 +245,9 @@ def _rule_row(r: dict[str, Any]) -> str:
             f"{' UNPROVEN' if r['unproven'] else ''} | {coins} | {wins}")
 
 
-RULE_HEAD = ("source | rule | calls | /day | right % (CI) | paid c | EV c (CI) | EV Θ=0.0695 | EV filled 1 s later | "
-             "worst losing streak | FDR/deflated Sharpe | verdict | by coin n/right% | by window n/right%/EV c")
+RULE_HEAD = ("source | rule | calls | /day | right % (CI) | quote c | EV c (CI) | EV Θ=0.0695 | EV filled 1 s later | "
+             "worst losing streak | FDR/deflated Sharpe | verdict | by coin n/right% | by window n/right%/EV c "
+             "(the by-coin and by-window cells are raw counts and shares, too small for an interval)")
 
 
 def rules(rep: dict[str, Any]) -> list[str]:
@@ -281,9 +294,10 @@ def section(rep: dict[str, Any], name: str) -> list[str]:
           "rules": rules, "cheap": cheap, "gaps": gaps}.get(name)
     if fn is None:
         return [f"unknown section {name}; one of {', '.join(SECTIONS)}"]
+    stamp = f"[report generated {rep.get('generated')} · code {rep.get('notes', {}).get('cache_version')}]"
     if name not in ("coverage", "gaps", "lag") and rep.get("status") != "ok":
-        return [f"not available: {rep.get('status')}"]
-    return fn(rep)
+        return [stamp, f"not available: {rep.get('status')}"]
+    return [stamp, *fn(rep)]
 
 
 def render(rep: dict[str, Any]) -> str:

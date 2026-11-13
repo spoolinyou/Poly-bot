@@ -120,6 +120,8 @@ def test_the_ledger_marks_the_final_call_wrong_and_says_what_it_flipped_from() -
     final = row["reads"]["final"]
     assert row["result"] == "LOSS" and row["flips"] == 1
     assert final["side"] == "DOWN" and final["right"] is False and final["flipped_from"] == "UP"
+    # the final read is the flip's own moment, not the first call's (that was the other side)
+    assert final["frac"] == 0.6 and row["reads"]["called"]["frac"] == 0.2
     assert row["reads"]["called"]["side"] == "UP" and row["reads"]["called"]["right"] is False   # judged on its own side
     # a call that did not reverse carries no mark
     call2, led2 = MarketCall("m"), CallLedger()
@@ -143,3 +145,13 @@ def test_history_rebuilt_from_old_events_uses_the_new_rule() -> None:
     # no reversal: unchanged
     row = build_history_row(mk, evs[:1], ("UP", {"outcome": "UP", "result": "WIN"}), {"15m"})
     assert row["result"] == "WIN" and "flipped_from" not in row["reads"]["final"]
+
+
+def test_a_reversed_history_call_without_a_rebuildable_final_read_is_still_a_loss() -> None:
+    start = datetime(2026, 11, 8, 12, 0, tzinfo=UTC)
+    mk = SimpleNamespace(slug="m", asset="btc", horizon="15m", window_start=start,
+                         window_end=start + timedelta(minutes=15), fee_coefficient=Decimal("0.0695"))
+    evs = [(start + timedelta(minutes=3), "CALLED", "UP", 0.80, 0.70)]
+    # graded DOWN although no DOWN call event survives (so no final read can be built)
+    row = build_history_row(mk, evs, ("DOWN", {"outcome": "DOWN", "result": "WIN"}), {"15m"})
+    assert row["result"] == "LOSS"

@@ -10,7 +10,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 bash "$J" "$REF" run --days 30 --rebuild > /tmp/edge_run.sh
 bash -n /tmp/edge_run.sh || fail "run script is not valid bash"
 grep -qx "ARGS=(--days 30 --rebuild)" /tmp/edge_run.sh || fail "run options not passed through"
-grep -q "flock -n 9" /tmp/edge_run.sh || fail "run is not locked against a second run"
+grep -q "flock -w 600 8" /tmp/edge_run.sh || fail "code preparation is not locked"
+grep -q 'SRC="$ROOT/${REF:0:12}"' /tmp/edge_run.sh || fail "each commit must get its own code folder"
+grep -q "ticklock_research" /tmp/edge_run.sh || fail "the job must sign in as the read-only role"
+grep -q '"$CUR/infra/docker-compose.edge.yml"' /tmp/edge_run.sh || fail "container definition must come from the deployed checkout"
+if grep -q 'SRC/infra/docker-compose.edge.yml' /tmp/edge_run.sh; then fail "container definition taken from the studied commit"; fi
+if grep -q "POSTGRES_PASSWORD" infra/docker-compose.edge.yml; then fail "the research container must not get the main database password"; fi
+grep -q "fcntl.flock" backend/ticklock/research/edge/pipeline.py || fail "a run must be locked against a second run"
 grep -q -- "--profile edge run --rm --no-deps" /tmp/edge_run.sh || fail "job must run in the throwaway container"
 bash "$J" "$REF" run > /tmp/edge_run0.sh && bash -n /tmp/edge_run0.sh || fail "run without options"
 bash "$J" "$REF" show summary rank_all > /tmp/edge_show.sh
@@ -26,6 +32,7 @@ rejects "$REF" run --days 30 ";id"
 rejects "$REF" run --rm
 rejects "$REF" show
 rejects "$REF" show "summary;id"
+rejects "$REF" show notasection
 rejects "$REF" show '$(id)'
 rejects "${REF}0" run
 rejects "$REF" run "; rm -rf /"

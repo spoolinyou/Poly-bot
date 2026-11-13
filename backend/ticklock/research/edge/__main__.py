@@ -18,7 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="build the dataset (finished days are cached) and the report")
     r.add_argument("--out", default=DEFAULT_OUT)
-    r.add_argument("--days", type=int, default=45)
+    r.add_argument("--days", type=int, default=30)
     r.add_argument("--no-perp", action="store_true", help="don't fetch Kraken perpetual candles")
     r.add_argument("--rebuild", action="store_true", help="ignore cached days")
     s = sub.add_parser("show", help="print one report section")
@@ -29,9 +29,14 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
     if a.cmd == "run":
         from ticklock.research.edge import pipeline
-        rep = pipeline.main_run(a.out, a.days, not a.no_perp, a.rebuild)
+        try:
+            rep = pipeline.main_run(a.out, a.days, not a.no_perp, a.rebuild)
+        except pipeline.AlreadyRunning as exc:
+            print(f"EDGE_RUN_BUSY: {exc}")
+            return 3
         print("\n".join(report.section(rep, "summary")))
-        print("EDGE_RUN_OK")
+        # OK only when the whole analysis ran. Too little data is not a failure, but it is not a result either.
+        print("EDGE_RUN_OK" if rep.get("status") == "ok" else f"EDGE_RUN_INCOMPLETE: {rep.get('status')}")
         return 0
     if a.cmd == "show":
         f = Path(a.out) / "report.json"

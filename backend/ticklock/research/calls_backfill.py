@@ -38,9 +38,11 @@ def build_history_row(market: Any, events: list[tuple[Any, str, str | None, floa
             reads.pop("final")
     flips = sum(1 for _, st, _, _, _ in evs if st == "FLIPPED")
     result = inputs.get("result") or "VOID"
-    # Markets graded before D36 called a reversed call a WIN when the side it ended on won.
+    # Markets graded before D36 called a reversed call a WIN when the side it ended on won. The rule
+    # applies to the market's result whether or not a final read could be rebuilt.
     first = inputs.get("first_side") or (reads.get("called") or reads.get("locked") or {}).get("side")
-    if mark_reversed(reads, first, side, outcome) and result == "WIN":
+    mark_reversed(reads, first, side, outcome)
+    if first and side and first != side and result == "WIN":
         result = "LOSS"
     return {"slug": market.slug, "asset": market.asset, "horizon": market.horizon,
             "window_start": market.window_start, "window_end": market.window_end, "outcome": outcome,
