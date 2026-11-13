@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-FEATURE_VERSION = "3"
+FEATURE_VERSION = "4"
 
 CHECKPOINTS: tuple[float, ...] = (0.05, 0.10, 0.25, 0.50)     # fraction of the window elapsed
 LAGS: tuple[int, ...] = (0, 5, 15, 60)                         # seconds: features as of t − lag (decay test)

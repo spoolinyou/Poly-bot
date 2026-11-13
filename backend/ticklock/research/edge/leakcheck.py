@@ -21,7 +21,7 @@ from ticklock.research.edge.series import AssetData, MarketData
 
 def scramble_asset(a: AssetData, t: int, rng: np.random.Generator) -> AssetData:
     """A copy of `a` in which everything that arrived after second t is garbage."""
-    i = t - a.t0 + 1                                   # first grid index after t
+    i = t - a.t0                                       # the row stamped t is not complete at t
     idx, avail = a.index.copy(), a.index_avail.copy()
     late = ~(avail <= t)
     idx[late] = rng.normal(1.0, 0.5, int(late.sum())) * np.nanmean(a.index)
@@ -32,7 +32,7 @@ def scramble_asset(a: AssetData, t: int, rng: np.random.Generator) -> AssetData:
         sp[:, i:] = rng.random((sp.shape[0], m))
         buy[i:], sell[i:] = rng.gamma(2.0, 50.0, m), rng.gamma(2.0, 50.0, m)
     pc = a.perp_close.copy()
-    lp = a.perp_t + 60 > t
+    lp = a.perp_t + 62 > t
     pc[lp] = rng.normal(1.0, 0.5, int(lp.sum())) * (np.nanmean(a.index) if a.n else 1.0)
     return AssetData(a.asset, a.t0, idx, avail, ex, sp, buy, sell, a.perp_t.copy(), pc)
 

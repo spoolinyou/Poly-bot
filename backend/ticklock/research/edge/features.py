@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from scipy.special import ndtr, ndtri
 
-from ticklock.research.edge.config import AVG_WINDOW_TERM
+from ticklock.research.edge.config import AVG_WINDOW_TERM, HORIZON_S
 from ticklock.research.edge.series import NAN, AssetView, MarketView
 
 _NY = ZoneInfo("America/New_York")
@@ -195,13 +195,21 @@ def sigma_spot_rel(comp: np.ndarray, n: int) -> float:
 
 
 def _aligned_index(av: AssetView) -> np.ndarray:
-    """The index series padded with NaN so its last element is second t, like the spot arrays."""
-    age = int(av.index_age[0]) if av.index_age.shape[0] else 0
-    a = np.concatenate([av.index, np.full(age, NAN)]) if age > 0 else av.index
+    """The index series on the spot arrays' clock: same length, last element stamped t − 1.
+    (Both arrays start at the same second; the index may hold one more tick, stamped t.)"""
     n = av.comp.shape[0]
+    a = av.index
     if a.shape[0] >= n:
-        return a[-n:] if n else a[:0]
-    return np.concatenate([np.full(n - a.shape[0], NAN), a])
+        return a[:n]
+    return np.concatenate([a, np.full(n - a.shape[0], NAN)])
+
+
+def observed_open(av: AssetView, t_open: int) -> float:
+    """A window's open value as we could see it at av.t: the settlement average stamped at second
+    t_open − 1 (the number the venue later stamps as the price to beat), if that tick had arrived."""
+    a = _aligned_index(av)
+    k = a.shape[0] - 1 - ((av.t - 1) - (t_open - 1))
+    return float(a[k]) if 0 <= k < a.shape[0] and math.isfinite(float(a[k])) else NAN
 
 
 def raw_estimate(av: AssetView) -> tuple[float, float]:
@@ -326,7 +334,7 @@ def _spot_flow(av: AssetView, mv: MarketView, out: dict[str, float]) -> None:
             continue
         tb, tsell = float(b[-h:].sum()), float(s[-h:].sum())
         out[f"sp_flow_{h}s"] = (tb - tsell) / (tb + tsell) if tb + tsell > 0 else 0.0
-    since = int(av.t - mv.t_open)
+    since = int(av.t - mv.t_open)                      # rows stamped t_open … t − 1
     if 0 < since <= n:
         tb, tsell = float(b[-since:].sum()), float(s[-since:].sum())
         out["sp_cvd"] = (tb - tsell) / (tb + tsell) if tb + tsell > 0 else 0.0
@@ -504,7 +512,7 @@ def compute(ctx: Ctx) -> dict[str, float]:
     # ---- position in the window
     sig_idx = sigma_index(av, 1800)
     b_hat, a_last = raw_estimate(av)
-    o = mv.price_to_beat
+    o = observed_open(av, mv.t_open)
     sd = sig_idx * math.sqrt(d0 + AVG_WINDOW_TERM) if math.isfinite(sig_idx) else NAN
     pos_z = _div(b_hat - o, sd)
     out["pos_z"], out["pos_z_index"] = pos_z, _div(a_last - o, sd)
@@ -512,7 +520,7 @@ def compute(ctx: Ctx) -> dict[str, float]:
     a_al = _aligned_index(av)
     seg = a_al[-elapsed:] if 0 < elapsed <= a_al.shape[0] else a_al[:0]
     seg = seg[np.isfinite(seg)] - o
-    if seg.shape[0]:
+    if seg.shape[0] and math.isfinite(o):
         sg = np.sign(seg)
         sg = sg[sg != 0]
         out["pos_crossings"] = float((sg[1:] != sg[:-1]).sum()) if sg.shape[0] > 1 else 0.0
@@ -528,12 +536,9 @@ def compute(ctx: Ctx) -> dict[str, float]:
     if ctx.btc is not None and mv.asset != "btc":
         bs30 = sigma_spot_rel(ctx.btc.comp, 1800)
         out["ll_btc_ret_15s"], out["ll_btc_ret_60s"] = _ret_z(ctx.btc.comp, 15, bs30), _ret_z(ctx.btc.comp, 60, bs30)
-        if mv.btc_price_to_beat is not None:
-            bb, _ = raw_estimate(ctx.btc)
-            bsig = sigma_index(ctx.btc, 1800)
-            out["ll_btc_pos_z"] = _div(bb - mv.btc_price_to_beat, bsig * math.sqrt(d0 + AVG_WINDOW_TERM))
-        else:
-            out["ll_btc_pos_z"] = NAN
+        bb, _ = raw_estimate(ctx.btc)
+        bsig = sigma_index(ctx.btc, 1800)
+        out["ll_btc_pos_z"] = _div(bb - observed_open(ctx.btc, mv.t_open), bsig * math.sqrt(d0 + AVG_WINDOW_TERM))
     else:
         out["ll_btc_ret_15s"] = out["ll_btc_ret_60s"] = out["ll_btc_pos_z"] = NAN
 
@@ -595,20 +600,23 @@ def compute(ctx: Ctx) -> dict[str, float]:
         exh = -math.copysign(abs(z60) * max(0.0, 1.0 - vr / vp), z60) if abs(z60) >= 1.0 and vp > 0 else 0.0
     out["cu_exhaustion"] = exh
     gap = NAN
-    if (mv.sib_ts.shape[0] and mv.sib_price_to_beat is not None and t - float(mv.sib_ts[-1]) <= 120
-            and math.isfinite(sd) and sd > 0 and math.isfinite(mid)):
+    sib_open = (observed_open(av, mv.t_close - HORIZON_S[mv.sib_horizon])
+                if mv.sib_horizon in HORIZON_S else NAN)
+    if (mv.sib_ts.shape[0] and math.isfinite(sib_open) and t - float(mv.sib_ts[-1]) <= 120
+            and math.isfinite(sd) and sd > 0 and math.isfinite(mid) and math.isfinite(o)):
         sb, sa = float(mv.sib_bid[-1]), float(mv.sib_ask[-1])
         if 0.0 < sb < sa < 1.0:
             ps = min(max((sb + sa) / 2, 0.01), 0.99)
-            mu = mv.sib_price_to_beat + float(ndtri(ps)) * sd
+            mu = sib_open + float(ndtri(ps)) * sd
             gap = float(ndtr((mu - o) / sd)) - mid
     out["cu_sibling_gap"] = gap
     bnd = (t // 900) * 900
-    lo_s, hi_s = bnd - 30, min(t, bnd + 30)
-    i0, i1 = av.buy.shape[0] - 1 - (t - lo_s), av.buy.shape[0] - 1 - (t - hi_s)
+    lo_s, hi_s = bnd - 30, min(t - 1, bnd + 29)                 # rows stamped lo_s … hi_s (newest visible: t − 1)
+    last = av.buy.shape[0] - 1
+    i0, i1 = last - ((t - 1) - lo_s), last - ((t - 1) - hi_s)
     if i0 >= 0 and i1 >= i0:
-        tb = float(np.nansum(av.buy[i0 + 1:i1 + 1]))
-        tsell = float(np.nansum(av.sell[i0 + 1:i1 + 1]))
+        tb = float(np.nansum(av.buy[i0:i1 + 1]))
+        tsell = float(np.nansum(av.sell[i0:i1 + 1]))
         out["cu_boundary_flow"] = (tb - tsell) / (tb + tsell) if tb + tsell > 0 else 0.0
     else:
         out["cu_boundary_flow"] = NAN

@@ -73,8 +73,11 @@ def test_views_cut_every_series_at_the_decision_second() -> None:
     md, eth, _ = _world()
     t = md.t_open + 75
     av, mv = eth.view(t), md.view(t)
-    assert av.comp.shape[0] == cfg.LOOKBACK_S + 1 and av.comp[-1] == eth.comp[t - T0]
-    # the tick stamped t arrives a fraction of a second into t+1: not visible at t, the one before is
+    # a spot sample is stamped with the second it was taken in, so the row stamped t may hold data
+    # from after t: the newest visible row is the one stamped t − 1
+    assert av.comp.shape[0] == cfg.LOOKBACK_S + 1 and av.comp[-1] == eth.comp[t - T0 - 1]
+    assert av.buy[-1] == eth.buy[t - T0 - 1] and av.ex_mid[0, -1] == eth.ex_mid[0, t - T0 - 1]
+    # the index tick stamped t arrives a fraction of a second into t+1: not visible at t, the one before is
     assert eth.index_avail[t - T0] > t and av.index_age[0] == 1
     assert av.index[-1] == eth.index[t - T0 - 1]
     # a tick stamped earlier that arrived late is hidden too
@@ -82,10 +85,28 @@ def test_views_cut_every_series_at_the_decision_second() -> None:
     late = eth.view(t)
     assert late.index_age[0] == 2 and late.index[-1] == eth.index[t - T0 - 2]
     assert (mv.book_ts <= t).all() and (mv.tr_ts <= t).all() and (mv.sib_ts <= t).all()
-    assert (av.perp_t + 60 <= t).all()
+    assert (av.perp_t + 62 <= t).all()                      # a futures candle counts 2 s after it closes
     # the window that closes after t (appended to `prior` in the fixture) is not a known result yet
     assert len(mv.prior) == 6
     assert len(md.view(md.t_close + 1).prior) == 6 and len(md.view(md.t_close + 2).prior) == 7
+
+
+def test_the_open_value_is_what_we_had_received_not_the_venues_later_stamp() -> None:
+    md, eth, btc = _world()
+    stamp = float(eth.index[md.t_open - T0 - 1])            # the tick the venue stamps as the price to beat
+    assert features.observed_open(eth.view(md.t_open + 30), md.t_open) == stamp
+    assert features.observed_open(eth.view(md.t_open), md.t_open) == stamp          # it arrived ~0.5 s before the open
+    assert math.isnan(features.observed_open(eth.view(md.t_open - 1), md.t_open))   # not yet
+    # the stamped value in the market record plays no part: change it and nothing moves
+    before = dataset.build_rows(md, eth, btc, (0.25,), (0,))[0]
+    md.price_to_beat, md.btc_price_to_beat, md.sib_price_to_beat = 1.0, 2.0, 3.0
+    after = dataset.build_rows(md, eth, btc, (0.25,), (0,))[0]
+    assert all(before[n] == after[n] for n in features.NAMES)
+    # before the window opens there is no open value, so position features are empty, not guessed
+    early = dataset.build_rows(md, eth, btc, (0.05,), (60,))[0]
+    assert early["t"] < md.t_open
+    for n in ("pos_z", "pos_z_index", "pos_crossings", "cu_lag_score", "cu_sibling_gap", "ll_btc_pos_z"):
+        assert math.isnan(early[n]), n
 
 
 def test_order_flow_imbalance_matches_a_hand_example() -> None:
@@ -125,13 +146,14 @@ def test_trade_flow_and_streak_features() -> None:
 def test_distance_feature_has_the_sign_of_the_gap_to_the_price_to_beat() -> None:
     md, eth, _ = _world()
     t = md.t_open + 150
-    f_hi = features.compute(features.Ctx(t, md.view(t), eth.view(t), None))
+    k = md.t_open - T0 - 1                                  # the index tick that is the window's open value
     a_now = float(eth.view(t).index[-1])
-    md.price_to_beat = a_now * 1.01
+    eth.index[k] = a_now * 1.01                             # opened 1% above where the index is now
     f_lo = features.compute(features.Ctx(t, md.view(t), eth.view(t), None))
-    assert f_lo["pos_z_index"] < 0 and f_lo["pos_z"] < 0 and f_lo["pos_z_index"] < f_hi["pos_z_index"]
-    md.price_to_beat = a_now * 0.99
-    assert features.compute(features.Ctx(t, md.view(t), eth.view(t), None))["pos_z_index"] > 0
+    assert f_lo["pos_z_index"] < 0 and f_lo["pos_z"] < 0
+    eth.index[k] = a_now * 0.99
+    f_hi = features.compute(features.Ctx(t, md.view(t), eth.view(t), None))
+    assert f_hi["pos_z_index"] > 0 and f_hi["pos_z"] > 0 and f_hi["pos_z_index"] > f_lo["pos_z_index"]
 
 
 def test_pnl_includes_the_new_fee_tier_and_slippage() -> None:

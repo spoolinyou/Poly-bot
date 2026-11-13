@@ -67,33 +67,37 @@ class AssetData:
         return _ffill(comp, 5)
 
     def view(self, t: int) -> AssetView:
-        """Everything that had arrived by second `t` (at most LOOKBACK_S of it)."""
-        hi = min(self.n, t - self.t0 + 1)                 # spot sample stamped t is in
+        """Everything that had arrived by second `t` (at most LOOKBACK_S of it).
+
+        Spot: the recorder stamps a sample with the second it was taken in, so the row stamped s
+        can hold up to a second of data after s. It only counts once that second is over: at t the
+        newest visible row is the one stamped t − 1. Index: a tick counts from its arrival time."""
+        hi = min(self.n, t - self.t0)                     # spot rows stamped ≤ t − 1
         if hi <= 0:
             return AssetView(self.asset, t, np.zeros(0), np.zeros(0), np.zeros((self.ex_mid.shape[0], 0)),
                              np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0))
         lo = max(0, hi - LOOKBACK_S - 1)
-        # the newest index tick that had been received by t
-        ih = hi
+        # the newest index tick that had been received by t (it may be the one stamped t)
+        ih = min(self.n, hi + 1)
         while ih > lo and not (self.index_avail[ih - 1] <= t):
             ih -= 1
-        # an index value stamped later than a missing one is still usable; only arrival matters
         idx = self.index[lo:ih].copy()
         idx[~(self.index_avail[lo:ih] <= t)] = NAN        # stamped earlier but received after t
-        pk = int(np.searchsorted(self.perp_t, t - 60, side="right"))   # candles fully closed by t
+        pk = int(np.searchsorted(self.perp_t, t - 62, side="right"))   # candles closed ≥ 2 s before t
         return AssetView(self.asset, t, idx, self.comp[lo:hi], self.ex_mid[:, lo:hi], self.spread[lo:hi],
                          self.buy[lo:hi], self.sell[lo:hi], self.perp_t[:pk], self.perp_close[:pk],
-                         np.asarray([hi - ih], dtype=float))
+                         np.asarray([t - (self.t0 + ih - 1)], dtype=float))
 
 
 @dataclass
 class AssetView:
-    """Arrays end at the decision second `t` (index: at the last tick received by then)."""
+    """What had arrived by decision second `t`. Spot arrays end at the row stamped t − 1; the index
+    array ends at the newest tick received by t (stamped t − index_age)."""
 
     asset: str
     t: int
     index: np.ndarray          # … A(last received)
-    comp: np.ndarray           # … composite mid at t
+    comp: np.ndarray           # … composite mid, row stamped t − 1
     ex_mid: np.ndarray
     spread: np.ndarray
     buy: np.ndarray
@@ -150,11 +154,13 @@ class MarketData:
         s = int(np.searchsorted(self.sib_ts, t, side="right"))
         # an earlier window's result is public once its close value has printed (~1 s after its close)
         prior = [o for (tc, o) in self.prior if tc + 2 <= t]
-        return MarketView(self.slug, self.asset, self.horizon, self.t_open, self.t_close, self.price_to_beat, float(t),
+        # The stamped price to beat is deliberately not passed on: a feature reads the open value
+        # from the index ticks that had arrived (features.observed_open), so it cannot use a stamp
+        # that did not exist yet.
+        return MarketView(self.slug, self.asset, self.horizon, self.t_open, self.t_close, float(t),
                           self.book_ts[:k], self.bid_px[:k], self.bid_qty[:k], self.ask_px[:k], self.ask_qty[:k],
                           self.tr_ts[:j], self.tr_px[:j], self.tr_qty[:j], self.tr_sign[:j],
-                          self.sib_horizon, self.sib_price_to_beat, self.sib_ts[:s], self.sib_bid[:s],
-                          self.sib_ask[:s], prior, self.btc_price_to_beat)
+                          self.sib_horizon, self.sib_ts[:s], self.sib_bid[:s], self.sib_ask[:s], prior)
 
 
 @dataclass
@@ -164,7 +170,6 @@ class MarketView:
     horizon: str
     t_open: int
     t_close: int
-    price_to_beat: float
     t: float
     book_ts: np.ndarray
     bid_px: np.ndarray
@@ -176,12 +181,10 @@ class MarketView:
     tr_qty: np.ndarray
     tr_sign: np.ndarray
     sib_horizon: str | None
-    sib_price_to_beat: float | None
     sib_ts: np.ndarray
     sib_bid: np.ndarray
     sib_ask: np.ndarray
     prior: list[int]
-    btc_price_to_beat: float | None
 
     @property
     def window_s(self) -> int:
