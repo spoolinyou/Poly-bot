@@ -172,3 +172,29 @@ All are on the README to-do list.
 ## D23 — Failed sign-ins are committed before refusing
 - The request transaction rolls back on errors; the failure counter and lockout are
   committed first (found by the lockout test — docs/failures.md).
+
+## D24 — Click feedback is global CSS + one listener
+- Every `button`, link, tab, switch, `summary` and `select` gets a pointer cursor, hover
+  lift, press-down and a keyboard focus ring from `index.css`; `lib/clickFx.ts` adds a short
+  pulse ring after a click or Enter/Space. Respects `prefers-reduced-motion`.
+- Alternative: a `<Clickable>` wrapper on each element — rejected, easy to miss new buttons.
+
+## D25 — Live gauges and My board
+- Confidence dial runs 50% → 100% with the CALLED and LOCKED marks; the call-to-lock track
+  is piecewise (0–15% to LEAN, 15–45% to CALLED, 45–100% to LOCKED) and the last leg moves
+  by the weaker of confidence and σ distance, because LOCKED needs both. The Engine now
+  publishes its thresholds with the grid so gauges never drift from the bot's settings.
+- "First call" tick is what this browser saw first (no server history of the first call
+  yet). Alternative: store first-call per market in the Engine — later, if wanted.
+- My board layout is saved per browser (localStorage), not per account. Alternative:
+  a `/api/me/board` endpoint so it follows you across devices — easy follow-up.
+- Detail level follows tile size: ≤3 across and ≤2 down → full, ≤4/≤3 → compact, else mini.
+
+## D26 — Threshold sweep is research only
+- `ticklock.research.sweep` grid-searches `called`, `min_edge`, `max_spread` and the late
+  window fraction on walk-forward development data, picks per strategy the config with the
+  best *lower* 95% bound on pooled return per $ staked (≥30 trades, fees + slippage in),
+  prefers earlier entries on ties, then scores that config once on the untouched holdout.
+- It never changes live or paper config by itself. A winner goes through the normal
+  backtest → paper → live gates (CLAUDE.md).
+- Data is the venue's 1-minute backfill (no depth): lower fidelity than our own recording.

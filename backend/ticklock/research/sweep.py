@@ -20,6 +20,7 @@ import itertools
 import json
 import logging
 import math
+import random
 import statistics
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -78,30 +79,38 @@ def specs_for(cfg: Config) -> list[StrategySpec]:
     return out
 
 
-def mean_ci(xs: list[float], z: float = 1.96) -> tuple[float, float, float]:
-    """Mean and normal-approximation 95% CI of per-trade returns."""
-    n = len(xs)
-    if n == 0:
+def pooled_ci(pnls: list[float], costs: list[float], reps: int = 1000, seed: int = 7) -> tuple[float, float, float]:
+    """Return per $ staked (Σpnl / Σcost) with a bootstrap 95% CI over trades."""
+    n = len(pnls)
+    if n == 0 or sum(costs) <= 0:
         return 0.0, -math.inf, math.inf
-    m = statistics.fmean(xs)
+    point = sum(pnls) / sum(costs)
     if n < 2:
-        return m, -math.inf, math.inf
-    se = statistics.stdev(xs) / math.sqrt(n)
-    return m, m - z * se, m + z * se
+        return point, -math.inf, math.inf
+    rng = random.Random(seed)
+    boots = []
+    for _ in range(reps):
+        idx = [rng.randrange(n) for _ in range(n)]
+        c = sum(costs[i] for i in idx)
+        boots.append(sum(pnls[i] for i in idx) / c if c > 0 else 0.0)
+    boots.sort()
+    return point, boots[int(0.025 * reps)], boots[int(0.975 * reps) - 1]
 
 
 def summarize(trades: list[SimTrade], stake: Decimal = backtest.STAKE) -> dict[str, Any]:
-    rets = [float(t.pnl) / float(t.price * t.contracts + t.fee) for t in trades if t.price * t.contracts + t.fee > 0]
+    pnls = [float(t.pnl) for t in trades]
+    costs = [float(t.price * t.contracts + t.fee) for t in trades]
     wins = sum(1 for t in trades if t.win)
-    m, lo, hi = mean_ci(rets)
+    m, lo, hi = pooled_ci(pnls, costs)
     lead = [t.lead_s for t in trades if hasattr(t, "lead_s")]
     return {
         "n": len(trades), "wins": wins, "win_rate": wins / len(trades) if trades else None,
         "win_ci95": list(wilson(wins, len(trades))),
         "return_per_dollar": m, "return_ci95": [lo, hi],
-        "pnl_usd": float(sum(t.pnl for t in trades)), "fees_usd": float(sum(t.fee for t in trades)),
+        "pnl_usd": sum(pnls), "staked_usd": sum(costs), "fees_usd": float(sum(t.fee for t in trades)),
         "slippage_usd": float(sum(t.slippage for t in trades)),
         "avg_entry_price": statistics.fmean(float(t.price) for t in trades) if trades else None,
+        "cheap_entries_lt_10c": sum(1 for t in trades if t.price < Decimal("0.10")),
         "median_seconds_before_close": statistics.median(lead) if lead else None,
         "stake_usd": float(stake), "fees_and_slippage_included": True,
     }
