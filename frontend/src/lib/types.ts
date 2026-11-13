@@ -32,6 +32,9 @@ export type GridRow = {
   call_label?: string;
   /** Why trading is blocked right now, when it is. The call above still stands and is graded. */
   blocked?: string | null;
+  /** How the previous window of the same coin and length ended (null result = still settling). */
+  previous?: { slug: string; window_end_ms: number; side: "UP" | "DOWN" | null; call: string;
+    result: "WIN" | "LOSS" | "VOID" | null; outcome: "UP" | "DOWN" | null; reversed: boolean } | null;
 };
 
 /** One read of the call ledger: side, confidence, and when in the window (0–1). */
@@ -82,6 +85,12 @@ export type SignalMsg = {
   asset: string;
   horizon: string;
   reason: string;
+  /** ms when the Engine announced it */
+  at?: number;
+  /** for state RESOLVED: how the call was graded */
+  result?: "WIN" | "LOSS" | "VOID";
+  outcome?: string | null;
+  reversed?: boolean;
 };
 
 export type Stats = {

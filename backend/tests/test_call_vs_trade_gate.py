@@ -213,7 +213,8 @@ async def test_a_call_is_announced_once_not_each_time_a_filter_toggles(monkeypat
 
     class Bus:
         async def publish(self, channel: str, payload: Any, key: str = "", ttl_s: int = 0) -> None:
-            published.append(payload)
+            if channel == "signal":                                     # (the kept "signals" list is separate)
+                published.append(payload)
 
     async def emit(kind: str, level: str, title: str, **kw: Any) -> None:
         emitted.append(title)

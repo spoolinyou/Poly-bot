@@ -31,6 +31,7 @@ from ticklock.engine.live import (
     KEY_FEEDS,
     KEY_GRID,
     KEY_MARKET,
+    KEY_SIGNALS,
     LiveBus,
 )
 from ticklock.engine.recorder import Recorder
@@ -81,6 +82,9 @@ from ticklock.venue.rules import RuleSpec, RuleStatus, parse_rules
 
 log = logging.getLogger("ticklock.engine")
 
+MARKET_OPEN = "MARKET_STATUS_OPEN"
+UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
+
 
 def trace_for(slug: str) -> str:
     return hashlib.sha256(slug.encode()).hexdigest()[:16]
@@ -108,6 +112,8 @@ class MarketCtx:
     recent_trades: deque[Trade] = field(default_factory=lambda: deque(maxlen=40))
     trade_times: deque[int] = field(default_factory=lambda: deque(maxlen=400))
     graded: bool = False
+    result: str | None = None         # WIN | LOSS | VOID once graded (shown as the slot's "last" call)
+    status_checked_ms: int = 0        # last direct status check while a pre-listed window opens
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
     ledger: CallLedger = field(default_factory=CallLedger)
@@ -214,6 +220,7 @@ class Engine:
         self._lag_window_max_ms = 0.0     # worst lag since the last feed-health sample
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
+        self.recent_signals: deque[dict[str, Any]] = deque(maxlen=40)   # the dashboard's signal feed
         self._feed_alerted: dict[str, str] = {}
         self._tasks: list[asyncio.Task[Any]] = []
         self._stop = asyncio.Event()
@@ -233,6 +240,7 @@ class Engine:
         coros = [self.index_feed.run(), self.venue_feed.run(), self.spot.run(), self.recorder.run(),
                  self._loop(self._tick, self.TICK_MS / 1000), self._loop(self._publish, 0.5),
                  self._loop(self._discover, 20.0), self._loop(self._heartbeat, 1.0),
+                 self._loop(self._refresh_opening, 1.0),
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
                  self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands()]
@@ -454,6 +462,15 @@ class Engine:
             log.warning("discovery failed: %s", exc)
             return
         self.discovery_ok_ms = now_ms()
+        # The next windows too, a few minutes before they open (D37): the call starts at the open
+        # instead of whenever the next poll happens to see the market. They stay untradeable until
+        # the venue reports them open (_maybe_trade).
+        try:
+            open_slugs = {mk.slug for mk in found}
+            found += [mk for mk in await self.client.list_upcoming_updown(now_ms(), UPCOMING_AHEAD_S)
+                      if mk.slug not in open_slugs]
+        except VenueError as exc:
+            log.warning("upcoming-window discovery failed: %s", exc)
         record = set(self.runtime.record_windows)
         coins = self.runtime.coins
         active: list[str] = []
@@ -475,6 +492,8 @@ class Engine:
                                           fix="Compare the new text with venue/rules.py; update the template "
                                               "only after reading the market's rules in full.")
                 else:
+                    # (the upcoming list only holds windows that have not started, so it can never
+                    # overwrite a window the open-check has already seen open)
                     ctx.market, ctx.spec = mk, spec
                 await upsert_market(s, mk, spec)
                 active.append(mk.slug)
@@ -483,6 +502,25 @@ class Engine:
             self.index_feed.set_assets(assets)
         self.venue_feed.set_markets(active)
         await self._settle_closed()
+
+    async def _refresh_opening(self) -> None:
+        """A pre-listed window that has opened is checked directly (≈ every 2 s) until the venue
+        reports it open, instead of waiting up to 20 s for the next discovery poll."""
+        at = now_ms()
+        due = [c for c in list(self.markets.values())
+               if not c.graded and c.market.status != MARKET_OPEN
+               and c.market.window_start_ms - 3000 <= at < c.market.window_end_ms and at - c.status_checked_ms >= 2000]
+        for ctx in due[:8]:
+            ctx.status_checked_ms = at
+            try:
+                mk = await self.client.get_market(ctx.slug)
+            except VenueError as exc:
+                log.debug("status check %s failed: %s", ctx.slug, exc)
+                continue
+            if mk is not None:
+                ctx.market = mk
+                if mk.status == MARKET_OPEN:
+                    log.info("%s open (%.1f s after its window started)", ctx.slug, (at - mk.window_start_ms) / 1000)
 
     async def _settle_closed(self) -> None:
         """Pick up official settlements for markets we tracked, then grade calls and close trades."""
@@ -512,6 +550,7 @@ class Engine:
         final_state = ctx.call.call_state.value        # the call, also when trading was blocked at the end
         final_conf = ctx.signal.confidence if ctx.signal is not None else None
         side, result = resolve(ctx.call, outcome, now_ms())
+        ctx.result = result
         # Self-check of the settlement convention against our own index recording.
         mk = ctx.market
         conv = "n/a"
@@ -540,6 +579,10 @@ class Engine:
                                        window_start=from_ms(mk.window_start_ms), window_end=from_ms(mk.window_end_ms),
                                        source="live", traded_window=mk.horizon in self.runtime.windows, **row))
         if side and mk.horizon in self.runtime.windows:
+            await self._feed_signal({"slug": mk.slug, "state": State.RESOLVED.value, "label": LABELS[State.RESOLVED],
+                                     "side": side, "confidence": None, "asset": mk.asset, "horizon": mk.horizon,
+                                     "reason": f"outcome {outcome or 'void'}", "blocked": None, "result": result,
+                                     "outcome": outcome, "reversed": ctx.call.reversed_call})
             await events.emit("SIGNAL", "INFO", f"{mk.slug}: call {side} → {result}", actor="bot",
                               reason=(f"The call reversed from {ctx.call.first_side} to {side} and never came back: "
                                       "graded a loss whatever the outcome."
@@ -732,17 +775,23 @@ class Engine:
             was, ctx.announced = ctx.announced, (call, sig.side)   # survives HALT blips and filter toggles
         else:
             was = ctx.announced
-        if (call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and (call, sig.side) != was
-                and ctx.market.horizon in self.runtime.windows):
+        in_bot = ctx.market.horizon in self.runtime.windows
+        why = f"{sig.call_reason} (trading paused: {sig.reason})" if sig.blocked else sig.reason
+        if call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and (call, sig.side) != was and in_bot:
             paused = " — trading paused" if sig.blocked else ""
-            why = f"{sig.call_reason} (trading paused: {sig.reason})" if sig.blocked else sig.reason
             await events.emit("SIGNAL", "INFO", f"{ctx.slug}: {LABELS[call]} {sig.side or ''} "
                               f"({(sig.confidence or 0):.1%}){paused}", actor="bot", reason=why,
                               trace_id=trace_for(ctx.slug), data={"edge": sig.edge, "blocked": sig.blocked})
-            await self.bus.publish("signal", {"slug": ctx.slug, "state": call.value, "label": LABELS[call],
-                                              "side": sig.side, "confidence": sig.confidence,
-                                              "asset": ctx.market.asset, "horizon": ctx.market.horizon,
-                                              "reason": why, "blocked": sig.blocked})
+        # The dashboard's feed also gets each market's calls as they are made (first CALLED, a side
+        # change), so a new window's call rolls in by itself (D37).
+        feed = call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) or (
+            call in (State.CALLED, State.NO_TRADE_NO_EDGE) and (was is None or was[0] not in CALL_STATES
+                                                              or was[1] != sig.side))
+        if feed and (call, sig.side) != was and in_bot:
+            await self._feed_signal({"slug": ctx.slug, "state": call.value, "label": LABELS[call],
+                                     "side": sig.side, "confidence": sig.confidence,
+                                     "asset": ctx.market.asset, "horizon": ctx.market.horizon,
+                                     "reason": why, "blocked": sig.blocked})
         if sig.state == State.HALTED and self.last_halt_logged.get(ctx.slug) != sig.reason \
                 and now_ms() - self.started_ms > 30_000:
             self.last_halt_logged[ctx.slug] = sig.reason
@@ -806,6 +855,8 @@ class Engine:
     async def _maybe_trade(self, ctx: MarketCtx, sig: Signal, at: int) -> None:
         if not may_enter(sig) or sig.side is None or ctx.book is None or ctx.fv is None:
             return
+        if ctx.market.status != MARKET_OPEN:
+            return                        # pre-listed window the venue has not opened yet (D37)
         th = self.runtime.thresholds
         mk = ctx.market
         theta = mk.fee_coefficient or DEFAULT_TAKER_THETA
@@ -1106,10 +1157,45 @@ class Engine:
             "early_read": _brief_read(ctx.ledger.reads.get("cp25") or ctx.ledger.reads.get("cp10"), "early"),
         }
 
+    async def _feed_signal(self, item: dict[str, Any]) -> None:
+        """One entry of the dashboard's signal feed: pushed live and kept (newest 40) for a page load."""
+        item = {**item, "at": now_ms()}
+        self.recent_signals.appendleft(item)
+        await self.bus.publish("signal", item)
+        await self.bus.publish("signals", list(self.recent_signals), key=KEY_SIGNALS, ttl_s=6 * 3600)
+
+    def _slot_rows(self, at: int) -> list[dict[str, Any]]:
+        """One row per coin and window length (D37). It shows the window that is open now; between
+        windows the next one ("opens in …"), or the one that just ended while its successor is not
+        known yet. `previous` is how the last finished window of the slot ended."""
+        slots: dict[tuple[str, str], list[MarketCtx]] = defaultdict(list)
+        for c in list(self.markets.values()):
+            slots[(c.market.asset, c.market.horizon)].append(c)
+        rows = []
+        for group in slots.values():
+            group.sort(key=lambda c: c.market.window_start_ms)
+            cur = next((c for c in group if c.market.window_start_ms <= at < c.market.window_end_ms), None)
+            if cur is None:
+                cur = next((c for c in group if c.market.window_start_ms > at), None)
+            if cur is None:
+                cur = next((c for c in reversed(group)
+                            if c.market.window_end_ms <= at < c.market.window_end_ms + 60_000), None)
+            if cur is None:
+                continue
+            row = self._market_row(cur, at)
+            prev = next((c for c in reversed(group)
+                         if c is not cur and c.market.window_end_ms <= min(at, cur.market.window_start_ms)), None)
+            row["previous"] = None if prev is None else {
+                "slug": prev.slug, "window_end_ms": prev.market.window_end_ms,
+                "side": prev.call.side if prev.graded else (prev.call.locked_side or prev.call.called_side),
+                "call": prev.call.call_state.value, "result": prev.result if prev.graded else None,
+                "outcome": prev.market.outcome() if prev.graded else None, "reversed": prev.call.reversed_call}
+            rows.append(row)
+        return rows
+
     async def _publish(self) -> None:
         at = now_ms()
-        rows = [self._market_row(c, at) for c in list(self.markets.values())
-                if not c.graded and c.market.window_start_ms - 120_000 <= at <= c.market.window_end_ms + 5000]
+        rows = self._slot_rows(at)
         rows.sort(key=lambda r: (r["asset"] != "btc", r["asset"], r["window_end_ms"] - r["window_start_ms"]))
         await self.bus.publish("grid", {"ts": at, "markets": rows}, key=KEY_GRID)
         # Snapshot: discovery can add markets while this loop awaits the bus.

@@ -100,3 +100,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 15. Reversed calls are losses (D36)
 - [x] Grading rule, ledger final read, history rebuild, migration 0007 (reversible), dashboard wording, tests
 - [ ] Deployed and verified on the live server (backend + frontend), ledger counts before/after recorded
+
+## 16. Live view rolls into the next window (D37)
+- [x] Engine pre-lists the next windows, checks them at the open, never trades before the venue says open
+- [x] Grid: one card per coin and window length with the last window's result; signal feed keeps 40 entries
+- [ ] Deployed and verified on the live server (cards roll over at a boundary; 5% checkpoint coverage rises)

@@ -132,3 +132,14 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Applies while trading is paused; the ledger's final read is wrong and says what it flipped from; history rebuilt from old events uses the rule | `test_the_rule_applies_while_trading_is_paused`, `test_the_ledger_marks_the_final_call_wrong_and_says_what_it_flipped_from`, `test_history_rebuilt_from_old_events_uses_the_new_rule` | Unit |
 | Migration 0007 regrades past rows, labels them, leaves every other row untouched, is safe to run twice and restores exactly on downgrade | `tests/api/test_migration_0007.py` | API (Postgres) |
 | The dashboard says "wrong (flipped)" with the reason | `frontend/tests/result.test.ts` | Unit |
+
+## Live view rollover (D37)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| One card per coin and window length; it switches to the next window at the open; between windows it shows the next one; if the next is unknown the ended one stays a minute; it says how the last window ended | `tests/test_rollover.py::test_one_card_per_slot_switches_at_the_open_and_says_how_the_last_window_ended`, `test_each_coin_and_window_length_has_its_own_card` | Unit |
+| Windows opening within 3 min are loaded before they open, their books stream, an hour-away window is not | `test_discovery_loads_the_next_windows_before_they_open` | Unit |
+| A window the venue has not opened is never traded; once open it is | `test_a_window_the_venue_has_not_opened_is_never_traded` | Unit |
+| An opened window is checked directly until the venue says open, then no more | `test_an_opened_window_is_checked_directly_until_the_venue_says_open` | Unit |
+| The signal feed keeps its newest 40 entries for a page load | `test_the_signal_feed_keeps_its_newest_entries_for_a_page_load`; `GET /api/live/signals` | Unit |
+| The card's last-window line: right / wrong (flipped) / settling / no call | `frontend/tests/lastwindow.test.tsx` | Unit |

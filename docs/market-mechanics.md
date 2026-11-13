@@ -133,3 +133,12 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
   (US-listed futures; not used yet).
 - Hyperliquid, Deribit, OKX, dYdX public endpoints answered too, but their terms restrict US persons
   or the venue is offshore: not used (same policy as section 7).
+
+## Upcoming windows (checked 2026-11-13, live)
+- The venue lists Up/Down windows hours ahead (about a day of 5m/15m/1h windows) with
+  `status: MARKET_STATUS_CLOSED`, `ep3Status: CLOSED`, `closed: true` and no `priceToBeat`, until the
+  window opens. They are returned by `GET /v1/markets?categories=crypto&closed=true&endDateMin=…&endDateMax=…`
+  (`endDate` is 30 min after the window ends) and by `GET /v1/market/slug/{slug}`. ✅ live
+- At the open the market is listed by `closed=false` with `MARKET_STATUS_OPEN` (observed 12.5 s after
+  a 07:15 open, with `priceToBeat` already stamped). How many seconds after the start the status
+  flips is not measured precisely; the Engine checks every ~2 s and trades only once it reads OPEN.

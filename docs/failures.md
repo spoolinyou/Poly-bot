@@ -319,3 +319,18 @@ ROOT CAUSE:     both jobs read the large signal_events / book_snapshots tables a
                 server; neither knew about the other.
 FIX:            both buttons share one GitHub concurrency group (`server-research`), so they queue.
 GENERALIZES TO: heavy read jobs on a single small server need one queue, not just their own limits.
+
+## 2026-11-13 — The live card vanished at every close and came back 20–45 s into the next window
+TRIED:          owner watched the live grid across window boundaries.
+OBSERVED:       a card disappeared ~5 s after its window closed; the next window's card and call
+                appeared 20–45 s after it opened. Edge research: 604 of 3,346 five-minute markets had
+                any quote recorded at 5% of the window.
+ROOT CAUSE:     discovery read only the venue's open-markets list every 20 s, and the venue opens a
+                window at its start, so a new window was unknown until the next poll; the grid listed
+                markets, not coin-and-window slots, so nothing filled the gap.
+FIX:            the Engine pre-lists windows opening in the next 3 min (the venue lists them hours
+                ahead as CLOSED), checks each directly at its open, and never trades one before the
+                venue says open; the grid has one card per slot that rolls over (D37). Tests
+                `tests/test_rollover.py`, `frontend/tests/lastwindow.test.tsx`.
+GENERALIZES TO: a poll interval is a latency floor — when the next item's time is known in advance,
+                fetch it in advance and gate the action on the live status instead.

@@ -476,3 +476,23 @@ in `docs/edge-research-results.md` §8 as known limits.
 - **Known, not changed:** the walk-forward model choice reuses settings picked on the middle slice
   (so it leans optimistic; the final slice still judges); a quiet book's last snapshot is treated as
   current; earlier results count as known 2 s after their window closes.
+
+## D37 — The live view rolls into the next window without a gap (2026-11-13, owner's request)
+
+Owner: "the live signal disappears after each market closes and doesn't reappear until 20–45 seconds
+into the next market; the next call should roll into the screen automatically". Cause: the Engine
+only learned about a window from the open-markets list, polled every 20 s, and the grid dropped a
+card 5 s after its close. Edge research shows the cost too: only 604 of 3,346 five-minute markets had
+a quote at 5% of the window.
+
+- **Chosen (owner picked the options):** the Engine also lists the windows that open in the next
+  3 minutes (the venue lists them hours ahead as `MARKET_STATUS_CLOSED`; live check 2026-11-13) and
+  starts their books and calls at the open. A pre-listed window is checked directly every ~2 s once
+  its start passes until the venue reports it open, and **nothing is traded until the venue says
+  open**. The grid shows one card per coin and window length that switches to the new window at the
+  open, with a line saying how the last window ended ("▲ UP · right", "settling…"). The signal-changes
+  feed now also shows each new call and each result, and the Engine keeps its newest 40 entries so
+  the feed is full after a reload.
+- Alternatives offered: hold the last call until the new window has a read; show an "up next" card a
+  minute early. Not chosen.
+- Not changed: the single-market page (its URL is one market; owner did not pick it).
