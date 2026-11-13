@@ -30,8 +30,10 @@ on:
 permissions:
   contents: read
 
+# One heavy read job on the server at a time: this button and the Research snapshot share a queue.
+# Run together on 2026-11-13, a snapshot query hit its 240 s statement timeout (docs/failures.md).
 concurrency:
-  group: edge-research
+  group: server-research
   cancel-in-progress: false
 
 jobs:

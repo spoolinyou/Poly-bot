@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# One heavy read job on the server at a time: this button and Edge research share a queue.
+concurrency:
+  group: server-research
+  cancel-in-progress: false
+
 jobs:
   report:
     name: Read the call ledger
