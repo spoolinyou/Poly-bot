@@ -44,7 +44,10 @@ def prepare(df: pd.DataFrame) -> pd.DataFrame:
     d = d.sort_values(["t_close", "slug", "cp"]).reset_index(drop=True)
     d["has_quote"] = np.isfinite(d["mid"].to_numpy(float))
     d["split"] = assign_split(d["t_close"].to_numpy(), cfg.TRAIN_FRAC, cfg.VALID_FRAC, cfg.SPLIT_GAP_S)
-    d["cluster"] = d["t_close"] // 900
+    # Rows in one clock hour are treated as moving together: the four coins, the checkpoints of a
+    # market, and the 5- and 15-minute windows inside the same hour, which share slow inputs such
+    # as a 50-minute moving average. Quarter-hour groups made those inputs look far too certain.
+    d["cluster"] = (d["t_close"] - 1) // 3600
     d["L"] = logit(d["mid"].fillna(0.5).to_numpy(float))
     d.loc[~d["has_quote"], "L"] = np.nan
     d["fav"] = np.where(d["mid"] >= 0.5, 1.0, -1.0)
@@ -377,25 +380,22 @@ def combine(d: pd.DataFrame, survivors: list[str]) -> dict[str, Any]:
     leaves_best, rounds_best = best_g[1], best_g[2]
     settings["M2 leaves"], settings["M2 rounds"] = leaves_best, rounds_best
 
-    # ---- which model: more complexity only if the middle slice improves by more than its standard error
     p_va = _fit_predict(tr, va, survivors, c_best, leaves_best, rounds_best)
     g_va = va["cluster"].to_numpy()
-    chosen = M0
     table = []
     for name, pv in p_va.items():
         gain, lo, hi, _, _ = cluster_mean(logloss(p_va[M0], yva) - logloss(pv, yva), g_va)
         table.append({"model": name, **_metrics(pv, yva), "gain_vs_price": gain * 1e4,
                       "gain_lo": lo * 1e4, "gain_hi": hi * 1e4})
-        cg, _, _, cse, _ = cluster_mean(logloss(p_va[chosen], yva) - logloss(pv, yva), g_va)
-        if name != chosen and math.isfinite(cse) and cg > cse > 0:
-            chosen = name
-    out.update({"valid": table, "chosen": chosen, "settings": settings})
+    out.update({"valid": table, "settings": settings})
 
-    # ---- calibration from walk-forward predictions over train + valid (never the final slice)
+    # ---- walk-forward predictions over train + valid (never the final slice): fit on everything
+    #      before a block, predict the block. Used to choose the model and to calibrate it.
     tc = dev["t_close"].to_numpy()
     cuts = _time_blocks(tc, 5)
     oof: dict[str, list[np.ndarray]] = {}
     oof_y: list[np.ndarray] = []
+    oof_g: list[np.ndarray] = []
     for i in range(len(cuts)):
         hi_t = cuts[i + 1] if i + 1 < len(cuts) else tc.max() + 1
         m_fit, m_pred = tc < cuts[i], (tc >= cuts[i] + cfg.SPLIT_GAP_S) & (tc < hi_t)
@@ -405,6 +405,24 @@ def combine(d: pd.DataFrame, survivors: list[str]) -> dict[str, Any]:
         for k, v in pr.items():
             oof.setdefault(k, []).append(v)
         oof_y.append(dev[m_pred]["y_up"].to_numpy(float))
+        oof_g.append(dev[m_pred]["cluster"].to_numpy())
+
+    # ---- which model: more complexity only if its walk-forward improvement is clearly above zero
+    #      (95% interval, hourly clusters). Otherwise the answer is "the price".
+    chosen = M0
+    wf = []
+    if oof_y:
+        y_o, g_o = np.concatenate(oof_y), np.concatenate(oof_g)
+        p_o = {k: np.concatenate(v) for k, v in oof.items()}
+        for name, pv in p_o.items():
+            gain, lo, hi, _, _ = cluster_mean(logloss(p_o[M0], y_o) - logloss(pv, y_o), g_o)
+            wf.append({"model": name, **_metrics(pv, y_o), "gain_vs_price": gain * 1e4, "gain_lo": lo * 1e4,
+                       "gain_hi": hi * 1e4, "n": len(y_o)})
+            _, c_lo, _, _, _ = cluster_mean(logloss(p_o[chosen], y_o) - logloss(pv, y_o), g_o)
+            if name != chosen and math.isfinite(c_lo) and c_lo > 0:
+                chosen = name
+    out["walk_forward"] = wf
+    out["chosen"] = chosen
     platt = ({k: _platt(np.concatenate(v), np.concatenate(oof_y)) for k, v in oof.items()} if oof_y else {})
     out["calibration"] = {k: [round(float(v[0]), 3), round(float(1 + v[1]), 3)] for k, v in platt.items()}
 

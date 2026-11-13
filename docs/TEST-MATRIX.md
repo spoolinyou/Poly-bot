@@ -121,3 +121,14 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | The nightly re-run reports ok / failed / timeout and never raises | `test_the_nightly_rerun_reports_ok_failure_and_timeout_without_raising` | Unit |
 | The button's arguments are a fixed list (a request file can't inject a command) | `infra/scripts/edge_job.sh` rejects unknown options and non-commit refs; `infra/tests/edge_job_test.sh` | CI |
 | A missing fee coefficient is charged at the highest tier | `test_call_ledger.py` (history row without a coefficient) | Unit |
+
+## Reversed calls (D36)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| One flip that sticks is a loss, whichever side wins; three flips ending reversed too | `test_reversed_call.py::test_one_flip_that_sticks_is_a_loss_even_when_the_new_side_wins`, `…_when_the_first_side_wins_too`, `test_three_flips_end_reversed_and_are_a_loss` | Unit |
+| A flip that flips back, and a call that never flips, are graded on their side as before; no call stays no call | `test_a_flip_that_flips_back_is_graded_on_its_side`, `test_a_call_that_never_flips_is_graded_as_before` | Unit |
+| CALLED on one side then LOCKED on the other (no FLIPPED shown) is a reversal; a first call that is a lock is not | `test_a_lock_on_the_other_side_without_a_flipped_state_is_a_reversal_too`, `test_a_first_call_that_is_a_lock_stays_a_win` | Unit |
+| Applies while trading is paused; the ledger's final read is wrong and says what it flipped from; history rebuilt from old events uses the rule | `test_the_rule_applies_while_trading_is_paused`, `test_the_ledger_marks_the_final_call_wrong_and_says_what_it_flipped_from`, `test_history_rebuilt_from_old_events_uses_the_new_rule` | Unit |
+| Migration 0007 regrades past rows, labels them, leaves every other row untouched, is safe to run twice and restores exactly on downgrade | `tests/api/test_migration_0007.py` | API (Postgres) |
+| The dashboard says "wrong (flipped)" with the reason | `frontend/tests/result.test.ts` | Unit |

@@ -2,7 +2,8 @@
 
 Priority: HALTED (system problem) → NO-TRADE: RISK → WATCHING → model states.
 LOCKED is sticky: once locked the call stands until resolution (it can only become
-LOCKED · AT RISK if live confidence drops). A CALLED side that reverses → FLIPPED.
+LOCKED · AT RISK if live confidence drops). A CALLED side that reverses → FLIPPED; a call that ends
+reversed is graded a loss (D36).
 Every change is returned with the inputs that caused it so it can be logged.
 
 The call and the trade gate are separate (DECISIONS D29). A risk filter (wide spread, chop,
@@ -121,6 +122,8 @@ class MarketCall:
     side: str | None = None
     locked_side: str | None = None
     called_side: str | None = None
+    first_side: str | None = None          # the side of the first call (CALLED, NO EDGE or LOCKED); never changes
+    reversed_call: bool = False            # set at grading: the call ended on the other side (DECISIONS D36)
     call_state: State = State.WATCHING     # like state, but the model's call while trading is blocked
     history: list[tuple[int, str, str | None]] = field(default_factory=list)   # (ms, state, side)
 
@@ -212,6 +215,8 @@ def apply(call: MarketCall, sig: Signal, now_ms: int) -> bool:
     if eff in (State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED) and sig.side:
         changed = changed or call.called_side != sig.side
         call.called_side = sig.side
+    if call.first_side is None:
+        call.first_side = call.called_side or call.locked_side
     call.state, call.side = sig.state, sig.side
     if eff not in (State.HALTED, State.WATCHING):
         call.call_state = eff           # a halt or a data gap does not erase what the call was
@@ -221,12 +226,19 @@ def apply(call: MarketCall, sig: Signal, now_ms: int) -> bool:
 
 
 def resolve(call: MarketCall, outcome: str | None, now_ms: int) -> tuple[str | None, str]:
-    """Grade the final call: (side graded, WIN/LOSS/VOID)."""
+    """Grade the final call: (side graded, WIN/LOSS/VOID).
+
+    A call that reversed and never came back is a LOSS, even when the side it ended on won
+    (DECISIONS D36): the first call was wrong, and switching to the winner later does not make it
+    right. A call that flipped and flipped back is graded on its side as before."""
     graded_side = call.locked_side or call.called_side
+    call.reversed_call = bool(graded_side and call.first_side and graded_side != call.first_side)
     if outcome is None:
         result = "VOID"
     elif graded_side is None:
         result = "VOID"          # no call was made
+    elif call.reversed_call:
+        result = "LOSS"
     else:
         result = "WIN" if graded_side == outcome else "LOSS"
     call.state, call.side = State.RESOLVED, graded_side

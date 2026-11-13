@@ -91,7 +91,7 @@ function Snapshot({ slug }: { slug: string }) {
             </table>
           </div>
         )}
-        <p className="mt-1 text-[11px] text-muted">{callLabel("LOCKED")} is the final call; otherwise the last CALLED side is graded. "Per $1 contract" is what one contract bought at that price would have made or lost at settlement, before the fee (about 1–2¢) and slippage. A right call is not a profitable one: compare the price paid with how often that kind of call is right on the Calls page.</p>
+        <p className="mt-1 text-[11px] text-muted">{callLabel("LOCKED")} is the final call; otherwise the last CALLED side is graded. A call that reversed and never came back counts as wrong for the market, even when the side it ended on won. "Per $1 contract" is what one contract bought at that price would have made or lost at settlement, before the fee (about 1–2¢) and slippage. A right call is not a profitable one: compare the price paid with how often that kind of call is right on the Calls page.</p>
       </div>
     </div>
   );

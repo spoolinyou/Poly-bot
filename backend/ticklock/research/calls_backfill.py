@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from ticklock.db import models as m
 from ticklock.db.session import session_scope
-from ticklock.signals.ledger import history_reads
+from ticklock.signals.ledger import history_reads, mark_reversed
 from ticklock.store import current_settings
 from ticklock.venue.fees import DEFAULT_TAKER_THETA
 
@@ -37,9 +37,14 @@ def build_history_row(market: Any, events: list[tuple[Any, str, str | None, floa
         if reads["final"]["conf"] is None:
             reads.pop("final")
     flips = sum(1 for _, st, _, _, _ in evs if st == "FLIPPED")
+    result = inputs.get("result") or "VOID"
+    # Markets graded before D36 called a reversed call a WIN when the side it ended on won.
+    first = inputs.get("first_side") or (reads.get("called") or reads.get("locked") or {}).get("side")
+    if mark_reversed(reads, first, side, outcome) and result == "WIN":
+        result = "LOSS"
     return {"slug": market.slug, "asset": market.asset, "horizon": market.horizon,
             "window_start": market.window_start, "window_end": market.window_end, "outcome": outcome,
-            "result": inputs.get("result") or "VOID", "final_side": side,
+            "result": result, "final_side": side,
             "final_state": (reads.get("final") or {}).get("state") or "", "observed_from": None, "flips": flips,
             "reads": reads, "source": "history", "traded_window": market.horizon in windows}
 

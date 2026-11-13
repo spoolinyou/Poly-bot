@@ -1,5 +1,5 @@
 {
-  "reason": "first full run: dataset, baselines, feature ranking, models, call rules (2026-11-12)",
+  "reason": "second run: hourly clusters, model chosen walk-forward, extra hours of data (2026-11-13 02:40)",
   "mode": "run",
   "days": 45,
   "rebuild": false

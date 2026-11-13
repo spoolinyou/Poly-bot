@@ -388,12 +388,15 @@ method in `docs/edge-research.md`, reading in `docs/edge-research-notes.md`):
   "does the favourite win more or less often than priced when …".
 - **One look at the newest 30%.** Oldest 55% train, next 15% choose settings, an hour's gap between
   slices; screening, model choice and calibration use the first 70% only. A more complex model is
-  kept only if the middle slice improves by more than one standard error. All 600 rules (300 on the
+  kept only if its walk-forward improvement on the first 70% has a 95% interval above zero (the
+  15% middle slice alone holds too few independent hours to decide; it sets the settings). All 600 rules (300 on the
   model, 300 using the price itself as the model) are judged on the final slice with false-discovery
   control and deflated Sharpe across all of them. Selecting the "best" rule from that table is itself
   a choice made on the final slice, so a best rule is a candidate for paper, not a result.
-- **Errors bars assume rows move together.** Coins in the same quarter-hour and checkpoints of one
-  market are clustered for every interval and test.
+- **Error bars assume rows move together.** Everything ending in the same clock hour — the four
+  coins, a market's checkpoints, the 5- and 15-minute windows inside the hour — is one cluster for
+  every interval and test. (The first run used quarter-hours; slow inputs such as a 50-minute moving
+  average are identical across several windows, which made them look more certain than they are.)
 - **Costs.** Taker fee at Θ = 0.095 (see D35), 1¢ slippage, bought at the ask (UP) or 1 − bid (DOWN)
   at the decision second; a second column fills at the quote one second later.
 - **Checkpoints** 5/10/25/50% of the window. Half of all 5-minute markets are first seen ~8% into
@@ -419,3 +422,30 @@ earlier rows carry 0.0695 and were right at the time.
   D33 (+3.3¢, CI +0.3…+6.3) keeps its sign but its lower bound moves to about +0.1¢.
 - UNVERIFIED: which tier this account is on, and whether the signed API reports the account's own
   coefficient. Check `GET /v1/account/...` fee fields with the key before any live decision.
+
+## D36 — A call that reverses and never comes back is a loss (2026-11-12, owner's request)
+
+Until now the last called side was graded: CALLED UP → FLIPPED DOWN → settles DOWN counted as a
+WIN. Live ledger 2026-11-10 → 11-12 (Research snapshot run 43297466994): 319 markets had a flip and
+318 of them were graded "right" — the grading rewarded switching to the winner after the first
+call had already failed.
+
+- **Chosen:** the market's result is LOSS when the side graded at settlement (the locked side, else
+  the last called side) is not the side of the **first** call (first CALLED, NO-EDGE or LOCKED) —
+  whatever the outcome. A call that flips and flips back is graded on its side as before. A market
+  with no call stays "no call".
+- This covers the owner's case (one flip that sticks) and two neighbours of it, decided the same way
+  for the same reason: a call that goes straight from CALLED on one side to LOCKED on the other
+  (no FLIPPED state is ever shown), and three flips that end on the other side.
+- Each read is still judged on its own side (the first CALLED read and the LOCKED read keep their own
+  right/wrong), so "how often is LOCKED right" does not change. Only the market's result and its
+  final read do; the final read carries `flipped_from`.
+- **Past rows are regraded** by migration 0007 so the Calls page is on one rule: reversed rows marked
+  WIN become LOSS, with `regraded: "D36"` and the old value kept in `right_before`; the migration's
+  downgrade restores them exactly. Signal events (the raw log) are not rewritten; history rebuilt from
+  them applies the same rule. Alternative: grade only new markets (the page would show the same
+  pattern as "right" above a date and "wrong" below it).
+- **Not affected:** paper and live P&L (positions settle on the outcome, not on the grade), strategy
+  gates, the trade gate, and the edge research.
+- If the Engine restarts mid-window the first call made before the restart is forgotten, so a
+  reversal across a restart is not caught (rare; a deploy restarts it).

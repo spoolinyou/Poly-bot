@@ -214,7 +214,7 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
         conf = (ledger.reads.get("locked") or ledger.reads.get("called") or {}).get("conf")
         ledger_out.append({"slug": md.slug, "asset": md.asset, "horizon": md.horizon,
                            **ledger.row(outcome=md.outcome, result=result, final_side=final_side,
-                                        final_state=final_state, final_conf=conf)})
+                                        final_state=final_state, final_conf=conf, first_side=call.first_side)})
     return trades
 
 

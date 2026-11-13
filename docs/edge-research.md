@@ -81,9 +81,10 @@ need weeks of history (hour of day, day of week, US session) are UNPROVEN whatev
    distance features).
 4. `M3` the average of 1 and 2.
 
-Oldest 55% to fit, next 15% to choose settings and the model, newest 30% untouched; an hour's gap
-between slices. A more complex model is chosen only if the middle slice improves by more than one
-standard error — otherwise the answer is "the price". Probabilities are calibrated from walk-forward
+Oldest 55% to fit, next 15% to choose settings, newest 30% untouched; an hour's gap between
+slices. The model is chosen walk-forward on the first 70% (fit on everything before a block,
+predict the block): a more complex model is chosen only if its improvement over the simpler one has
+a 95% interval above zero — otherwise the answer is "the price". Probabilities are calibrated from walk-forward
 predictions on the first 70%, so "70%" should be right about 70% of the time; the report prints the
 check on the final slice.
 

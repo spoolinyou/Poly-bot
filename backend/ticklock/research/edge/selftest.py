@@ -16,7 +16,9 @@ from ticklock.research.edge.config import LOOKBACK_S
 
 
 def simulate(hours: float = 60.0, book_lag_s: int = 0, seed: int = 3, horizon: str = "5m",
-             lags: tuple[int, ...] = (0, 15)) -> pd.DataFrame:
+             lags: tuple[int, ...] = (0, 15), noise: float = 0.0) -> pd.DataFrame:
+    """`noise` is added to the simulated book's mid. At 0 the book quotes the true probability
+    (to the cent), so no feature can add anything; with noise, "distance" features genuinely do."""
     rng = np.random.default_rng(seed)
     t0 = 1_794_000_000 - (1_794_000_000 % 3600)
     n = LOOKBACK_S + 1200 + int(hours * 3600)
@@ -32,7 +34,7 @@ def simulate(hours: float = 60.0, book_lag_s: int = 0, seed: int = 3, horizon: s
     for t_open in range(first, t0 + n - w - 5, w):
         btc_o = float(assets["btc"].index[t_open - t0 - 1])
         for a in ("btc", "eth"):
-            md = synth.make_market(assets[a], raws[a], horizon, t_open, rng, book_lag_s=book_lag_s)
+            md = synth.make_market(assets[a], raws[a], horizon, t_open, rng, book_lag_s=book_lag_s, noise=noise)
             md.prior = prior[a][-5:]
             md.btc_price_to_beat = btc_o if a != "btc" else None
             rows.extend(dataset.build_rows(md, assets[a], assets["btc"] if a != "btc" else None, lags=lags))
@@ -55,7 +57,7 @@ def main() -> int:
         if rep.get("status") != "ok":
             ok = False
             continue
-        if lag == 0 and gate:
+        if lag == 0 and (gate or rep["combine"]["chosen"] != "M0 price only"):
             ok = False
         if lag and not surv:
             ok = False

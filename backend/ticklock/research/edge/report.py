@@ -79,11 +79,19 @@ def summary(rep: dict[str, Any]) -> list[str]:
     comb = rep["combine"]
     mt = {(m["model"], m["window"]): m for m in rep["models_test"]}
     ch = mt.get((comb["chosen"], "all"), {})
-    out.append(f"Model chosen on the middle slice: {comb['chosen']}. On the final slice its log-loss gain over the "
+    out.append(f"Model chosen walk-forward on the first 70%: {comb['chosen']}. On the final slice its log-loss gain over the "
                f"price-only fit is {_f(ch.get('gain_vs_price'), 1, sign=True)} (×1e-4; CI "
                f"{_f(ch.get('gain_lo'), 1, sign=True)}…{_f(ch.get('gain_hi'), 1, sign=True)}); accuracy "
                f"{_f(ch.get('accuracy'), 1, True)}% vs price-only "
                f"{_f(mt.get(('M0 price only', 'all'), {}).get('accuracy'), 1, True)}%.")
+    lo = ch.get("gain_lo")
+    if comb["chosen"] == "M0 price only":
+        out.append("→ Nothing clearly improved on the price walk-forward, so the model IS the calibrated price.")
+    elif isinstance(lo, float) and lo > 0:
+        out.append("→ The model beats the price out of sample.")
+    else:
+        out.append("→ The model does NOT beat the price out of sample (the interval includes zero): the features "
+                   "that passed the screen on older data did not hold up on the newest data.")
     br = best_rules(rep)
     if br["win"]:
         out.append(f"Best rule for win rate (≥{br['win_floor']} calls): " + _rule_sentence(br["win"]))
@@ -189,11 +197,16 @@ def fifths(rep: dict[str, Any]) -> list[str]:
 def models(rep: dict[str, Any]) -> list[str]:
     comb = rep.get("combine", {})
     out = [f"rows: {comb.get('n')} · features given to the logistic model: {comb.get('survivors') or 'none'}",
-           f"settings chosen on the middle slice: {comb.get('settings')} · chosen: {comb.get('chosen')}",
+           f"settings chosen on the middle slice: {comb.get('settings')} · model chosen walk-forward: {comb.get('chosen')}",
            f"calibration maps (intercept, slope; 0 and 1 = left alone): {comb.get('calibration')}",
-           "MIDDLE SLICE (used to choose) — model | log-loss | Brier | accuracy % | gain vs price ×1e-4 (CI)"]
+           "MIDDLE SLICE (used to choose settings) — model | log-loss | Brier | accuracy % | gain vs price ×1e-4 (CI)"]
     for m in comb.get("valid", []):
         out.append(f"{m['model']} | {_f(m['logloss'], 4)} | {_f(m['brier'], 4)} | {_f(m['accuracy'], 1, True)} | "
+                   f"{_f(m['gain_vs_price'], 1, sign=True)} ({_f(m['gain_lo'], 1, sign=True)}…{_f(m['gain_hi'], 1, sign=True)})")
+    out.append("WALK-FORWARD over the first 70% (used to choose the model) — model | n | log-loss | accuracy % | "
+               "gain vs price ×1e-4 (CI)")
+    for m in comb.get("walk_forward", []):
+        out.append(f"{m['model']} | {m['n']} | {_f(m['logloss'], 4)} | {_f(m['accuracy'], 1, True)} | "
                    f"{_f(m['gain_vs_price'], 1, sign=True)} ({_f(m['gain_lo'], 1, sign=True)}…{_f(m['gain_hi'], 1, sign=True)})")
     out.append("FINAL SLICE (read once) — model | window | n | log-loss | Brier | accuracy % | gain vs price ×1e-4 (CI)")
     for m in rep.get("models_test", []):

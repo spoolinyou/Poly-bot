@@ -34,9 +34,11 @@ def test_checkpoints_firsts_and_grading() -> None:
     assert led.reads["cp10"]["side"] == "UP" and led.reads["cp10"]["price"] == 0.57       # UP costs the ask
     assert led.reads["cp50"]["side"] == "DOWN" and led.reads["cp50"]["price"] == 0.80     # DOWN costs 1 − bid
     assert led.reads["called"]["frac"] == 0.30 and led.flips == 1
-    row = led.row(outcome="DOWN", result="WIN", final_side="DOWN", final_state="LOCKED", final_conf=0.98)
+    # CALLED UP, flipped to DOWN and stayed there: the final call is graded wrong although DOWN won (D36)
+    row = led.row(outcome="DOWN", result="LOSS", final_side="DOWN", final_state="LOCKED", final_conf=0.98,
+                  first_side="UP")
     r = row["reads"]
-    assert r["final"]["side"] == "DOWN" and r["final"]["right"] is True
+    assert r["final"]["side"] == "DOWN" and r["final"]["right"] is False and r["final"]["flipped_from"] == "UP"
     assert r["called"]["right"] is False and r["locked"]["right"] is True and r["cp10"]["right"] is False
     assert r["cp10"]["fee"] is not None and row["observed_from"] == 0.02
 

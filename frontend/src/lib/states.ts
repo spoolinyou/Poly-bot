@@ -8,6 +8,25 @@ export const STATE_STYLE: Record<string, { cls: string; label: string; help: str
   CALLED: { cls: "bg-info/20 text-info border-info/60", label: "CALLED", help: "Above the entry threshold; could still flip." },
   LOCKED: { cls: "bg-lock/25 text-lock border-lock/70", label: "LOCKED", help: "Final call: confidence and distance thresholds met." },
   LOCKED_AT_RISK: { cls: "bg-lock/10 text-warn border-warn/60", label: "LOCKED · AT RISK", help: "Locked call whose live confidence dropped; the call stands." },
-  FLIPPED: { cls: "bg-warn/20 text-warn border-warn/60", label: "FLIPPED", help: "A CALLED reversed." },
+  FLIPPED: { cls: "bg-warn/20 text-warn border-warn/60", label: "FLIPPED", help: "A CALLED reversed. If it never flips back, the market is graded wrong whatever the outcome." },
   RESOLVED: { cls: "bg-up/15 text-up border-up/40", label: "RESOLVED", help: "Settled and graded." },
 };
+
+/** How a settled market's graded call reads. A call that reversed and never came back is wrong
+ *  even when the side it ended on won (the first call was wrong). */
+export function resultLabel(result: string, flippedFrom?: string | null, finalSide?: string | null): { text: string; title: string } {
+  if (result === "WIN") return { text: "right", title: "" };
+  if (result === "LOSS") {
+    if (flippedFrom) {
+      return {
+        text: "wrong (flipped)",
+        title: `The call reversed from ${flippedFrom}${finalSide ? ` to ${finalSide}` : ""} and never came back, so it is graded wrong whatever the outcome.`,
+      };
+    }
+    return { text: "wrong", title: "" };
+  }
+  return {
+    text: "no call",
+    title: "No call to grade: confidence never reached the CALLED bar, or the market was voided. Before 12 Nov 2026, calls made while trading was paused were not recorded either.",
+  };
+}

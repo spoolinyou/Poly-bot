@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Card, Empty, ErrorBox, Honest, Spinner } from "../components/ui";
 import { ago, pct } from "../lib/format";
 import { useApi } from "../lib/hooks";
+import { resultLabel } from "../lib/states";
 
 export type Tally = {
   n: number; right: number; accuracy: number | null; ci: [number, number] | null; avg_confidence: number | null;
@@ -12,7 +13,7 @@ export type Tally = {
 };
 export type TypeRow = Tally & { type: string; label: string; bands: (Tally & { band: string })[]; horizons: (Tally & { horizon: string })[] };
 type Summary = { n_markets: number; types: TypeRow[]; days: number; label: string; explain: Record<string, any> };
-type Read = { side: string; conf: number; frac: number | null; price: number | null; right: boolean | null; state?: string; blocked?: string } | null;
+type Read = { side: string; conf: number; frac: number | null; price: number | null; right: boolean | null; state?: string; blocked?: string; flipped_from?: string } | null;
 type Recent = { calls: { slug: string; asset: string; horizon: string; window_end: string; outcome: string | null; result: string;
   final_side: string | null; final_state: string; flips: number; source: string; early: Read; first_call: Read;
   first_call_type: string | null; locked: Read; final: Read }[] };
@@ -65,6 +66,7 @@ function ReadCell({ r, label }: { r: Read; label?: string }) {
       {r.frac != null && <span className="text-muted"> @{(r.frac * 100).toFixed(0)}%</span>}
       {label && <span className="text-muted"> {label}</span>}
       {r.blocked && <span className="text-warn" title={`Trading was paused when this call was made: ${r.blocked}`}> ⏸</span>}
+      {r.flipped_from && <span className="text-warn" title={`Reversed from ${r.flipped_from} and never came back: graded wrong whatever the outcome.`}> ↺</span>}
       {r.right != null && <span className={r.right ? "text-up" : "text-down"}> {r.right ? "✓" : "✗"}</span>}
     </span>
   );
@@ -173,7 +175,7 @@ export default function CallsPage() {
                     <td className="td"><ReadCell r={c.final} /></td>
                     <td className="td">
                       {c.outcome ? <span className={c.outcome === "UP" ? "text-up" : "text-down"}>{c.outcome}</span> : "void"}{" "}
-                      <span className={clsx("font-semibold", c.result === "WIN" ? "text-up" : c.result === "LOSS" ? "text-down" : "text-muted")}>{c.result === "WIN" ? "right" : c.result === "LOSS" ? "wrong" : <span title="No call to grade: confidence never reached the CALLED bar, or the market was voided. Before 12 Nov 2026, calls made while trading was paused were not recorded either.">no call</span>}</span>
+                      <span title={resultLabel(c.result, c.final?.flipped_from, c.final_side).title} className={clsx("font-semibold", c.result === "WIN" ? "text-up" : c.result === "LOSS" ? "text-down" : "text-muted")}>{resultLabel(c.result, c.final?.flipped_from, c.final_side).text}</span>
                     </td>
                   </tr>
                 ))}

@@ -96,3 +96,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [ ] Recorder: Kraken Futures ticker once per second (funding, open interest, mark) if the 1-minute perpetual features show anything
 - [ ] Hour-of-day / day-of-week / US-session effects: UNPROVEN until ≥ 28–56 days are recorded
 - [ ] Find which taker fee tier the account is on from the signed API (UNVERIFIED; research assumes 0.095)
+
+## 15. Reversed calls are losses (D36)
+- [x] Grading rule, ledger final read, history rebuild, migration 0007 (reversible), dashboard wording, tests
+- [ ] Deployed and verified on the live server (backend + frontend), ledger counts before/after recorded

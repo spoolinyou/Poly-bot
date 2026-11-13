@@ -527,17 +527,22 @@ class Engine:
         ctx.convention = conv
         async with session_scope() as s:
             await upsert_market(s, mk, ctx.spec, convention_check=conv)
+            first = ctx.call.first_side
+            note = f"; the call reversed from {first} and never came back" if ctx.call.reversed_call else ""
             s.add(m.SignalEvent(slug=mk.slug, state=State.RESOLVED.value, prev_state=None, side=side,
-                                reason=f"{result} (outcome {outcome or 'none'})",
-                                inputs={"outcome": outcome, "result": result, "history": ctx.call.history[-30:]},
+                                reason=f"{result} (outcome {outcome or 'none'}{note})",
+                                inputs={"outcome": outcome, "result": result, "first_side": first,
+                                        "history": ctx.call.history[-30:]},
                                 trace_id=trace_for(mk.slug)))
             row = ctx.ledger.row(outcome=outcome, result=result, final_side=side, final_state=final_state,
-                                 final_conf=final_conf)
+                                 final_conf=final_conf, first_side=first)
             await s.merge(m.CallRecord(slug=mk.slug, asset=mk.asset, horizon=mk.horizon,
                                        window_start=from_ms(mk.window_start_ms), window_end=from_ms(mk.window_end_ms),
                                        source="live", traded_window=mk.horizon in self.runtime.windows, **row))
         if side and mk.horizon in self.runtime.windows:
             await events.emit("SIGNAL", "INFO", f"{mk.slug}: call {side} → {result}", actor="bot",
+                              reason=(f"The call reversed from {ctx.call.first_side} to {side} and never came back: "
+                                      "graded a loss whatever the outcome." if ctx.call.reversed_call else ""),
                               trace_id=trace_for(mk.slug), data={"outcome": outcome})
         await self._close_positions(ctx, outcome)
 

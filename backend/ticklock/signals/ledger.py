@@ -7,7 +7,9 @@ cost of buying that side at that moment):
   lean         first time the bias reached LEAN
   called       first time confidence reached the CALLED bar (traded or not: CALLED or NO EDGE)
   locked       the LOCKED call (sticky)
-  final        the call graded at settlement (locked side, else the last called side)
+  final        the call graded at settlement (locked side, else the last called side). If that is
+               not the side first called — it reversed and never came back — it is graded wrong
+               whatever the outcome, and carries `flipped_from` (DECISIONS D36)
 
 A call counts whether or not a risk filter was blocking trading at that moment (DECISIONS D29):
 each read carries `blocked` so tradeable and blocked calls can be told apart.
@@ -89,7 +91,7 @@ class CallLedger:
             self.reads[kind] = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
 
     def row(self, *, outcome: str | None, result: str, final_side: str | None, final_state: str,
-            final_conf: float | None) -> dict[str, Any]:
+            final_conf: float | None, first_side: str | None = None) -> dict[str, Any]:
         reads = dict(self.reads)
         if final_side:
             src = reads.get("locked") if reads.get("locked", {}).get("side") == final_side else reads.get("called")
@@ -97,9 +99,24 @@ class CallLedger:
                               "conf": round(final_conf, 5) if final_conf is not None else (src or {}).get("conf")}
         for r in reads.values():
             r["right"] = None if outcome is None else r.get("side") == outcome
+        mark_reversed(reads, first_side, final_side, outcome)
         return {"outcome": outcome, "result": result, "final_side": final_side, "final_state": final_state,
                 "observed_from": None if self.observed_from is None else round(self.observed_from, 4),
                 "flips": self.flips, "reads": reads}
+
+
+def mark_reversed(reads: dict[str, dict[str, Any]], first_side: str | None, final_side: str | None,
+                  outcome: str | None) -> bool:
+    """A call that ended on the other side from where it started is graded wrong (DECISIONS D36).
+    Marks the final read (`flipped_from`, `right` = False) and says whether it applied. The other
+    reads keep their own right/wrong: the first call and the lock are each judged on their side."""
+    final = reads.get("final")
+    if not (final and first_side and final_side and first_side != final_side):
+        return False
+    final["flipped_from"] = first_side
+    if outcome is not None:
+        final["right"] = False
+    return True
 
 
 def history_reads(events: list[tuple[float, str, str | None, float | None, float | None]],
