@@ -1,0 +1,126 @@
+# Edge research — results so far
+
+**Status: no edge found. No rule passed. The best available "model" is the market price itself.**
+
+Everything here is a **backtest on recorded live data** (not paper, not live). "Final slice" numbers
+are out of sample. Profit figures include the taker fee at Θ = 0.095 and 1¢ slippage, held to
+settlement. Method: [`edge-research.md`](edge-research.md). Full tables: the run pages of the
+`Edge research (read-only)` button.
+
+| Run | When (UTC) | Data | Final slice | Run page |
+|---|---|---|---|---|
+| 1 | 2026-11-12 21:50 | 4,455 markets, 3.44 days | 11-11 20:20 → 11-12 21:40 | Actions run 43312993783 |
+| 2 | 2026-11-13 02:31 | 4,640 markets, 3.62 days | 11-11 22:20 → 11-13 02:00 | Actions run 43351940883 |
+
+Run 2 is the one quoted below. It differs from run 1 in two ways that make it stricter: rows are
+grouped by clock hour for every interval, and the model is chosen walk-forward on the first 70%.
+Honest caveat: because the method changed after run 1 printed its results, and every re-run draws a
+new "newest 30%", the final slice has been looked at more than once. Nothing was tuned to it, but it
+is not a single sealed test. A rule would have to pass here **and** then in paper.
+
+## 1. The data
+
+- Clean recordings start 2026-11-09 10:17 UTC. 5,951 markets settled since; 4,640 had a trusted
+  recording (5m 3,346 · 15m 1,071 · 1h 223).
+- A two-sided quote existed at the 5% checkpoint for only 604 of 3,346 five-minute markets, and at
+  10% for 1,741 — the bot learned about each market 20–45 s after it opened (see D37 for the fix).
+- Look-ahead self-check on real markets: no feature changed when the future was scrambled.
+- Kraken perpetual candles: all fetches succeeded from the server.
+
+## 2. Baselines — "just follow the price" (all clean data)
+
+| Window | At | n | Right (95% CI) | Paid | EV per contract (95% CI) |
+|---|---|---|---|---|---|
+| 5m | 5% | 604 | 61.3% (56.4–65.9) | 64.2¢ | −6.1¢ (−10.6…−1.5) |
+| 5m | 10% | 1,741 | 65.0% (61.7–68.3) | 67.3¢ | −5.2¢ (−8.3…−2.1) |
+| 5m | 25% | 3,345 | 71.4% (69.3–73.5) | 72.9¢ | −4.1¢ (−6.2…−2.0) |
+| 5m | 50% | 3,264 | 80.4% (78.5–82.2) | 81.8¢ | −3.5¢ (−5.1…−1.9) |
+| 15m | 10% | 1,071 | 66.0% (61.8–70.1) | 65.5¢ | −2.5¢ (−6.6…+1.7) |
+| 15m | 50% | 1,057 | 78.4% (74.9–81.6) | 80.7¢ | −4.5¢ (−7.5…−1.4) |
+| 1h | 10% | 223 | 58.7% (49.0–67.4) | 68.9¢ | −13.1¢ (−22.2…−3.9) |
+| 1h | 50% | 221 | 81.4% (73.5–88.1) | 80.2¢ | −1.0¢ (−8.1…+6.1) |
+
+Reading: the favourite wins about as often as it costs, so buying it loses roughly the fee plus
+slippage (2.5–3.5¢). The existing model's side and the pure "distance" side do the same or slightly
+worse at every checkpoint (run pages, "baselines"). Early 1h prices are quoted with a wide spread,
+which is why following them costs so much.
+
+## 3. How fast Polymarket follows spot
+
+Correlation of one-second changes, all clean data: on 5m and 15m markets 93% of the response happens
+within 1 second and 97% within 2; on 1h markets 71% within 1 second and 94% within 10. At this
+resolution there is no lag to trade. (Published figure for Polymarket vs Binance: a median 347 ms.)
+
+## 4. Features — what adds information beyond the price
+
+92 features measured on the oldest 70% (9,672 rows). After correcting for the number tried:
+
+- **Passed the screen (9):** `ci_ema_dist50`, `ci_ema9_21`, `ci_vwap_dist`, `ci_di_diff`, `ci_rsi14`,
+  `ci_obv_slope`, `ci_mfi14`, `ci_roc15`, `ci_ema_dist21`. They are nine views of one thing — the
+  trend over the last 15–60 minutes — and all point the same way: **after a rally, UP was priced
+  higher than it happened** (top fifth of each feature, about 1,935 rows: UP happened 6–9 points
+  less often than the price said, e.g. 57% against 64% for `ci_ema_dist50`; the bottom fifth was
+  priced correctly; the printed ±2-point intervals are too narrow because rows share outcomes).
+  This is one effect, measured over two days in which BTC fell from about $75.7k to $71.4k.
+- **It did not hold up.** Out of sample on the newest day the logistic model built on them was worse
+  than the price (log-loss gain −34 ×1e-4, CI −144…+76). Verdict: **UNPROVEN** — plausibly "rallies
+  failed in a falling week", not a rule.
+- **Added nothing:** every order-flow and book feature on Polymarket and on spot, every lead-lag
+  feature (spot vs the settlement average, BTC leading the others, perpetual futures), position in
+  the window, volatility state, streaks, the custom scores (price lag, pressure, cross-venue
+  agreement, exhaustion, sibling gap, boundary flow). The full ranked list of all 92 is on the run page.
+- **UNPROVEN whatever they show:** hour of day, day of week, US session (need 4–8 weeks), and
+  everything on 1h windows (223 markets).
+
+## 5. Combined models (final slice, 4,000 rows)
+
+Chosen walk-forward: **price only**. No model's walk-forward gain was clearly above zero.
+
+| Model | Log-loss gain vs price-only ×1e-4 (95% CI) |
+|---|---|
+| Price only (calibrated) | 0 |
+| Logistic on the 9 survivors | −34.2 (−144.4…+75.9) |
+| Boosted trees, all features | +20.5 (−23.9…+65.0) |
+| Average of the two | +3.1 (−67.4…+73.6) |
+
+Every interval includes zero: no model can be told apart from the price. (Log-loss is the honest
+score for a probability; lower is better. The models' hit rates differ by less than one point.)
+
+## 6. Call rules (final slice, 1.15 days, 600 rules)
+
+269 rules made at least 30 calls. **0 passed the gate. 0 profitable, 264 cannot be told from
+break-even, 5 lose money.**
+
+- **Best for win rate (≥ 300 calls):** call when the side is at least 80% likely, by half-way:
+  751 calls (651 a day), **right 90.7%** (95% CI 87.7–93.0), paid 90.6¢, break-even 92.3%,
+  **EV −1.6¢ per contract** (CI −4.3…+1.2) → break-even at best. Right nine times in ten at 91¢
+  does not make money.
+- **Calling while cheap (≤ 65¢):** at least 60% likely and no more than 65¢: 266 calls, right 66.2%
+  (CI 59–72), paid 63.0¢, EV −0.1¢ (CI −6.9…+6.8) → break-even, UNPROVEN (under 300 calls). Using
+  the raw price as the model gives the same picture (316 calls, 67.1% at 63.5¢, EV +0.4¢, CI −5.9…+6.7).
+- **Cheap and confident (≥ 65% likely at ≤ 65¢, or anything at ≤ 55¢):** 0 to 34 calls. The model
+  almost never disagrees with a cheap price, because it is the price.
+- The "best" rows above were picked from 600 by looking at this slice, so their intervals are
+  optimistic. They are descriptions, not candidates.
+
+Nothing goes to paper from this run.
+
+## 7. What would change the answer
+
+1. **More days.** 3.6 days cannot separate a 1–2¢ effect from zero; the trend effect in §4 needs
+   several weeks covering rising and falling markets. The job re-runs nightly.
+2. **Seeing the first 30 seconds.** Most 5-minute markets had no quote in the dataset before 10% of
+   the window (D37 loads each market before it opens).
+3. **Spot order-book depth.** The recorder keeps no sizes, so spot order-flow imbalance — the feature
+   with the strongest published evidence — could not be tested. That is a recorder change, not a purchase.
+4. **Paid data: not recommended.** No measured gap points at data we could buy. The one public study
+   of this exact trade, with millisecond Binance data, also found no edge over Polymarket's own price.
+
+## 8. Known limits of these numbers
+
+- The price to beat is taken as known at the checkpoint. UNVERIFIED how many seconds after the open
+  the venue publishes it; this matters only for the 5% checkpoint on 5-minute windows (15 s in).
+- Spot samples are assumed complete at their second; an error here could be up to one second.
+- Fills are assumed at the quote the features saw plus 1¢; the "filled one second later" column on the
+  run page is the stricter view and changes no verdict.
+- Fee tier: priced at Θ = 0.095. UNVERIFIED which tier the account is on.
