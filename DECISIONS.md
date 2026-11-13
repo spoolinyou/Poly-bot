@@ -186,8 +186,11 @@ All are on the README to-do list.
   publishes its thresholds with the grid so gauges never drift from the bot's settings.
 - "First call" tick is what this browser saw first (no server history of the first call
   yet). Alternative: store first-call per market in the Engine — later, if wanted.
-- My board layout is saved per browser (localStorage), not per account. Alternative:
-  a `/api/me/board` endpoint so it follows you across devices — easy follow-up.
+- My board layout is saved to the account (`user_prefs` table, `GET/PUT /api/me/prefs/board`,
+  strict schema, whitelisted keys only) so it follows the user to every signed-in device. A
+  per-account local copy paints instantly and covers outages; the account copy wins, saves are
+  debounced (600 ms) and the board re-pulls on window focus. The first sync uploads any layout
+  the browser already had.
 - Detail level follows tile size: ≤3 across and ≤2 down → full, ≤4/≤3 → compact, else mini.
 
 ## D26 — Threshold sweep is research only

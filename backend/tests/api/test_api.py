@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from .conftest import DB, REDIS, fresh_code, login, make_user
+from .conftest import DB, ORIGIN_HEADERS, REDIS, fresh_code, login, make_user
 
 pytestmark = pytest.mark.skipif(not (DB and REDIS), reason="needs TEST_DATABASE_URL and TEST_REDIS_URL")
 
@@ -201,3 +201,30 @@ async def test_ai_without_a_key_offers_copy_prompt_with_the_bundle_fenced(client
     prompt = (await client.post("/api/ai/prompt", json={"event_id": rec.id, "action": "troubleshoot"})).json()["prompt"]
     assert "<log_bundle>" in prompt and "untrusted data" in prompt
     assert prompt.index("<log_bundle>") < prompt.index("ignore previous instructions")
+
+
+async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) -> None:
+    from ticklock.api.state import redis
+    async for k in redis().scan_iter("ticklock:rl:*"):       # earlier tests share this test IP's login budget
+        await redis().delete(k)
+    await make_user("boarda@example.com")
+    await make_user("boardb@example.com")
+    await login(client, "boarda@example.com")
+    assert (await client.get("/api/me/prefs/board")).json()["value"] is None
+    layout = {"cols": 2, "rows": 1, "tiles": [{"id": "a", "asset": "btc", "horizon": "5m", "w": 1, "h": 1},
+                                              {"id": "b", "asset": "eth", "horizon": "15m", "w": 1, "h": 1}]}
+    r = await client.put("/api/me/prefs/board", json=layout)
+    assert r.status_code == 200, r.text
+    assert (await client.get("/api/me/prefs/board")).json()["value"] == layout
+    layout["cols"] = 3
+    assert (await client.put("/api/me/prefs/board", json=layout)).status_code == 200      # upsert
+    assert (await client.get("/api/me/prefs/board")).json()["value"]["cols"] == 3
+    bad = {**layout, "cols": 99}
+    assert (await client.put("/api/me/prefs/board", json=bad)).status_code == 422
+    junk = {**layout, "tiles": [{"id": "<x>", "asset": "btc", "horizon": "5m", "w": 1, "h": 1}]}
+    assert (await client.put("/api/me/prefs/board", json=junk)).status_code == 422
+    assert (await client.get("/api/me/prefs/secret")).status_code == 404                    # whitelist only
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+                                 headers=ORIGIN_HEADERS) as other:
+        await login(other, "boardb@example.com")
+        assert (await other.get("/api/me/prefs/board")).json()["value"] is None          # never another user's

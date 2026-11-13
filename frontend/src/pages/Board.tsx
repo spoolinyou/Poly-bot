@@ -1,8 +1,10 @@
 import clsx from "clsx";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ConfidenceGauge, DEFAULT_THRESHOLDS, LockTrack, MarketGauges, lockProgress, rememberCall, sideConfidence, sideSigma } from "../components/Gauges";
 import { Empty, StateBadge, Spinner } from "../components/ui";
+import { get, put } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
 import { HORIZON_LABEL, type GaugeThresholds, type Grid, type GridRow } from "../lib/types";
@@ -45,16 +47,77 @@ export function normalize(l: BoardLayout): BoardLayout {
   };
 }
 
-export function loadLayout(): BoardLayout {
+/** Local copy per account: instant first paint and offline fallback. The account copy wins. */
+const cacheKey = (userId: number | string | null | undefined) => `${KEY}:${userId ?? "anon"}`;
+
+export function loadLayout(userId?: number | string | null): BoardLayout {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(cacheKey(userId)) ?? localStorage.getItem(KEY);   // KEY = pre-account copy
     if (raw) return normalize(JSON.parse(raw));
   } catch { /* storage blocked or bad JSON: fall back */ }
   return DEFAULT_LAYOUT;
 }
 
-function saveLayout(l: BoardLayout) {
-  try { localStorage.setItem(KEY, JSON.stringify(l)); } catch { /* private mode: layout lasts this visit only */ }
+function cacheLayout(userId: number | string | null | undefined, l: BoardLayout) {
+  try { localStorage.setItem(cacheKey(userId), JSON.stringify(l)); } catch { /* private mode */ }
+}
+
+export const PREF_PATH = "/api/me/prefs/board";
+type SyncState = "loading" | "saved" | "saving" | "error";
+
+/** Keeps the board in step with the signed-in account on every device: load, debounced save, refresh on focus. */
+export function useAccountLayout(userId: number | string | null | undefined) {
+  const [layout, setState] = useState<BoardLayout>(() => loadLayout(userId));
+  const [sync, setSync] = useState<SyncState>("loading");
+  const [err, setErr] = useState<string | null>(null);
+  const timer = useRef<number | null>(null);
+  const dirty = useRef(false);
+
+  const pull = useCallback(async (migrateLocal: boolean) => {
+    if (dirty.current) return;                      // don't clobber an edit that hasn't saved yet
+    try {
+      const r = await get<{ value: BoardLayout | null }>(PREF_PATH);
+      if (dirty.current) return;
+      if (r.value) {
+        const n = normalize(r.value);
+        setState(n); cacheLayout(userId, n);
+      } else if (migrateLocal) {
+        const local = loadLayout(userId);           // first visit with account sync: keep what they had
+        await put(PREF_PATH, local);
+        setState(local);
+      }
+      setSync("saved"); setErr(null);
+    } catch (e) {
+      setSync("error"); setErr((e as Error).message);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    setState(loadLayout(userId));
+    void pull(true);
+    const onFocus = () => { if (document.visibilityState === "visible") void pull(false); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => { window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
+  }, [userId, pull]);
+
+  const save = useCallback((next: BoardLayout) => {
+    const n = normalize(next);
+    setState(n); cacheLayout(userId, n);
+    dirty.current = true; setSync("saving");
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(async () => {
+      try {
+        await put(PREF_PATH, n);
+        dirty.current = false; setSync("saved"); setErr(null);
+      } catch (e) {
+        dirty.current = false; setSync("error"); setErr((e as Error).message);
+      }
+    }, 600);
+  }, [userId]);
+
+  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
+  return { layout, setLayout: save, sync, err };
 }
 
 /**
@@ -173,9 +236,9 @@ function TileEditor({ t, layout, index, assets, horizons, update, move, remove }
 export default function BoardPage() {
   const grid = useLive<Grid>("grid", "grid", "/api/live/grid");
   const now = useNow(250);
-  const [layout, setLayoutState] = useState<BoardLayout>(loadLayout);
+  const { user } = useAuth();
+  const { layout, setLayout, sync, err } = useAccountLayout(user?.id);
   const [editing, setEditing] = useState(false);
-  const setLayout = (l: BoardLayout) => { const n = normalize(l); setLayoutState(n); saveLayout(n); };
   useEffect(() => { document.title = "My board · TickLock"; }, []);
 
   const th = grid?.thresholds ?? DEFAULT_THRESHOLDS;
@@ -199,7 +262,10 @@ export default function BoardPage() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-lg font-semibold">My board</h1>
+        <h1 className="text-lg font-semibold">My board</h1>
+        <span role="status" className={clsx("mr-auto text-[11px]", sync === "error" ? "text-warn" : "text-muted")} title={err ?? undefined}>
+          {sync === "loading" ? "loading your layout…" : sync === "saving" ? "saving…" : sync === "saved" ? "saved to your account" : "couldn't sync — using this device's copy"}
+        </span>
         {editing && (
           <>
             <Stepper label="Columns" value={layout.cols} min={1} max={MAX_COLS} onChange={(cols) => setLayout({ ...layout, cols })} />
@@ -218,7 +284,7 @@ export default function BoardPage() {
       </div>
       {editing && (
         <p className="text-xs text-muted">
-          Pick a coin and window for each box. Tiles fill left to right, top to bottom. Fewer columns and rows give each box more room and more detail; more give a denser, at-a-glance view. Saved in this browser.
+          Pick a coin and window for each box. Tiles fill left to right, top to bottom. Fewer columns and rows give each box more room and more detail; more give a denser, at-a-glance view. Saved to your account, so it follows you to any device you sign in on.
         </p>
       )}
       {grid?.delayed_s ? <div className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs text-warn">Free plan: this view is {grid.delayed_s} s behind real time. <Link className="underline" to="/plans">See plans</Link>.</div> : null}

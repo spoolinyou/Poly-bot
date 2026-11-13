@@ -330,6 +330,15 @@ class NotificationRead(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
 
 
+class UserPref(Base):
+    """Per-account UI preferences (e.g. the My board layout), so they follow the user across devices."""
+    __tablename__ = "user_prefs"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now(), onupdate=_now())
+
+
 class AiUsage(Base):
     __tablename__ = "ai_usage"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
