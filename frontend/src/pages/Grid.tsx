@@ -1,11 +1,12 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { MarketGauges } from "../components/Gauges";
 import { Card, Empty, StateBadge, Spinner } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
-import { HORIZON_LABEL, type Feeds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
+import { HORIZON_LABEL, type Feeds, type GaugeThresholds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
 import { live } from "../lib/ws";
 
 function distance(r: GridRow): { usd: number | null; sigma: number | null } {
@@ -13,7 +14,7 @@ function distance(r: GridRow): { usd: number | null; sigma: number | null } {
   return { usd: Number(r.index_value) - Number(r.price_to_beat), sigma: r.z };
 }
 
-function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number | null; admin: boolean }) {
+export function MarketCard({ r, now, ts, admin, th }: { r: GridRow; now: number; ts: number | null; admin: boolean; th?: GaugeThresholds }) {
   // seconds_left was computed when the Engine published; age it locally so the countdown ticks smoothly.
   const left = Math.max(0, r.seconds_left - (ts ? (now - ts) / 1000 : 0));
   const total = (r.window_end_ms - r.window_start_ms) / 1000;
@@ -31,6 +32,7 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
         <StateBadge state={r.state} side={r.side} />
       </div>
       <div className="mt-2 h-1 overflow-hidden rounded bg-panel2"><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
+      <div className="mt-3"><MarketGauges r={r} th={th} /></div>
       <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>
@@ -119,7 +121,7 @@ export default function GridPage() {
         <Empty>No open markets right now. The Engine finds new windows from the official API every 20 seconds.</Empty>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {rows.map((r) => <MarketCard key={r.slug} r={r} now={now} ts={grid.ts} admin={can("admin")} />)}
+          {rows.map((r) => <MarketCard key={r.slug} r={r} now={now} ts={grid.ts} admin={can("admin")} th={grid.thresholds} />)}
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-3">

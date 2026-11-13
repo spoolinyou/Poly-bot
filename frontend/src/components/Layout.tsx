@@ -11,6 +11,7 @@ type Notif = { id: number; ts: string; kind: string; title: string; body: string
 
 const NAV: { to: string; label: string; role?: "moderator" | "admin" }[] = [
   { to: "/grid", label: "Live" },
+  { to: "/board", label: "My board" },
   { to: "/performance", label: "Performance" },
   { to: "/strategies", label: "Strategies" },
   { to: "/chat", label: "Chat" },

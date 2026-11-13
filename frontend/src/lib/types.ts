@@ -27,7 +27,9 @@ export type GridRow = {
   settled: boolean;
 };
 
-export type Grid = { ts: number | null; markets: GridRow[]; delayed_s?: number };
+export type GaugeThresholds = { lean: number; called: number; locked_confidence: number; locked_sigma: number };
+
+export type Grid = { ts: number | null; markets: GridRow[]; delayed_s?: number; thresholds?: GaugeThresholds };
 
 export type FeedRow = {
   feed: string;

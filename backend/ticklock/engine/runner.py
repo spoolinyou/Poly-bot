@@ -966,7 +966,10 @@ class Engine:
         rows = [self._market_row(c, at) for c in self.markets.values()
                 if not c.graded and c.market.window_start_ms - 120_000 <= at <= c.market.window_end_ms + 5000]
         rows.sort(key=lambda r: (r["asset"] != "btc", r["asset"], r["window_end_ms"] - r["window_start_ms"]))
-        await self.bus.publish("grid", {"ts": at, "markets": rows}, key=KEY_GRID)
+        th = self.runtime.thresholds
+        gauge = {"lean": th.lean, "called": th.called, "locked_confidence": th.locked_confidence,
+                 "locked_sigma": th.locked_sigma}
+        await self.bus.publish("grid", {"ts": at, "markets": rows, "thresholds": gauge}, key=KEY_GRID)
         for c in self.markets.values():
             if c.graded or c.book is None:
                 continue

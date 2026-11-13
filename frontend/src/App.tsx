@@ -7,6 +7,7 @@ import { Login, Mfa, Reset, Setup, Signup, VerifyEmail } from "./pages/Auth";
 import { Legal } from "./pages/Legal";
 
 const Grid = lazy(() => import("./pages/Grid"));
+const Board = lazy(() => import("./pages/Board"));
 const Market = lazy(() => import("./pages/Market"));
 const Bot = lazy(() => import("./pages/Bot"));
 const Strategies = lazy(() => import("./pages/Strategies"));
@@ -38,6 +39,7 @@ export default function App() {
       <Route path="/reset" element={<Reset />} />
       <Route path="/legal/:page" element={<Legal />} />
       <Route path="/grid" element={<Guard><Grid /></Guard>} />
+      <Route path="/board" element={<Guard><Board /></Guard>} />
       <Route path="/market/:slug" element={<Guard><Market /></Guard>} />
       <Route path="/performance" element={<Guard><Performance /></Guard>} />
       <Route path="/strategies" element={<Guard><Strategies /></Guard>} />

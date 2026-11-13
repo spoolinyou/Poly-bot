@@ -1,0 +1,266 @@
+import clsx from "clsx";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { ConfidenceGauge, DEFAULT_THRESHOLDS, LockTrack, MarketGauges, lockProgress, rememberCall, sideConfidence, sideSigma } from "../components/Gauges";
+import { Empty, StateBadge, Spinner } from "../components/ui";
+import { cents, countdown, num, pct } from "../lib/format";
+import { useLive, useNow } from "../lib/hooks";
+import { HORIZON_LABEL, type GaugeThresholds, type Grid, type GridRow } from "../lib/types";
+
+/* ── layout model (pure, tested) ──────────────────────────────────────────── */
+export type Tile = { id: string; asset: string; horizon: string; w: number; h: number };
+export type BoardLayout = { cols: number; rows: number; tiles: Tile[] };
+export type Density = "full" | "compact" | "mini";
+
+export const MAX_COLS = 6;
+export const MAX_ROWS = 8;
+const KEY = "ticklock.board.v1";
+const ASSETS = ["btc", "eth", "sol", "xrp"];
+const HORIZONS = ["5m", "15m", "1h", "4h", "1d"];
+
+let seq = 0;
+const newId = () => `t${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+export const DEFAULT_LAYOUT: BoardLayout = {
+  cols: 3, rows: 2,
+  tiles: [
+    { id: "a", asset: "btc", horizon: "5m", w: 1, h: 1 },
+    { id: "b", asset: "eth", horizon: "15m", w: 1, h: 1 },
+    { id: "c", asset: "sol", horizon: "15m", w: 1, h: 1 },
+    { id: "d", asset: "btc", horizon: "1h", w: 1, h: 1 },
+    { id: "e", asset: "eth", horizon: "5m", w: 1, h: 1 },
+    { id: "f", asset: "xrp", horizon: "15m", w: 1, h: 1 },
+  ],
+};
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(x)));
+
+/** Keep every number in range and every tile inside the grid. */
+export function normalize(l: BoardLayout): BoardLayout {
+  const cols = clamp(l.cols, 1, MAX_COLS), rows = clamp(l.rows, 1, MAX_ROWS);
+  return {
+    cols, rows,
+    tiles: (l.tiles ?? []).filter((t) => t && typeof t.asset === "string" && typeof t.horizon === "string").slice(0, 48)
+      .map((t) => ({ id: t.id || newId(), asset: t.asset, horizon: t.horizon, w: clamp(t.w || 1, 1, cols), h: clamp(t.h || 1, 1, rows) })),
+  };
+}
+
+export function loadLayout(): BoardLayout {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return normalize(JSON.parse(raw));
+  } catch { /* storage blocked or bad JSON: fall back */ }
+  return DEFAULT_LAYOUT;
+}
+
+function saveLayout(l: BoardLayout) {
+  try { localStorage.setItem(KEY, JSON.stringify(l)); } catch { /* private mode: layout lasts this visit only */ }
+}
+
+/**
+ * How much a tile shows. Fewer columns/rows (bigger tiles) → more data; more → condensed.
+ * Based on the share of the board the tile covers in each direction.
+ */
+export function densityFor(t: Pick<Tile, "w" | "h">, cols: number, rows: number): Density {
+  const across = cols / t.w;      // how many tiles of this width fit across
+  const down = rows / t.h;        // … and down
+  if (across <= 3 && down <= 2) return "full";
+  if (across <= 4 && down <= 3) return "compact";
+  return "mini";
+}
+
+/** The live window for a coin + window length: the open one ending soonest, else the next to open. */
+export function pickMarket(rows: GridRow[], asset: string, horizon: string, now: number): GridRow | null {
+  const mine = rows.filter((r) => r.asset === asset && r.horizon === horizon && !r.settled && r.window_end_ms > now - 5000);
+  const open = mine.filter((r) => r.window_start_ms <= now).sort((a, b) => a.window_end_ms - b.window_end_ms);
+  if (open.length) return open[0];
+  return mine.sort((a, b) => a.window_start_ms - b.window_start_ms)[0] ?? null;
+}
+
+/* ── tiles ────────────────────────────────────────────────────────────────── */
+function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; now: number; ts: number | null; th: GaugeThresholds }) {
+  const left = Math.max(0, r.seconds_left - (ts ? (now - ts) / 1000 : 0));
+  const pre = now < r.window_start_ms;
+  const when = pre ? `opens ${countdown((r.window_start_ms - now) / 1000)}` : `${countdown(left)} left`;
+  const dist = r.index_value != null && r.price_to_beat != null ? Number(r.index_value) - Number(r.price_to_beat) : null;
+  const conf = sideConfidence(r);
+
+  if (density === "mini") {
+    const sigma = sideSigma(r);
+    const prog = lockProgress(conf, sigma, r.state, th);
+    return (
+      <div className="flex h-full flex-col gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <StateBadge state={r.state} side={r.side} />
+          <span className="num whitespace-nowrap text-[11px] text-muted">{when}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <ConfidenceGauge conf={conf} state={r.state} th={th} size={64} />
+          <div className="num text-[11px] leading-tight text-muted">
+            <div>P(Up) <span className="text-fg">{pct(r.p_up, 0)}</span></div>
+            <div>edge <span className={clsx(r.edge != null && r.edge > 0 ? "text-up" : "text-fg")}>{cents(r.edge)}</span></div>
+          </div>
+        </div>
+        <LockTrack progress={prog} callAt={rememberCall(r.slug, r.state, prog)} state={r.state} conf={conf} sigma={sigma} th={th} compact />
+      </div>
+    );
+  }
+  const compact = density === "compact";
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="num text-xs text-muted">{when}</span>
+        <StateBadge state={r.state} side={r.side} />
+      </div>
+      <MarketGauges r={r} th={th} size={compact ? 92 : 132} compact={compact} />
+      <dl className={clsx("num grid grid-cols-2 gap-x-3 gap-y-0.5", compact ? "text-[11px]" : "text-xs")}>
+        <dt className="text-muted">Distance</dt>
+        <dd className={clsx("text-right", dist != null && (dist >= 0 ? "text-up" : "text-down"))}>
+          {dist == null ? "—" : `${dist >= 0 ? "+" : "−"}${num(Math.abs(dist))}`}{r.z != null && <span className="text-muted"> ({r.z.toFixed(1)}σ)</span>}
+        </dd>
+        <dt className="text-muted">Model P(Up)</dt><dd className="text-right">{pct(r.p_up)}</dd>
+        <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>
+        {!compact && <>
+          <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
+          <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>
+          <dt className="text-muted">Bid / ask</dt><dd className="text-right">{r.bid ?? "—"} / {r.ask ?? "—"}</dd>
+        </>}
+      </dl>
+      {!compact && r.reason && <p className="line-clamp-2 text-[11px] text-muted" title={r.reason}>{r.reason}</p>}
+    </div>
+  );
+}
+
+function Stepper({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
+  return (
+    <div className="flex items-center gap-1 text-xs">
+      <span className="text-muted">{label}</span>
+      <button type="button" className="btn-ghost px-2 py-0.5" aria-label={`Fewer ${label.toLowerCase()}`} disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
+      <span className="num w-4 text-center font-semibold">{value}</span>
+      <button type="button" className="btn-ghost px-2 py-0.5" aria-label={`More ${label.toLowerCase()}`} disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
+    </div>
+  );
+}
+
+function TileEditor({ t, layout, index, assets, horizons, update, move, remove }: {
+  t: Tile; layout: BoardLayout; index: number; assets: string[]; horizons: string[];
+  update: (p: Partial<Tile>) => void; move: (d: -1 | 1) => void; remove: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2 text-xs">
+      <div className="flex gap-1">
+        <select aria-label="Coin" className="input py-1 text-xs" value={t.asset} onChange={(e) => update({ asset: e.target.value })}>
+          {assets.map((a) => <option key={a} value={a}>{a.toUpperCase()}</option>)}
+        </select>
+        <select aria-label="Window" className="input py-1 text-xs" value={t.horizon} onChange={(e) => update({ horizon: e.target.value })}>
+          {horizons.map((h) => <option key={h} value={h}>{HORIZON_LABEL[h] ?? h}</option>)}
+        </select>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Stepper label="Width" value={t.w} min={1} max={layout.cols} onChange={(w) => update({ w })} />
+        <Stepper label="Height" value={t.h} min={1} max={layout.rows} onChange={(h) => update({ h })} />
+      </div>
+      <div className="flex items-center gap-1">
+        <button type="button" className="btn-ghost px-2 py-0.5" aria-label="Move earlier" disabled={index === 0} onClick={() => move(-1)}>←</button>
+        <button type="button" className="btn-ghost px-2 py-0.5" aria-label="Move later" disabled={index === layout.tiles.length - 1} onClick={() => move(1)}>→</button>
+        <button type="button" className="btn-danger ml-auto px-2 py-0.5" onClick={remove}>Remove</button>
+      </div>
+    </div>
+  );
+}
+
+/* ── page ─────────────────────────────────────────────────────────────────── */
+export default function BoardPage() {
+  const grid = useLive<Grid>("grid", "grid", "/api/live/grid");
+  const now = useNow(250);
+  const [layout, setLayoutState] = useState<BoardLayout>(loadLayout);
+  const [editing, setEditing] = useState(false);
+  const setLayout = (l: BoardLayout) => { const n = normalize(l); setLayoutState(n); saveLayout(n); };
+  useEffect(() => { document.title = "My board · TickLock"; }, []);
+
+  const th = grid?.thresholds ?? DEFAULT_THRESHOLDS;
+  const rows = grid?.markets ?? [];
+  const assets = useMemo(() => [...new Set([...ASSETS, ...rows.map((r) => r.asset)])], [rows]);
+  const horizons = useMemo(() => [...new Set([...HORIZONS, ...rows.map((r) => r.horizon)])], [rows]);
+  const rowH = `max(${layout.rows >= 5 ? 120 : 150}px, calc((100vh - 200px) / ${layout.rows}))`;
+  const cells = layout.tiles.reduce((n, t) => n + t.w * t.h, 0);
+  const free = Math.max(0, layout.cols * layout.rows - cells);
+
+  const updateTile = (i: number, p: Partial<Tile>) => setLayout({ ...layout, tiles: layout.tiles.map((t, j) => (j === i ? { ...t, ...p } : t)) });
+  const moveTile = (i: number, d: -1 | 1) => {
+    const tiles = [...layout.tiles]; const j = i + d;
+    if (j < 0 || j >= tiles.length) return;
+    [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+    setLayout({ ...layout, tiles });
+  };
+  const addTile = () => setLayout({ ...layout, tiles: [...layout.tiles, { id: newId(), asset: "btc", horizon: "5m", w: 1, h: 1 }] });
+  const preset = (c: number, r: number) => setLayout({ ...layout, cols: c, rows: r });
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-lg font-semibold">My board</h1>
+        {editing && (
+          <>
+            <Stepper label="Columns" value={layout.cols} min={1} max={MAX_COLS} onChange={(cols) => setLayout({ ...layout, cols })} />
+            <Stepper label="Rows" value={layout.rows} min={1} max={MAX_ROWS} onChange={(r) => setLayout({ ...layout, rows: r })} />
+            <div className="flex gap-1" aria-label="Quick layouts">
+              {[[1, 1], [2, 2], [3, 2], [3, 3], [4, 3], [6, 4]].map(([c, r]) => (
+                <button key={`${c}x${r}`} type="button" className={clsx("btn-ghost px-2 py-0.5 text-xs", layout.cols === c && layout.rows === r && "border-info text-info")} onClick={() => preset(c, r)}>{c}×{r}</button>
+              ))}
+            </div>
+            <button type="button" className="btn-ghost text-xs" onClick={() => setLayout(DEFAULT_LAYOUT)}>Reset</button>
+          </>
+        )}
+        <button type="button" className={editing ? "btn-primary" : "btn-ghost"} onClick={() => setEditing(!editing)} aria-pressed={editing}>
+          {editing ? "Done" : "Customize"}
+        </button>
+      </div>
+      {editing && (
+        <p className="text-xs text-muted">
+          Pick a coin and window for each box. Tiles fill left to right, top to bottom. Fewer columns and rows give each box more room and more detail; more give a denser, at-a-glance view. Saved in this browser.
+        </p>
+      )}
+      {grid?.delayed_s ? <div className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs text-warn">Free plan: this view is {grid.delayed_s} s behind real time. <Link className="underline" to="/plans">See plans</Link>.</div> : null}
+      {!grid ? <div className="flex justify-center p-10"><Spinner /></div> : layout.tiles.length === 0 && !editing ? (
+        <Empty>Your board is empty. Press Customize to add markets.</Empty>
+      ) : (
+        <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`, gridAutoRows: `minmax(${rowH}, auto)`, gridAutoFlow: "row dense" }}>
+          {layout.tiles.map((t, i) => {
+            const r = pickMarket(rows, t.asset, t.horizon, now);
+            const density = densityFor(t, layout.cols, layout.rows);
+            const head = (
+              <div className="mb-2 flex items-baseline justify-between gap-2">
+                <span className={clsx("font-semibold uppercase", density === "mini" ? "text-xs" : "text-sm")}>
+                  {t.asset} <span className="font-normal normal-case text-muted">· {HORIZON_LABEL[t.horizon] ?? t.horizon}</span>
+                </span>
+                {r && !r.traded && density !== "mini" && <span className="text-[10px] text-muted">watch only</span>}
+              </div>
+            );
+            const body = r ? <TileBody r={r} density={density} now={now} ts={grid.ts} th={th} />
+              : <p className="text-xs text-muted">No open {t.asset.toUpperCase()} {HORIZON_LABEL[t.horizon] ?? t.horizon} window right now — the next one appears here automatically.</p>;
+            const style = { gridColumn: `span ${t.w}`, gridRow: `span ${t.h}` };
+            const cls = clsx("card overflow-hidden", density === "mini" && "p-2.5", r?.state === "LOCKED" && "border-lock/60", r?.state === "HALTED" && "border-down/50");
+            if (editing) {
+              return (
+                <div key={t.id} style={style} className={clsx(cls, "border-dashed border-info/60")}>
+                  {head}
+                  <TileEditor t={t} layout={layout} index={i} assets={assets} horizons={horizons}
+                    update={(p) => updateTile(i, p)} move={(d) => moveTile(i, d)} remove={() => setLayout({ ...layout, tiles: layout.tiles.filter((_, j) => j !== i) })} />
+                </div>
+              );
+            }
+            return r ? (
+              <Link key={t.id} to={`/market/${r.slug}`} style={style} className={clsx(cls, "block transition hover:border-info")}>{head}{body}</Link>
+            ) : <div key={t.id} style={style} className={cls}>{head}{body}</div>;
+          })}
+          {editing && (
+            <button type="button" onClick={addTile} className="card flex items-center justify-center border-dashed text-sm text-muted hover:border-info hover:text-info">
+              + Add market{free > 0 ? ` (${free} free cell${free === 1 ? "" : "s"})` : ""}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
