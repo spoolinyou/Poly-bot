@@ -41,3 +41,40 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 @utility td { @apply px-3 py-2 text-sm; }
 .legal h2 { @apply mt-4 text-sm font-semibold; }
 .legal ul { @apply list-disc space-y-1 pl-5; }
+
+/* ── Click affordance (D-UI-click) ─────────────────────────────────────────
+   Anything interactive: pointer cursor, hover lift, press-down, keyboard
+   focus ring, and a short pulse ring after a click (see lib/clickFx.ts). */
+@layer base {
+  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary, select, label[for], input[type="checkbox"], input[type="radio"]):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+    transition: filter 120ms ease, transform 90ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 160ms ease;
+  }
+  :where(button, [role="button"], [role="tab"], [role="menuitem"], summary):not(:disabled, [aria-disabled="true"]):hover {
+    filter: brightness(1.12);
+  }
+  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary):not(:disabled, [aria-disabled="true"]):active {
+    transform: scale(0.97);
+    filter: brightness(0.92);
+  }
+  /* Inline text links get an underline on hover so they read as links. */
+  a[href]:not([class*="btn"]):not([class*="block"]):not([class*="rounded"]):hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary, select):focus-visible {
+    outline: 2px solid var(--color-info);
+    outline-offset: 2px;
+  }
+}
+
+@keyframes tl-click-pulse {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-info) 55%, transparent); }
+  100% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--color-info) 0%, transparent); }
+}
+.tl-clicked { animation: tl-click-pulse 420ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary):active { transform: none; }
+  .tl-clicked { animation: none; outline: 2px solid var(--color-info); outline-offset: 2px; }
+}
