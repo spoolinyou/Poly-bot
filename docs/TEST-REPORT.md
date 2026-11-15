@@ -68,6 +68,24 @@ Test accounts were disabled and their sessions revoked after the run (`E2E_USERS
 | Binance.US REST / stream | 200 / reachable | 3.6 ms / 151 ms | 177 ms / 465 ms |
 | api.binance.com | 451 (US blocked; TickLock never uses it) | — | — |
 
+### 2026-11-12 — calls graded while trading is paused, spoof gate, paper holds (D29–D31)
+
+Commit 290e988 · CI 43185080240 green (169 backend, 14 frontend, compose smoke) · deploys 43185079966
+(backend, migration 0006) and 43185079969 (frontend) · health check 43188238859 HEALTH_OK · research
+snapshot 43188238903. Independent review before deploy: 2 correctness findings fixed and tested.
+
+| Check on the live server, 09:05 UTC (23 min after the deploy) | Result |
+|---|---|
+| Markets settled since the deploy | 28 (5m 16, 15m 8, 1h 4): **0 "no call"**, 28 graded, 26 of them called while trading was paused. Before: 2,843 of 3,764 "no call". |
+| Final call right | 28 of 28 — n is far too small to mean anything (95% CI 87.9–100%); live calls, not trades |
+| First CALLED while paused, 5m | 8 of 14 right at 27% of the window on average, avg confidence 82.7%, avg price 75.1¢ — early calls stay unprofitable-looking; n small |
+| Spoof gate, one heartbeat | 16 open markets: 6 blocked, 1 of them for spoof-like liquidity; the old rule would have blocked 10 |
+| Saved settings | version 3 by `system:D31` at 08:42:40 UTC, exit policy `hold`; trades since: 8, all closed at settlement, none sold early |
+| Engine | 20.5% CPU, 177 MB, loop lag 2.4 ms, commit 290e988 |
+
+Not verified yet: the spoof gate's block rate over a full day (one heartbeat is one moment); accuracy of
+calls made while paused over a meaningful sample (wait for ≥ 300 per window).
+
 ## 3. Bugs found by testing (all fixed and re-tested)
 
 See [failures.md](failures.md) for root causes. Found during this verification:
@@ -76,11 +94,43 @@ WebSocket connection crashed** (no live updates); own chat messages didn't show 
 connection was down; chat actions unreachable on phones; E2E accounts on a domain the email
 validator rejects; rollback needed network access to re-fetch old commits.
 
+Found after the merge (health check reading engine state, 2026-11-03): the NO-side probe's
+preview body was missing its `request` wrapper (HTTP 400 every 10 min); the probe's classifier
+read a zero average price as a fill; the Engine's publish loop crashed when discovery added
+markets mid-loop. All fixed with regression tests. ~~NO-side order format: YES terms~~ —
+**withdrawn 2026-11-09**: that preview echo can't tell the two readings apart (review finding). The
+NO-side format is UNVERIFIED again; a post-only probe now decides it, and live NO orders stay
+blocked until it confirms twice.
+
+Offline compose smoke test (CI job `compose-smoke`, first green in run 41676002303): the whole
+stack on recorded venue data with no internet — services up, heartbeat after a soak, 16 markets
+discovered, stale recorded index data halts trading, zero orders.
+
+Found on 2026-11-09 by the health check's new engine-state section: the Engine's CPU grew with
+uptime (spoof filter scanned every market ever seen on each book message) until it hit 100% and
+the index feed went "stale" ~3,100 times a day; and the spoof flag never expired, so 20% of
+markets were blocked for the rest of their window. Both fixed with regression tests that fail on
+the old code; Engine CPU 100% → ~18%, memory 448 → 156 MB, loop lag ~3 ms right after deploy
+(health check 42563819632). Paper data from ≈ 2026-11-04 → 2026-11-09 04:27 UTC was taken under
+the degraded Engine: those trades count toward no gate, and research no longer uses our own
+recording of any market whose feeds were degraded (DECISIONS D26).
+
+Follow-up check 2026-11-09 10:53 UTC (health check 42604403300; Engine up 24 min after the 10:29
+redeploy): CPU 20.8% at 44 markets ≈ 0.47%/market (07:53: 40% at 84 ≈ 0.48%) — scales with markets,
+not uptime; spoof state ≈ 28 per market; loop lag 6 ms; 6 FEED stale errors in 6 h (≈ 130/h before);
+no venue WS ping-timeout drops; no `_publish` failure since 10:05. Index arrival p99 4.9 s in that
+hour comes from the two restarts' backfill (past seconds re-recorded), not live lag. Not yet shown:
+flat CPU over many hours of uninterrupted uptime (the redeploy reset it) — re-checked 2026-11-10.
+
+Long-uptime check 2026-11-10 00:57 UTC (health check 42732128483; Engine up 14.5 h, no restart since
+10:29): CPU 32% at 84 markets ≈ 0.38%/market (10:53: 0.47%) — **not growing with uptime**; spoof state
+≈ 22 per market; loop lag 4.2 ms; 2 FEED stale errors in 6 h; no venue WS ping timeouts (only the
+venue's hourly "max connection age"); no new `_publish` failure; index arrival p99 148 ms. Pass.
+
 ## 4. Not verified yet (and why)
 
 | Item | Why | What unblocks it |
 |---|---|---|
-| NO-side order format | The preview probe existed but was never called (found while writing this report); now wired into the Engine — preview only, never an order | Runs within minutes of this deploy; result shows on Bot → *NO-side order format* and in the logs |
 | Any strategy past its backtest gate | Needs ≥ 300 holdout trades; the recorder has run for under a day | Time — nightly research checks automatically |
 | Live trading | Off by design until a strategy is eligible and you switch it on | Gates + your decision |
 | Email delivery, Stripe, AI buttons with a key | Those secrets were skipped at intake | Add the secrets (README to-do list) |

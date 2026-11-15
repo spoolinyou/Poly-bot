@@ -55,11 +55,11 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 | Item | Finding | Status | Source |
 |---|---|---|---|
 | Formula | fee = Θ × C × p × (1 − p) | ✅ | [Fee Schedule](https://docs.polymarket.us/fees) (2026-11-02) |
-| Taker Θ | **0.0695** from 2026-10-19 (Up/Down markets carry `feeCoefficient: 0.0695` in the API) | ⚠️ prompt said 0.06 | Fee schedule + live API |
+| Taker Θ | **Tiered since 2026-11-11 1:00 PM ET** by trailing-30-day taker volume: **0.095** below $10k, 0.085 below $50k, 0.075 below $250k, 0.0695 from $250k. New accounts pay 0.0695 for their first 7 days. The public market list now shows `feeCoefficient: 0.095` on every open Up/Down market (16 of 16, 2026-11-12). Before: flat 0.0695 from 2026-10-19 | ⚠️ changed; a small account pays 2.4¢ per contract at 50¢ instead of 1.7¢. UNVERIFIED which tier this account is on (the signed API would say) — research prices everything at 0.095 | [Fee Schedule](https://docs.polymarket.us/fees) (2026-11-12) + live `GET /v1/markets?categories=crypto&closed=false` |
 | Maker rebate | Tiered by prior-month maker volume: Tier 1 (< $10M) **none**; Tier 2 −0.0035 … Tier 4 −0.0104. The flat −0.0125 ended 2026-10-19; crypto's extra 17% weekly maker rebate ended 2026-10-15 | ⚠️ prompt said −0.0125 | Changelog 2026-10-12 |
-| Taker rebate | 0% below $250k/month taker volume | ✅ | Fee schedule |
+| Taker rebate | None below $250k of trailing-30-day taker volume (3% to 30% above) | ✅ | Fee schedule (2026-11-12) |
 | Rounding | Each fill rounded to the cent (banker's rounding); order total ≤ rounding of the cumulative exact fee. Small fills can round to $0 — TickLock never splits orders to exploit this | ✅ | Fee schedule |
-| Runtime | Fees read per market at runtime; never hardcoded (a missing coefficient falls back to 0.0695 with a WARN event) | ✅ in code | |
+| Runtime | Fees read per market at runtime; never hardcoded. A missing coefficient falls back to the highest tier, 0.095 (was 0.0695 until 2026-11-12), so a gap can only make a trade look worse | ✅ in code | |
 | Liquidity incentives | Programs exist (`GET /v1/incentives`, Max Spread rules); whether any cover Up/Down markets | ❓ UNVERIFIED — checked after deploy with the API key; strategies ignore rewards until verified | [Liquidity Incentive Program](https://docs.polymarket.us/incentives/liquidity) |
 
 ## 5. Trading mechanics
@@ -74,8 +74,8 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 | Time in force | DAY, GTC, GTD, IOC, FOK | ✅ |
 | Post-only | `participateDontInitiate: true` | ✅ |
 | Order flag | `manualOrderIndicator: MANUAL_ORDER_INDICATOR_AUTOMATIC` (TickLock always sets it) | ✅ |
-| **Price of NO orders** | Docs say "the price always refers to the YES side", but the BUY_SHORT example is ambiguous | ❓ UNVERIFIED — live NO-side entries are blocked until a startup `POST /v1/order/preview` probe (never fills) confirms the convention; paper mode unaffected |
-| Preview | `POST /v1/order/preview` validates an order without placing it | ✅ OpenAPI |
+| **Price of NO orders** | Docs: "the price always refers to the YES side" (→ to pay ≤ L for NO, send 1 − L). Not confirmed by behaviour: the 2026-11-03 preview echo (BUY_SHORT @ 0.57 → `SELL @ 0.57`) fits both readings, since BUY_SHORT is a SELL on the YES book either way and an echo may just repeat the input. The Engine now decides from post-only previews (resting control must pass, crossing control must be refused, then the NO order is refused like a crossing order → YES terms, or rests → NO terms), twice in a row | ❓ UNVERIFIED — live NO entries blocked. Live 2026-11-09 10:18 UTC: preview accepted all three post-only orders, including one that crosses, so **previews don't evaluate crossing** and can't settle this; needs another method (owner's call) |
+| Preview | `POST /v1/order/preview` validates an order without placing it. Body is **wrapped**: `{"request": CreateOrderRequest}`; `POST /v1/orders` takes the same fields **flat**. A flat preview body answers HTTP 400 `{"code":3,"message":"Request is required"}` (live, 2026-11-03) | ✅ [Preview Order](https://docs.polymarket.us/api-reference/orders/preview-order), [Create Order](https://docs.polymarket.us/api-reference/orders/create-order) (2026-11-03) + live response |
 | Cancel-all | `POST /v1/orders/open/cancel` with `{"slugs": []}` (all) or a slug filter | ✅ OpenAPI |
 | Exchange cancel-on-disconnect | Execution reports carry `UNSOLICITED_CXL_REASON_CONNECTION_LOSS`, but the Retail API documents no heartbeat-cancel | ❓ UNVERIFIED — TickLock's own dead-man switch cancels all when its heartbeat stops |
 | Latency stopgap | Orders not processed within 5 s are rejected with "Global Rate Limit Exceeded" (not a real rate limit) | ✅ [Rate Limits](https://docs.polymarket.us/api-reference/rate-limits) |
@@ -115,3 +115,30 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 | US resolution: BRTI 60-obs average vs Chainlink (conflicting) | BRTI family, 60-sample last-minute average, ties Up. Chainlink is international/metals only |
 | US taker Θ = 0.06, maker −0.0125 | Θ = 0.0695 since 2026-10-19; maker rebate 0 at our volume tier |
 | International rules (Chainlink, Binance candle) | Reference only; not traded |
+
+## Index publication timing (measured 2026-11-09 from the server, us-east-1)
+- `GET /v1/asset-prices/history` (1S buckets) serves the candle stamped `T` about 0.1–0.6 s after
+  `T` begins (first seen 856–254 ms before `T+1`, 4 runs × 30 s, 250 ms polls); 0 of 118 candles
+  changed after first being served. So a 1 s candle is final when it appears, and the feed's 1 s
+  cadence + 500 ms stale rule has ~0.5 s of real headroom. ✅ measured (health checks 42560242008,
+  42560541826, 42562269344, 42562519187)
+
+## Free derivatives data reachable without a key (checked 2026-11-12 from the build machine)
+- Kraken Futures public API: `GET https://futures.kraken.com/api/charts/v1/trade/PF_XBTUSD/1m?from=&to=`
+  returns 1,440 one-minute perpetual candles per day (also `PF_ETHUSD`, `PF_SOLUSD`, `PF_XRPUSD`);
+  `/derivatives/api/v3/tickers/<symbol>` returns mark price, funding rate and open interest.
+  ✅ answered HTTP 200. Whether the server can reach it is recorded by every edge research run
+  ("Kraken perpetual candles: n of m fetches ok").
+- Coinbase Advanced Trade `GET /api/v3/brokerage/market/products?product_type=FUTURE` ✅ HTTP 200
+  (US-listed futures; not used yet).
+- Hyperliquid, Deribit, OKX, dYdX public endpoints answered too, but their terms restrict US persons
+  or the venue is offshore: not used (same policy as section 7).
+
+## Upcoming windows (checked 2026-11-13, live)
+- The venue lists Up/Down windows hours ahead (about a day of 5m/15m/1h windows) with
+  `status: MARKET_STATUS_CLOSED`, `ep3Status: CLOSED`, `closed: true` and no `priceToBeat`, until the
+  window opens. They are returned by `GET /v1/markets?categories=crypto&closed=true&endDateMin=…&endDateMax=…`
+  (`endDate` is 30 min after the window ends) and by `GET /v1/market/slug/{slug}`. ✅ live
+- At the open the market is listed by `closed=false` with `MARKET_STATUS_OPEN` (observed 12.5 s after
+  a 07:15 open, with `priceToBeat` already stamped). How many seconds after the start the status
+  flips is not measured precisely; the Engine checks every ~2 s and trades only once it reads OPEN.

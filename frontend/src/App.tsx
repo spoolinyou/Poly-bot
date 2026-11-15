@@ -10,6 +10,9 @@ const Grid = lazy(() => import("./pages/Grid"));
 const Market = lazy(() => import("./pages/Market"));
 const Bot = lazy(() => import("./pages/Bot"));
 const Strategies = lazy(() => import("./pages/Strategies"));
+const Calls = lazy(() => import("./pages/Calls"));
+const Review = lazy(() => import("./pages/Review"));
+const Backtest = lazy(() => import("./pages/Backtest"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Performance = lazy(() => import("./pages/Performance"));
 const Chat = lazy(() => import("./pages/Chat"));
@@ -41,6 +44,9 @@ export default function App() {
       <Route path="/market/:slug" element={<Guard><Market /></Guard>} />
       <Route path="/performance" element={<Guard><Performance /></Guard>} />
       <Route path="/strategies" element={<Guard><Strategies /></Guard>} />
+      <Route path="/calls" element={<Guard><Calls /></Guard>} />
+      <Route path="/review" element={<Guard><Review /></Guard>} />
+      <Route path="/backtest" element={<Guard role="admin"><Backtest /></Guard>} />
       <Route path="/chat" element={<Guard><Chat /></Guard>} />
       <Route path="/chat/:channel" element={<Guard><Chat /></Guard>} />
       <Route path="/account" element={<Guard><Account /></Guard>} />

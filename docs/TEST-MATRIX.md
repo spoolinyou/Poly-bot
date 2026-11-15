@@ -45,6 +45,20 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Fees: exact formula, banker's rounding, schedule examples | `test_venue_basics.py` | Unit |
 | Fair value phases and the final-minute variance | `test_fairvalue.py` | Unit |
 | Market parsing, books, index series from recorded responses | `test_venue_basics.py` (fixtures in `tests/fixtures/venue/`) | Unit |
+| Offline venue (`VENUE_MODE=fixtures`): recorded data only, signed host refused, never signs | `test_venue_fixtures.py`, `test_hard_rules.py::test_fixtures_mode_never_signs_even_with_keys_present` | Unit |
+| Preview body wrapped in `request`, create body flat | `test_hard_rules.py::test_preview_wraps_the_order_and_create_sends_it_flat` | Unit |
+| Engine publish loop survives markets added mid-iteration | `test_engine_publish.py` | Unit |
+| Spoof filter: per-market state, cost independent of ended markets, pruned with the market, flags expire after 60 s | `test_spoof_filter_bounded.py` | Unit |
+| Call ledger: checkpoints can't be backdated, firsts/flips/final graded, history rebuild, CI/break-even/edge | `test_call_ledger.py`, `tests/api/test_api.py::test_call_ledger_summary_and_recent` | Unit + API |
+| Every setting has an explanation; bounds from the schema | `test_settings_help.py`, `tests/api/test_api.py::test_settings_page_gets_help_for_every_setting` | Unit + API |
+| Early value enters early on its own bars; others still need CALLED/LOCKED; params from settings | `test_strategies_quick.py` | Unit |
+| Quick backtest compares the same markets; lists unsimulated settings; sweep dev/holdout + checks | `test_strategies_quick.py`, `tests/api/test_api.py::test_backtest_job_is_queued_validated_run_and_read` | Unit + API |
+| Call panel shows side, confidence, first call; settings unit conversions | `frontend/tests/callpanel.test.tsx`, `frontend/tests/settings.test.ts` | Frontend unit |
+| NO-side probe decides from post-only behaviour with two controls; only previews; two matching answers; old answers discarded; change locks | `test_hard_rules.py::test_no_side_probe_*`, `::test_stored_no_side_answer_*`, `::test_engine_needs_two_matching_probe_answers_and_locks_on_change` | Unit |
+| Spoof window bounded (≥ 30 s) and expires | `test_hard_rules.py::test_spoof_flags_count_for_a_bounded_recent_window` | Unit |
+| Fixtures mode refused in production; each fixture market gets its own book | `test_venue_fixtures.py` | Unit |
+| Research ignores our recording of a market when a required feed was degraded in its window | `test_spoof_filter_bounded.py::test_research_skips_our_recording_when_a_feed_was_degraded` | Unit |
+| Whole stack offline: services up, heartbeat, discovery, stale-feed halt, no orders, no internet | `infra/tests/compose_smoke.sh` (CI `compose-smoke`) | Integration |
 
 ## Accounts, roles, security
 
@@ -85,3 +99,47 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Deploy, auto-rollback, migrations | `2 · Deploy backend` runs (DEPLOY_OK, migration 0004 applied) | Live |
 | Dashboard publish + edge path | `3 · Deploy frontend` run checks the site and API through the edge | Live |
 | Services, feeds, latency, backups | `5 · Health check` (cron every 6 h) | Live |
+| A risk filter blocks trading but the call is still made, recorded, graded and announced once; LOCKED is not tradeable while blocked (D29) | `backend/tests/test_call_vs_trade_gate.py` (12); live: Research snapshot "since calls are recorded while trading is paused" | CI + Live |
+| Spoof gate: a level pushed down the book keeps its age; flicker never counts for sizing; block only when rested size < minimum depth (D30) | `test_call_vs_trade_gate.py`, `test_hard_rules.py` (spoof), `test_spoof_filter_bounded.py`; live: heartbeat gate counters in `5 · Health check` | CI + Live |
+| Paper holds to settlement; migration 0006 saves a new settings version and keeps every other saved value (D31) | `test_paper_holds_to_settlement_by_default`; migration run up, twice, and down on a scratch database; live: Research snapshot "paper trades by exit" | CI + Live |
+
+## Edge research (D34, D35)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| No feature can see the future: everything arriving after the decision second is rewritten and the label flipped, and every feature and quote stays identical (5m, 15m, 1h) | `test_edge_research.py::test_no_feature_can_see_the_future`; repeated on real markets by every run ("Look-ahead self-check") | CI + Live |
+| The look-ahead check can fail: a feature peeking 30 s ahead, one reading later spot, and one reading the result are all caught | `test_the_leak_check_catches_planted_leaks` | Unit |
+| Views cut index ticks by arrival time, futures candles by close, earlier results by publication | `test_views_cut_every_series_at_the_decision_second` | Unit |
+| Order-flow imbalance, trade flow, distance and streak features match hand-worked examples | `test_order_flow_imbalance_matches_a_hand_example`, `test_trade_flow_and_streak_features`, `test_distance_feature_has_the_sign_of_the_gap_to_the_price_to_beat` | Unit |
+| P&L includes the 0.095 taker fee and 1¢ slippage; "right 80% at 83¢" loses money | `test_pnl_includes_the_new_fee_tier_and_slippage` | Unit |
+| Intervals widen when rows move together | `test_rows_that_move_together_widen_the_interval` | Unit |
+| Train / choose / final slices are in time order with an hour's gap | `test_split_is_in_time_order_with_a_gap` | Unit |
+| A feature is credited only for what it adds beyond the price | `test_a_feature_is_judged_on_what_it_adds_beyond_the_price` | Unit |
+| A rule calls each market once, at the first qualifying checkpoint; verdict labels | `test_a_rule_calls_each_market_once_at_the_first_checkpoint_that_qualifies` | Unit |
+| No edge is "found" in an efficient simulated market; a planted 20 s lag is found, ranked first and beats the price out of sample | `test_pipeline_finds_no_edge_when_the_price_is_efficient`, `test_pipeline_finds_a_planted_lag_and_ranks_lead_lag_features_first` | Unit |
+| The loader returns exactly what was recorded (all 96 features equal a direct build), the job runs end to end, and its database session refuses a write | `tests/api/test_edge_loader.py` | API (Postgres) |
+| The nightly re-run reports ok / failed / timeout and never raises | `test_the_nightly_rerun_reports_ok_failure_and_timeout_without_raising` | Unit |
+| The button's arguments are a fixed list (a request file can't inject a command) | `infra/scripts/edge_job.sh` rejects unknown options and non-commit refs; `infra/tests/edge_job_test.sh` | CI |
+| A missing fee coefficient is charged at the highest tier | `test_call_ledger.py` (history row without a coefficient) | Unit |
+
+## Reversed calls (D36)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| One flip that sticks is a loss, whichever side wins; three flips ending reversed too | `test_reversed_call.py::test_one_flip_that_sticks_is_a_loss_even_when_the_new_side_wins`, `…_when_the_first_side_wins_too`, `test_three_flips_end_reversed_and_are_a_loss` | Unit |
+| A flip that flips back, and a call that never flips, are graded on their side as before; no call stays no call | `test_a_flip_that_flips_back_is_graded_on_its_side`, `test_a_call_that_never_flips_is_graded_as_before` | Unit |
+| CALLED on one side then LOCKED on the other (no FLIPPED shown) is a reversal; a first call that is a lock is not | `test_a_lock_on_the_other_side_without_a_flipped_state_is_a_reversal_too`, `test_a_first_call_that_is_a_lock_stays_a_win` | Unit |
+| Applies while trading is paused; the ledger's final read is wrong and says what it flipped from; history rebuilt from old events uses the rule | `test_the_rule_applies_while_trading_is_paused`, `test_the_ledger_marks_the_final_call_wrong_and_says_what_it_flipped_from`, `test_history_rebuilt_from_old_events_uses_the_new_rule` | Unit |
+| Migration 0007 regrades past rows, labels them, leaves every other row untouched, is safe to run twice and restores exactly on downgrade | `tests/api/test_migration_0007.py` | API (Postgres) |
+| The dashboard says "wrong (flipped)" with the reason | `frontend/tests/result.test.ts` | Unit |
+
+## Live view rollover (D37)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| One card per coin and window length; it switches to the next window at the open; between windows it shows the next one; if the next is unknown the ended one stays a minute; it says how the last window ended | `tests/test_rollover.py::test_one_card_per_slot_switches_at_the_open_and_says_how_the_last_window_ended`, `test_each_coin_and_window_length_has_its_own_card` | Unit |
+| Windows opening within 3 min are loaded before they open, their books stream, an hour-away window is not | `test_discovery_loads_the_next_windows_before_they_open` | Unit |
+| A window the venue has not opened is never traded; once open it is | `test_a_window_the_venue_has_not_opened_is_never_traded` | Unit |
+| An opened window is checked directly until the venue says open, then no more | `test_an_opened_window_is_checked_directly_until_the_venue_says_open` | Unit |
+| The signal feed keeps its newest 40 entries for a page load | `test_the_signal_feed_keeps_its_newest_entries_for_a_page_load`; `GET /api/live/signals` | Unit |
+| The card's last-window line: right / wrong (flipped) / settling / no call | `frontend/tests/lastwindow.test.tsx` | Unit |

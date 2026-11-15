@@ -175,3 +175,162 @@ FIX:            Engine task `_probe_convention` (every 60 s, ≤ 1 attempt per 1
                 calls preview and reads the echo correctly.
 GENERALIZES TO: a safety check that gates something must be scheduled and visible — grep for
                 callers of every gate's input, not just its definition.
+
+## 2026-11-03 — NO-side probe answered HTTP 400 "Request is required" every 10 minutes
+TRIED:          the Engine's preview-only probe on the live server (deploy 41669216092).
+OBSERVED:       `5 · Health check` (new read-only engine-state section) showed every attempt
+                "inconclusive (error)": `HTTP 400 {"code":3,"message":"Request is required"}`.
+ROOT CAUSE:     `POST /v1/order/preview` takes the order wrapped as `{"request": {...}}`, unlike
+                `POST /v1/orders`, which is flat (venue docs, Preview Order / Create Order). The
+                client sent the flat body to both.
+FIX:            preview wraps the body; create stays flat; test
+                `test_preview_wraps_the_order_and_create_sends_it_flat`. Verified: deploy
+                41676963142, then health check 41677893328 — probe concluded at 16:44 UTC.
+GENERALIZES TO: sibling endpoints of one API can differ in envelope — read each endpoint's
+                schema; a gate that only ever errors must surface its error text somewhere visible.
+
+## 2026-11-03 — Probe decided "yes_terms" from a zero average price
+TRIED:          reviewed the first conclusive probe result before trusting it.
+OBSERVED:       echo `side SELL, price 0.57 (= sent), cumQuantity 0, avgPx "0.0000"`; the code took
+                `avgPx is not None` as "would trade now", so the answer came from a default field.
+ROOT CAUSE:     a preview always echoes avgPx ("0.0000" when nothing matched); the classifier
+                treated presence as a fill. The right evidence (SELL at X on the YES book) was
+                present but unused, and the price-only case was mis-weighted.
+FIX:            a fill needs cum > 0 and avgPx > 0; YES terms = SELL echoed at X; NO terms = echo at
+                1 − X; X = 0.50 is undecidable; anything else stays unknown. Tests cover the live
+                echo shape and the zero-avgPx case (fails on the old code). The stored live answer
+                (yes_terms) is the same under the fixed logic.
+GENERALIZES TO: a gate's conclusion must rest on a field that can only take that value for that
+                reason — check every "is not None" against the API's defaults.
+
+## 2026-11-03 — Engine task _publish crashed: "dictionary changed size during iteration"
+TRIED:          read the latest ERROR events through the health check.
+OBSERVED:       8 crashes in 24 h on the live server (the loop retried, so the dashboard only
+                missed a publish).
+ROOT CAUSE:     `_publish` iterated `self.markets.values()` and awaited the Redis publish inside
+                the loop; the discovery task added markets during those awaits.
+FIX:            iterate a snapshot (`list(...)`); a scan found no other loop over Engine state that
+                awaits inside. `tests/test_engine_publish.py` adds markets during the publish and
+                reproduces the exact RuntimeError without the fix.
+GENERALIZES TO: in asyncio, any `await` inside a loop over shared state is a yield point — loop
+                over a copy.
+
+## 2026-11-09 — Engine CPU grew with uptime until the index feed went "stale" ~3,100×/day
+TRIED:          6-day health check; added read-only diagnostics (arrival delay, batching, missing
+                seconds), timed the venue's candles directly from the server, `docker stats`.
+OBSERVED:       FEED stale events per day 23 → 533 → 1,680 → 2,948 → 3,107 → 3,132 since the
+                11-03 restart; recorded index arrival p50 0.73 s / p99 3.4 s / max 7.3 s in batches
+                of up to 5, no missing seconds; the venue itself published each candle ~0.1 s into
+                its second, never revised; Engine container at 100% CPU, venue WS dropping every
+                minute on keepalive ping timeouts. A fresh local Engine used ~25% CPU — but in REST
+                mode (no keys), so it never exercised the WebSocket book stream.
+ROOT CAUSE:     `SpoofFilter.observe` ran on every book message and looped over one flat dict of
+                (slug, side, price) for every market ever seen; entries of ended markets were never
+                removed. Benchmark: 12.8 µs per message at start, 2,319 µs after 6 days of ended
+                windows. The starved loop answered pings late, so the WS reconnected, adding load.
+FIX:            per-market state, dropped when the Engine prunes the market (`_forget_market`, also
+                the recorder's per-market cache): ~15–22 µs flat. Heartbeat carries `loop_lag_ms`
+                and `spoof_state`; the health check reads them. Tests fail on the old code
+                (17 → 2,441 µs). Verified: deploy 42561827149, Engine CPU 100% → 16–19%, memory
+                448 → 166 MB, loop lag ~4 ms, no WS drops.
+GENERALIZES TO: per-event work must be O(that event), never O(history) — key state by entity and
+                drop it with the entity; reproduce load in the mode production runs (WS vs REST).
+
+## 2026-11-09 — A market stayed NO_TRADE_RISK for the rest of its window after 3 spoof flags
+TRIED:          checked what the never-shrinking spoof `flagged` set did to trading.
+OBSERVED:       `recently_spoofed(slug) >= 3` → NO_TRADE_RISK; flags never expired, so 1,847 of
+                9,220 markets (20%) in a week were blocked for good once flagged (~30–42k state
+                entries a day).
+ROOT CAUSE:     "recently" had no time window; ordinary one-tick flicker accumulates flags.
+FIX:            flags count (and the flagged size is ignored for sizing, the hard rule) for
+                `SPOOF_RECENT_MS` = 60 s, then expire. Test `test_spoof_flag_is_recent_not_forever`.
+GENERALIZES TO: a name like "recent" is a requirement — give it a window and a test.
+
+## 2026-11-09 — "NO-side order format confirmed" rested on evidence that fits both readings
+TRIED:          independent review of the branch before the PR (clean-review).
+OBSERVED:       the probe stored `yes_terms` because the preview echoed `side: SELL, price: X`.
+ROOT CAUSE:     BUY_SHORT is a SELL on the single YES book under either price convention, and an
+                echo that repeats the submitted price fits both — so neither field discriminates.
+                The first fix (2026-11-03) removed one non-discriminating signal (a zero avgPx) and
+                promoted another. Live trading was off, so no order used it.
+FIX:            behaviour, not echoes: three post-only previews (a resting order that must pass, a
+                crossing order that must be refused, then the NO order: refused like the crossing
+                one → YES terms; rests → NO terms; anything else → unknown). Two matching answers
+                10 min apart before it counts; answers from older methods are discarded at startup;
+                a changed answer locks NO orders until a human clears it. Tests cover every branch,
+                including "everything refused for lack of funds" (must not read as YES terms).
+GENERALIZES TO: before calling a test conclusive, ask what each outcome would look like under
+                every hypothesis — if the evidence is the same, it isn't evidence.
+
+## 2026-11-12 — Three of four markets ended "no call" although the model had called them right
+TRIED:          owner read the Calls page: early reads were right, yet the market showed "no call".
+OBSERVED:       live ledger 11-10 → 11-12: 2,843 of 3,764 markets "no call"; those markets were in
+                NO-TRADE: RISK for 99.6–99.8% of their window; the read at 90% of the window was right
+                in 97.3% (5m), 92.9% (15m), 88.5% (1h) of them.
+ROOT CAUSE:     one state machine answered two questions. NO-TRADE: RISK (may we trade?) was ranked
+                above the model states (what is the call?), so a filter that was on most of the time
+                erased the call. The spoof filter made it near-permanent (next entry).
+FIX:            the call is carried next to the trade state (`Signal.call_state`), recorded, shown
+                and graded while trading is paused; trade gates unchanged (D29). Tests
+                `test_call_vs_trade_gate.py` (14).
+GENERALIZES TO: when one value answers two questions, the more cautious answer silently wins both —
+                give each question its own field, and measure how often each state actually occurs.
+
+## 2026-11-12 — The spoof gate was on ~68% of the time: a re-quoted book looked spoofed
+TRIED:          block-reason time shares from signal events (Research snapshot run 43149151862).
+OBSERVED:       "spoof-like liquidity" in the reason for ~68% of all window time, 2,780 markets.
+ROOT CAUSE:     a level pushed from 5th to 6th place by a better quote was treated as vanished:
+                dropped, re-aged when it came back, flagged if that took < 1.5 s. Three flags in a
+                minute blocked the market — whether or not stable size was there to trade against.
+FIX:            a level within the best 10 keeps its age; trading is blocked when the size that has
+                rested (hard rule: only that is ever counted) is below the minimum depth; sizing never
+                falls back to the raw book (D30). Tests: `test_a_level_pushed_down_the_book_has_not_vanished`,
+                `test_a_requoting_book_with_stable_size_is_not_blocked_but_flicker_never_counts`.
+                Live effect not measured yet: heartbeat counters added for the health check.
+GENERALIZES TO: a detector that fires most of the time detects nothing — check its base rate on
+                live data before letting it gate anything.
+
+## 2026-11-12 — Paper sold winners on model noise; paper, live and backtest each did something different
+TRIED:          counterfactual on the 177 early paper exits (Research snapshot run 43182396022).
+OBSERVED:       realized −$324.17; held to settlement +$26.26; 114/177 would have won; all 88 held
+                trades won; locked_only positions were sold 5 s after entry.
+ROOT CAUSE:     entry needs model > price by 2¢, exit fired at model < bid by 2¢; the model's
+                confidence moves by more than that band second to second, so positions were bought
+                and sold on noise, paying spread and fee twice. Live always holds and backtests never
+                simulated exits, so paper P&L predicted neither.
+FIX:            paper holds to settlement by default; migration 0006 applies it to the saved
+                settings (D31).
+GENERALIZES TO: paper must do exactly what live would do, or its numbers describe a third system.
+
+## 2026-11-12 — Every graded market's "final state" read HALTED
+TRIED:          counted final calls by the state they ended in (Research snapshot run 43297466994).
+OBSERVED:       1,693 of 1,694 graded markets had final_state HALTED.
+ROOT CAUSE:     the state is read at grading, after the window closed and the market halted; the
+                last halt overwrote what the call had been.
+FIX:            a halt or a data gap no longer overwrites the remembered call state (`apply`).
+                Rows already recorded keep HALTED; the graded side and result were never affected.
+GENERALIZES TO: read a value at the moment it means something, not at teardown.
+
+## 2026-11-13 — A research snapshot query timed out while the edge research job was running
+TRIED:          pressed Research snapshot and Edge research in the same push (run 43351940891).
+OBSERVED:       "canceling statement due to statement timeout" on the window-time query (240 s);
+                the same query finished well inside the limit when run alone (run 43297466994).
+ROOT CAUSE:     both jobs read the large signal_events / book_snapshots tables at once on a 2-vCPU
+                server; neither knew about the other.
+FIX:            both buttons share one GitHub concurrency group (`server-research`), so they queue.
+GENERALIZES TO: heavy read jobs on a single small server need one queue, not just their own limits.
+
+## 2026-11-13 — The live card vanished at every close and came back 20–45 s into the next window
+TRIED:          owner watched the live grid across window boundaries.
+OBSERVED:       a card disappeared ~5 s after its window closed; the next window's card and call
+                appeared 20–45 s after it opened. Edge research: 604 of 3,346 five-minute markets had
+                any quote recorded at 5% of the window.
+ROOT CAUSE:     discovery read only the venue's open-markets list every 20 s, and the venue opens a
+                window at its start, so a new window was unknown until the next poll; the grid listed
+                markets, not coin-and-window slots, so nothing filled the gap.
+FIX:            the Engine pre-lists windows opening in the next 3 min (the venue lists them hours
+                ahead as CLOSED), checks each directly at its open, and never trades one before the
+                venue says open; the grid has one card per slot that rolls over (D37). Tests
+                `tests/test_rollover.py`, `frontend/tests/lastwindow.test.tsx`.
+GENERALIZES TO: a poll interval is a latency floor — when the next item's time is known in advance,
+                fetch it in advance and gate the action on the live status instead.

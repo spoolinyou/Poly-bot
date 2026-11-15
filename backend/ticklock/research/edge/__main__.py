@@ -1,0 +1,53 @@
+"""CLI: `python -m ticklock.research.edge run|show|selftest`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+from ticklock.research.edge import report
+
+DEFAULT_OUT = "/var/lib/ticklock/data/edge"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="ticklock.research.edge")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="build the dataset (finished days are cached) and the report")
+    r.add_argument("--out", default=DEFAULT_OUT)
+    r.add_argument("--days", type=int, default=30)
+    r.add_argument("--no-perp", action="store_true", help="don't fetch Kraken perpetual candles")
+    r.add_argument("--rebuild", action="store_true", help="ignore cached days")
+    s = sub.add_parser("show", help="print one report section")
+    s.add_argument("section", choices=report.SECTIONS)
+    s.add_argument("--out", default=DEFAULT_OUT)
+    sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
+    if a.cmd == "run":
+        from ticklock.research.edge import pipeline
+        try:
+            rep = pipeline.main_run(a.out, a.days, not a.no_perp, a.rebuild)
+        except pipeline.AlreadyRunning as exc:
+            print(f"EDGE_RUN_BUSY: {exc}")
+            return 3
+        print("\n".join(report.section(rep, "summary")))
+        # OK only when the whole analysis ran. Too little data is not a failure, but it is not a result either.
+        print("EDGE_RUN_OK" if rep.get("status") == "ok" else f"EDGE_RUN_INCOMPLETE: {rep.get('status')}")
+        return 0
+    if a.cmd == "show":
+        f = Path(a.out) / "report.json"
+        if not f.exists():
+            print("no report yet: run the job first")
+            return 1
+        print("\n".join(report.section(json.loads(f.read_text()), a.section)))
+        return 0
+    from ticklock.research.edge import selftest
+    return selftest.main()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

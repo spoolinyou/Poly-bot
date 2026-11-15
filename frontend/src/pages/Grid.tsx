@@ -1,11 +1,13 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Card, Empty, StateBadge, Spinner } from "../components/ui";
+import { CallPanel, Card, Empty, StateBadge, Spinner } from "../components/ui";
 import { useAuth } from "../lib/auth";
-import { cents, countdown, num, pct } from "../lib/format";
+import { cents, countdown, num, pct, clock } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
+import { resultLabel } from "../lib/states";
 import { HORIZON_LABEL, type Feeds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
+import { get } from "../lib/api";
 import { live } from "../lib/ws";
 
 function distance(r: GridRow): { usd: number | null; sigma: number | null } {
@@ -28,9 +30,13 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
           <div className="text-sm font-semibold uppercase">{r.asset} <span className="font-normal normal-case text-muted">· {HORIZON_LABEL[r.horizon] ?? r.horizon}</span></div>
           <div className="num text-xs text-muted">{pre ? `opens in ${countdown((r.window_start_ms - now) / 1000)}` : `${countdown(left)} left`}</div>
         </div>
-        <StateBadge state={r.state} side={r.side} />
+        <div className="flex flex-col items-end gap-1">
+          <StateBadge state={r.blocked && r.call_state ? r.call_state : r.state} side={r.side} />
+          {r.blocked && <span title={`Trading paused: ${r.blocked}. The call still stands and is graded.`} className="rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10px] font-semibold text-warn">TRADE PAUSED</span>}
+        </div>
       </div>
-      <div className="mt-2 h-1 overflow-hidden rounded bg-panel2"><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
+      <div className="mt-2 h-1 overflow-hidden rounded bg-panel2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
+      <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} callState={r.call_state} blockedWhy={r.blocked} />
       <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>
@@ -43,12 +49,29 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
         <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>
       </dl>
       {r.reason && <p className="mt-2 line-clamp-2 text-[11px] text-muted" title={r.reason}>{r.reason}</p>}
+      <LastWindow p={r.previous} />
       <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
         {r.traded ? <span className="rounded bg-info/10 px-1.5 py-0.5 text-info">bot window</span> : <span className="rounded bg-panel2 px-1.5 py-0.5 text-muted">watch only</span>}
         {r.rule !== "RECOGNIZED" && <span className="rounded bg-warn/15 px-1.5 py-0.5 text-warn">rule {r.rule.toLowerCase()} → no trade</span>}
         {admin && r.size && <span className="rounded bg-lock/15 px-1.5 py-0.5 text-lock" title={r.size.why}>size ${num(r.size.usd)}</span>}
       </div>
     </Link>
+  );
+}
+
+/** One line under the card: how the previous window of this coin and length ended. */
+export function LastWindow({ p }: { p: GridRow["previous"] }) {
+  if (!p) return null;
+  const called = p.side && p.call !== "WATCHING" && p.call !== "UNDECIDED" && p.call !== "LEAN";
+  const verdict = p.result ? resultLabel(p.result, p.reversed ? "the first side" : null, p.side) : null;
+  return (
+    <p className="mt-2 border-t border-line pt-1.5 text-[11px] text-muted" title={verdict?.title || undefined}>
+      Last window ({clock(p.window_end_ms, false)}):{" "}
+      {called ? <span className={p.side === "UP" ? "text-up" : "text-down"}>{p.side === "UP" ? "▲" : "▼"} {p.side}</span> : "no call"}
+      {p.result == null ? <span> · settling…</span> : called && verdict ? (
+        <span className={clsx("font-semibold", p.result === "WIN" ? "text-up" : p.result === "LOSS" ? "text-down" : "")}> · {verdict.text}</span>
+      ) : p.outcome ? <span> · went {p.outcome}</span> : null}
+    </p>
   );
 }
 
@@ -88,8 +111,19 @@ export default function GridPage() {
   const horizon = params.get("h") ?? "all";
   const [signals, setSignals] = useState<(SignalMsg & { at: number })[]>([]);
   useEffect(() => {
+    let alive = true;
+    // first paint: the Engine's kept feed, so the list is never empty after a reload (D37)
+    get<{ items: SignalMsg[] }>("/api/live/signals").then((d) => {
+      if (!alive) return;
+      setSignals((s) => {
+        const seen = new Set(s.map((x) => `${x.slug}|${x.state}|${x.at}`));
+        const kept = (d.items ?? []).map((x) => ({ ...x, at: x.at ?? Date.now() })).filter((x) => !seen.has(`${x.slug}|${x.state}|${x.at}`));
+        return [...s, ...kept].sort((a, b) => b.at - a.at).slice(0, 40);
+      });
+    }).catch(() => undefined);
     live.subscribe(["signal"]);
-    return live.on("signal", (d: SignalMsg) => setSignals((s) => [{ ...d, at: Date.now() }, ...s].slice(0, 30)));
+    const off = live.on("signal", (d: SignalMsg) => setSignals((s) => [{ ...d, at: d.at ?? Date.now() }, ...s].slice(0, 40)));
+    return () => { alive = false; off(); };
   }, []);
   const rows = useMemo(() => (grid?.markets ?? []).filter((r) => (asset === "all" || r.asset === asset) && (horizon === "all" || r.horizon === horizon)), [grid, asset, horizon]);
   const assets = useMemo(() => [...new Set((grid?.markets ?? []).map((r) => r.asset))], [grid]);
@@ -116,22 +150,28 @@ export default function GridPage() {
       </div>
       {grid?.delayed_s ? <div className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs text-warn">Free plan: this view is {grid.delayed_s} s behind real time. <Link className="underline" to="/plans">See plans</Link>.</div> : null}
       {!grid ? <div className="flex justify-center p-10"><Spinner /></div> : rows.length === 0 ? (
-        <Empty>No open markets right now. The Engine finds new windows from the official API every 20 seconds.</Empty>
+        <Empty>No markets right now. The Engine loads each window from the official API a few minutes before it opens.</Empty>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {rows.map((r) => <MarketCard key={r.slug} r={r} now={now} ts={grid.ts} admin={can("admin")} />)}
+          {/* keyed by coin and window length: the card stays put and rolls to the next window (D37) */}
+          {rows.map((r) => <MarketCard key={`${r.asset}-${r.horizon}`} r={r} now={now} ts={grid.ts} admin={can("admin")} />)}
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="Signal changes" className="lg:col-span-1">
-          {signals.length === 0 ? <p className="text-xs text-muted">LOCKED, FLIPPED and AT-RISK changes appear here as they happen.</p> : (
+          {signals.length === 0 ? <p className="text-xs text-muted">Calls, flips, locks and results appear here as they happen.</p> : (
             <ul className="space-y-2 text-xs">
               {signals.map((s, i) => (
                 <li key={`${s.slug}-${s.at}-${i}`} className="flex items-center gap-2">
-                  <span className="num text-muted">{new Date(s.at).toLocaleTimeString()}</span>
+                  <span className="num text-muted">{clock(s.at)}</span>
                   <Link className="font-medium uppercase" to={`/market/${s.slug}`}>{s.asset} {s.horizon}</Link>
                   <StateBadge state={s.state} side={s.side} />
-                  <span className="num text-muted">{pct(s.confidence)}</span>
+                  {s.state === "RESOLVED" && s.result ? (
+                    <span className={clsx("font-semibold", s.result === "WIN" ? "text-up" : s.result === "LOSS" ? "text-down" : "text-muted")}
+                      title={resultLabel(s.result, s.reversed ? "the first side" : null, s.side).title || undefined}>
+                      {resultLabel(s.result, s.reversed ? "the first side" : null, s.side).text}
+                    </span>
+                  ) : <span className="num text-muted">{pct(s.confidence)}</span>}
                 </li>
               ))}
             </ul>

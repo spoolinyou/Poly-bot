@@ -199,7 +199,7 @@ export default function ChatPage() {
                       <span className="text-sm font-semibold">{m.user.name}</span>
                       {m.user.staff_badge && <span title="Verified TickLock staff" className="text-info">✔</span>}
                       <RoleTag a={m.user} />
-                      <span className="text-[11px] text-muted">{new Date(m.created_at).toLocaleString()}{m.edited_at && " (edited)"}</span>
+                      <span className="text-[11px] text-muted">{new Date(m.created_at).toLocaleString(undefined, { hour12: true })}{m.edited_at && " (edited)"}</span>
                     </div>
                     {m.deleted ? <div className="text-sm italic text-muted">message deleted</div> : <Body m={m} me={user?.display_name ?? ""} />}
                     {m.attachments.map((a) => <img key={a.id} src={a.url} alt="Uploaded image" loading="lazy" width={a.w} height={a.h} className="mt-1 max-h-72 w-auto max-w-full rounded-md border border-line" />)}

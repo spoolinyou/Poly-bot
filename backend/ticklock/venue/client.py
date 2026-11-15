@@ -205,19 +205,23 @@ class VenueClient:
 
     # ------------------------------------------------------------ public market data
     async def list_markets_page(self, offset: int = 0, limit: int = 100, closed: bool = False,
-                                end_date_min: str | None = None, categories: str = "crypto") -> list[dict[str, Any]]:
+                                end_date_min: str | None = None, categories: str = "crypto",
+                                end_date_max: str | None = None) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"categories": categories, "closed": str(closed).lower(),
                                   "limit": limit, "offset": offset}
         if end_date_min:
             params["endDateMin"] = end_date_min
+        if end_date_max:
+            params["endDateMax"] = end_date_max
         data = await self._request("GET", "/v1/markets", params=params)
         return list(data.get("markets") or [])
 
     async def list_updown_markets(self, closed: bool = False, end_date_min: str | None = None,
-                                  max_pages: int = 40) -> list[UpDownMarket]:
+                                  max_pages: int = 40, end_date_max: str | None = None) -> list[UpDownMarket]:
         out: list[UpDownMarket] = []
         for page in range(max_pages):
-            batch = await self.list_markets_page(offset=page * 100, closed=closed, end_date_min=end_date_min)
+            batch = await self.list_markets_page(offset=page * 100, closed=closed, end_date_min=end_date_min,
+                                                 end_date_max=end_date_max)
             for m in batch:
                 parsed = parse_market(m)
                 if parsed:
@@ -225,6 +229,17 @@ class VenueClient:
             if len(batch) < 100:
                 break
         return out
+
+    async def list_upcoming_updown(self, now_ms_: int, ahead_s: int = 180) -> list[UpDownMarket]:
+        """Up/Down windows that open within `ahead_s`. The venue lists them hours ahead as
+        MARKET_STATUS_CLOSED (live, 2026-11-13); their expiry (endDate) is 30 min after the window
+        ends, so the query asks for expiries in [now + 30 min, now + 30 min + 1 h + ahead]."""
+        lo = now_ms_ // 1000 + 1800
+        hi = lo + 3600 + ahead_s
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        found = await self.list_updown_markets(closed=True, end_date_min=time.strftime(fmt, time.gmtime(lo)),
+                                               end_date_max=time.strftime(fmt, time.gmtime(hi)), max_pages=5)
+        return [mk for mk in found if 0 < mk.window_start_ms - now_ms_ <= ahead_s * 1000]
 
     async def get_market(self, slug: str) -> UpDownMarket | None:
         data = await self._request("GET", f"/v1/market/slug/{slug}")
@@ -272,9 +287,12 @@ class VenueClient:
         return result
 
     async def preview_order(self, req: OrderRequest, min_qty: Decimal = Decimal("0.01")) -> dict[str, Any]:
-        """Validates an order with the exchange without placing it."""
+        """Validates an order with the exchange without placing it. Unlike POST /v1/orders (flat body),
+        the preview body wraps the order: {"request": CreateOrderRequest} (docs: Preview Order,
+        checked 2026-11-03; a flat body answers HTTP 400 "Request is required")."""
         validate_order(req, min_qty)
-        result: dict[str, Any] = await self._request("POST", "/v1/order/preview", signed=True, json=req.body())
+        result: dict[str, Any] = await self._request("POST", "/v1/order/preview", signed=True,
+                                                     json={"request": req.body()})
         return result
 
     # ------------------------------------------------------------ signed: order entry
@@ -295,3 +313,13 @@ class VenueClient:
         result: dict[str, Any] = await self._request("POST", "/v1/orders/open/cancel", signed=True,
                                                      json={"slugs": slugs or []})
         return result
+
+
+def make_client(settings: Any, signer: VenueSigner | None = None) -> VenueClient:
+    """The one way services build a venue client. VENUE_MODE=fixtures replays recorded public
+    responses offline and always drops the signer, so nothing can be signed in that mode."""
+    if settings.venue_mode == "fixtures":
+        from ticklock.venue.fixtures import FixtureVenue
+        fx = FixtureVenue(settings.venue_fixtures_dir or None)
+        return VenueClient(settings.venue_gateway_base, settings.venue_api_base, None, transport=fx.transport())
+    return VenueClient(settings.venue_gateway_base, settings.venue_api_base, signer)

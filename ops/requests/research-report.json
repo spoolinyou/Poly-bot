@@ -1,0 +1,3 @@
+{
+  "reason": "ledger before D36 (reversed calls become losses): flips table, final calls by window (2026-11-13 02:40)"
+}

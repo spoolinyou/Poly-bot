@@ -11,11 +11,14 @@ type Notif = { id: number; ts: string; kind: string; title: string; body: string
 
 const NAV: { to: string; label: string; role?: "moderator" | "admin" }[] = [
   { to: "/grid", label: "Live" },
+  { to: "/calls", label: "Calls" },
+  { to: "/review", label: "Review" },
   { to: "/performance", label: "Performance" },
   { to: "/strategies", label: "Strategies" },
   { to: "/chat", label: "Chat" },
   { to: "/bot", label: "Bot", role: "admin" },
   { to: "/settings", label: "Settings", role: "admin" },
+  { to: "/backtest", label: "Backtest", role: "admin" },
   { to: "/admin", label: "Admin", role: "moderator" },
 ];
 

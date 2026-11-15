@@ -1,9 +1,12 @@
 """Polymarket US trading fees.
 
-Fee schedule (docs.polymarket.us/fees, effective 2026-10-19, checked 2026-11-02):
+Fee schedule (docs.polymarket.us/fees, effective 2026-11-11 1:00 PM ET, checked 2026-11-12):
     fee = Θ × C × p × (1 − p)        p = trade price in YES terms, C = contracts
-    taker Θ = 0.0695 (Table Tennis 0.10); read per market from `feeCoefficient`
-    maker rebate: Tier 1 (< $10M prior-month maker volume) → none
+    taker Θ is tiered by trailing-30-day taker volume: 0.095 below $10k, 0.085 below $50k,
+    0.075 below $250k, 0.0695 from $250k (new accounts: 0.0695 for their first 7 days).
+    The public market list reports `feeCoefficient: 0.095` on Up/Down markets since the change;
+    it is read per market at runtime. Until 2026-11-11 it was a flat 0.0695.
+    maker rebate: Tier 1 (< $10M trailing maker volume) → none
     rounding: each fill rounded to the cent with banker's rounding; an order's total
     never exceeds the banker's rounding of its cumulative exact fee.
 
@@ -16,7 +19,9 @@ from collections.abc import Iterable
 from decimal import ROUND_HALF_EVEN, Decimal
 
 CENT = Decimal("0.01")
-DEFAULT_TAKER_THETA = Decimal("0.0695")   # only used when a market omits feeCoefficient (logged)
+# Only used when a market omits feeCoefficient (logged). The highest tier, so a missing value can
+# only make a trade look worse than it is, never better.
+DEFAULT_TAKER_THETA = Decimal("0.095")
 
 
 def exact_fee(contracts: Decimal, price: Decimal, theta: Decimal) -> Decimal:

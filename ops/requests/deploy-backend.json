@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "run the NO-side order-format probe (preview only)"
+  "reason": "market series returns bid/ask through the window"
 }

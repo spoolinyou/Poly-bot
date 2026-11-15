@@ -78,7 +78,7 @@ export function Logs() {
               <li key={e.id} className="py-2">
                 <Link to={`/admin/logs/${e.id}`} className="block hover:bg-panel2">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <SevTag s={e.severity} /><span className="text-muted">{e.category}</span><span className="num text-muted">{new Date(e.ts).toLocaleString()}</span>
+                    <SevTag s={e.severity} /><span className="text-muted">{e.category}</span><span className="num text-muted">{new Date(e.ts).toLocaleString(undefined, { hour12: true })}</span>
                     <span className="text-muted">{e.actor}</span>{e.label === "FAULT" && <span className="text-[10px] font-bold text-down">FAULT</span>}
                   </div>
                   <div className="text-sm">{e.summary}</div>
@@ -126,7 +126,7 @@ export function LogDetail() {
       <Link to="/admin/logs" className="text-sm text-info">← All logs</Link>
       <Card title={<span className="flex flex-wrap items-center gap-2"><SevTag s={e.severity} /> {e.summary}</span>}>
         <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[140px_1fr]">
-          <dt className="text-muted">When</dt><dd className="num">{new Date(e.ts).toLocaleString()} ({ago(e.ts)})</dd>
+          <dt className="text-muted">When</dt><dd className="num">{new Date(e.ts).toLocaleString(undefined, { hour12: true })} ({ago(e.ts)})</dd>
           <dt className="text-muted">Category / type</dt><dd>{e.category} · {e.label}</dd>
           <dt className="text-muted">Who</dt><dd>{e.actor}</dd>
           {e.reason && <><dt className="text-muted">Reason</dt><dd className="whitespace-pre-wrap">{e.reason}</dd></>}

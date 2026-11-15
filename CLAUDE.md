@@ -57,6 +57,9 @@ has a unit test proving it blocks (`backend/tests/test_hard_rules.py`).
 - Limit orders only, each with a max price; no market orders; max slippage per order.
 - Trade only markets discovered from the official API that match the expected series
   and a recognized resolution rule. Unknown or changed rule text → NO-TRADE + alert.
+- A risk filter (wide spread, thin or spoof-like book, chop, volatility spike, macro event)
+  blocks every entry, LOCKED calls included. It never silences the call: the call is still
+  recorded, shown and graded (DECISIONS D29).
 - Halt on: a required feed stale more than 500 ms past its expected cadence, clock
   drift over 100 ms, a crossed or abnormal book, an API error spike, a position
   mismatch with the venue, or an unexpected fill.
@@ -65,7 +68,9 @@ has a unit test proving it blocks (`backend/tests/test_hard_rules.py`).
 - Kill switch: one button (admin + 2FA) plus automatic triggers; restart is manual only.
 
 ### Other bots and manipulation
-- Ignore spoof-like liquidity (size that appears and vanishes fast).
+- Ignore spoof-like liquidity (size that appears and vanishes fast): only size that has
+  rested 1.5 s at a price not flagged in the last 60 s is ever counted, and if what is left
+  is below the minimum depth, don't trade (DECISIONS D30).
 - Don't chase sudden moves in thin books; take at most 20% of visible depth.
 - Cancel resting orders on fast moves.
 - Add small random jitter to entry timing.

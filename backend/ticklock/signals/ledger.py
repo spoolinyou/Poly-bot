@@ -1,0 +1,149 @@
+"""Call ledger: every market's calls, how confident the bot was, when, at what price — and
+whether it was right. One row per settled market (table call_records).
+
+Call types recorded (each with side, confidence, fraction of the window elapsed, and the
+cost of buying that side at that moment):
+  cp10 … cp90  the model's read at 10/25/50/75/90% of the window ("how early can we trust it")
+  lean         first time the bias reached LEAN
+  called       first time confidence reached the CALLED bar (traded or not: CALLED or NO EDGE)
+  locked       the LOCKED call (sticky)
+  final        the call graded at settlement (locked side, else the last called side). If that is
+               not the side first called — it reversed and never came back — it is graded wrong
+               whatever the outcome, and carries `flipped_from` (DECISIONS D36)
+
+A call counts whether or not a risk filter was blocking trading at that moment (DECISIONS D29):
+each read carries `blocked` so tradeable and blocked calls can be told apart.
+
+A read is "right" when its side equals the outcome. The break-even accuracy of a read is
+its price plus the taker fee: buying that side at that moment made money on average only if
+accuracy > break-even (backtests and paper fills include slippage; this ledger does not).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+from ticklock.signals.engine import Signal, State
+from ticklock.venue.fees import per_contract_fee
+from ticklock.venue.models import Book
+
+CHECKPOINTS: tuple[tuple[str, float], ...] = (("cp10", 0.10), ("cp25", 0.25), ("cp50", 0.50), ("cp75", 0.75),
+                                              ("cp90", 0.90))
+FIRSTS: dict[State, str] = {State.LEAN: "lean", State.CALLED: "called", State.NO_TRADE_NO_EDGE: "called",
+                            State.LOCKED: "locked", State.LOCKED_AT_RISK: "locked"}
+CALLED_STATES = {State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED}
+TYPE_ORDER = ["cp10", "cp25", "cp50", "cp75", "cp90", "lean", "called", "locked", "final"]
+TYPE_LABEL = {"cp10": "Read at 10% of window", "cp25": "Read at 25%", "cp50": "Read at 50%",
+              "cp75": "Read at 75%", "cp90": "Read at 90%", "lean": "First LEAN", "called": "First CALLED",
+              "locked": "LOCKED", "final": "Final call (graded)"}
+
+
+def side_price(book: Book | None, side: str) -> Decimal | None:
+    """Cost of buying a side now: YES ask for UP, 1 − YES bid for DOWN."""
+    if book is None:
+        return None
+    if side == "UP":
+        return book.best_ask
+    return (Decimal(1) - book.best_bid) if book.best_bid is not None else None
+
+
+def read(side: str, conf: float, p_up: float | None, price: Decimal | None, frac: float, state: str,
+         theta: Decimal | None = None, blocked: str = "") -> dict[str, Any]:
+    fee = per_contract_fee(price, theta) if price is not None and theta is not None else None
+    out = {"side": side, "conf": round(conf, 5), "p_up": None if p_up is None else round(p_up, 5),
+           "price": None if price is None else float(price), "fee": None if fee is None else float(fee),
+           "frac": round(frac, 4), "state": state}
+    if blocked:
+        out["blocked"] = blocked[:200]      # why trading was blocked when the call was made
+    return out
+
+
+@dataclass
+class CallLedger:
+    """Per-market accumulator, fed every Engine tick while the window is open."""
+
+    observed_from: float | None = None     # fraction of the window when the Engine first saw it
+    reads: dict[str, dict[str, Any]] = field(default_factory=dict)
+    flips: int = 0
+    last_call: dict[str, Any] | None = None   # the read when the called side last changed (the final call's own read)
+
+    def observe(self, sig: Signal, frac: float, book: Book | None, theta: Decimal | None) -> None:
+        if frac < 0 or frac > 1:
+            return
+        if self.observed_from is None:
+            self.observed_from = frac
+        if sig.call == State.FLIPPED:
+            self.flips += 1
+        blocked = sig.reason if sig.blocked else ""
+        p = sig.p_up
+        if p is None:
+            return
+        lean_side = "UP" if p >= 0.5 else "DOWN"
+        conf = max(p, 1 - p)
+        for key, cp in CHECKPOINTS:
+            # only a read taken as the checkpoint passes counts (an Engine started later can't backdate it)
+            if key not in self.reads and frac >= cp and self.observed_from <= cp:
+                self.reads[key] = read(lean_side, conf, p, side_price(book, lean_side), frac, sig.call.value, theta,
+                                       blocked)
+        kind = FIRSTS.get(sig.call)
+        if not sig.side:
+            return
+        c = sig.confidence if sig.confidence is not None else conf
+        if kind and kind not in self.reads:
+            self.reads[kind] = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
+        if sig.call in CALLED_STATES and (self.last_call is None or self.last_call["side"] != sig.side):
+            self.last_call = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
+
+    def row(self, *, outcome: str | None, result: str, final_side: str | None, final_state: str,
+            final_conf: float | None, first_side: str | None = None) -> dict[str, Any]:
+        reads = dict(self.reads)
+        if final_side:
+            # the final call's own read: the lock if it is on that side, else the moment the call last
+            # changed to that side (after a flip that is not the first CALLED read — that was the other side)
+            src = next((r for r in (reads.get("locked"), self.last_call, reads.get("called"))
+                        if r is not None and r.get("side") == final_side), None)
+            reads["final"] = {**(src or {}), "side": final_side, "state": final_state,
+                              "conf": round(final_conf, 5) if final_conf is not None else (src or {}).get("conf")}
+        for r in reads.values():
+            r["right"] = None if outcome is None else r.get("side") == outcome
+        mark_reversed(reads, first_side, final_side, outcome)
+        return {"outcome": outcome, "result": result, "final_side": final_side, "final_state": final_state,
+                "observed_from": None if self.observed_from is None else round(self.observed_from, 4),
+                "flips": self.flips, "reads": reads}
+
+
+def mark_reversed(reads: dict[str, dict[str, Any]], first_side: str | None, final_side: str | None,
+                  outcome: str | None) -> bool:
+    """A call that ended on the other side from where it started is graded wrong (DECISIONS D36).
+    Marks the final read (`flipped_from`, `right` = False) and says whether it applied. The other
+    reads keep their own right/wrong: the first call and the lock are each judged on their side."""
+    final = reads.get("final")
+    if not (final and first_side and final_side and first_side != final_side):
+        return False
+    final["flipped_from"] = first_side
+    if outcome is not None:
+        final["right"] = False
+    return True
+
+
+def history_reads(events: list[tuple[float, str, str | None, float | None, float | None]],
+                  outcome: str | None, theta: Decimal | None = None) -> dict[str, dict[str, Any]]:
+    """Rebuild first LEAN / CALLED / LOCKED from logged state changes (frac, state, side, conf, price).
+    Checkpoint reads can't be rebuilt from state changes, so history rows have none."""
+    reads: dict[str, dict[str, Any]] = {}
+    for frac, state, side, conf, price in events:
+        try:
+            kind = FIRSTS.get(State(state))
+        except ValueError:
+            continue
+        if kind and kind not in reads and side and conf is not None:
+            fee = (float(per_contract_fee(Decimal(str(price)), theta))
+                   if price is not None and theta is not None else None)
+            reads[kind] = {"side": side, "conf": round(float(conf), 5), "p_up": None,
+                           "price": None if price is None else float(price), "fee": fee,
+                           "frac": round(frac, 4), "state": state}
+    for r in reads.values():
+        r["right"] = None if outcome is None else r["side"] == outcome
+    return reads

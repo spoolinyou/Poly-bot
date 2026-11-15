@@ -80,6 +80,23 @@ def test_venue_client_refuses_unknown_hosts() -> None:
         VenueClient(api_base="https://api.polymarket.example")
 
 
+def test_fixtures_mode_never_signs_even_with_keys_present() -> None:
+    import asyncio
+
+    from ticklock.settings import Settings
+    from ticklock.venue.client import make_client
+    s = Settings(VENUE_MODE="fixtures", POLYMARKET_KEY_ID="key-id", POLYMARKET_SECRET_KEY=TEST_KEY)
+    assert not s.has_venue_keys
+    c = make_client(s, VenueSigner("key-id", TEST_KEY))
+    assert not c.has_keys
+    c.enable_trading(True)
+    assert not c.trading_enabled
+    with pytest.raises(VenueError, match="no API key"):
+        asyncio.run(c.preview_order(order()))
+    with pytest.raises(OrderRefused):
+        asyncio.run(c.create_order(order()))
+
+
 def test_signer_refuses_query_strings() -> None:
     with pytest.raises(ValueError):
         VenueSigner("key-id", TEST_KEY).headers("GET", "/v1/orders/open?limit=5")
@@ -103,6 +120,23 @@ def test_orders_are_limit_orders_with_a_max_price() -> None:
 def test_invalid_orders_are_refused_before_any_network_call(kw: dict[str, Any]) -> None:
     with pytest.raises(OrderRefused):
         validate_order(order(**kw))
+
+
+def test_preview_wraps_the_order_and_create_sends_it_flat() -> None:
+    """Venue docs (2026-11-03): POST /v1/order/preview takes {"request": order}; POST /v1/orders is flat.
+    The live probe got HTTP 400 "Request is required" while preview sent the flat body."""
+    import asyncio
+    import json as _json
+    sent: list[httpx.Request] = []
+    c = VenueClient(signer=VenueSigner("key-id", TEST_KEY),
+                    transport=httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, json={})))
+    asyncio.run(c.preview_order(order()))
+    c.enable_trading(True)
+    asyncio.run(c.create_order(order()))
+    preview, create = (_json.loads(r.content) for r in sent)
+    assert sent[0].url.path == "/v1/order/preview" and set(preview) == {"request"}
+    assert preview["request"] == order().body()
+    assert sent[1].url.path == "/v1/orders" and create == order().body()
 
 
 def test_order_entry_disabled_until_the_live_broker_enables_it() -> None:
@@ -261,11 +295,27 @@ def test_spoof_like_liquidity_is_ignored_for_sizing() -> None:
     sf.observe(b1, NOW)
     b2 = book(bids=[("0.40", "10")], asks=[("0.50", "10")])     # the 9000 vanished after 200 ms
     sf.observe(b2, NOW + 200)
-    assert sf.recently_spoofed("btc-test") == 1
+    assert sf.recently_spoofed("btc-test", NOW + 200) == 1
     b3 = book(bids=[("0.40", "10")], asks=[("0.50", "10"), ("0.51", "9000")])
     sf.observe(b3, NOW + 2000)
     aged = sf.aged(b3, NOW + 2100)
-    assert all(lv.price != Decimal("0.51") for lv in aged.asks)  # flagged level never counts
+    assert all(lv.price != Decimal("0.51") for lv in aged.asks)  # a recently flagged level never counts
+
+
+def test_spoof_flags_count_for_a_bounded_recent_window() -> None:
+    """Flagged size is ignored for SPOOF_RECENT_MS (≥ 30 s, hard rule), then expires (DECISIONS D26)."""
+    assert hard_rules.SPOOF_RECENT_MS >= 30_000
+    sf = SpoofFilter()
+    b1 = book(bids=[("0.40", "10")], asks=[("0.50", "10"), ("0.51", "9000")])
+    sf.observe(b1, NOW)
+    sf.observe(book(bids=[("0.40", "10")], asks=[("0.50", "10")]), NOW + 200)     # flagged at NOW+200
+    b3 = book(bids=[("0.40", "10")], asks=[("0.50", "10"), ("0.51", "9000")])
+    sf.observe(b3, NOW + 2000)
+    edge = NOW + 200 + hard_rules.SPOOF_RECENT_MS
+    assert sf.recently_spoofed("btc-test", edge) == 1
+    assert all(lv.price != Decimal("0.51") for lv in sf.aged(b3, edge).asks)      # still ignored at the edge
+    assert sf.recently_spoofed("btc-test", edge + 1) == 0
+    assert any(lv.price == Decimal("0.51") for lv in sf.aged(b3, edge + 1).asks)  # counts again after it
 
 
 # ---------------------------------------------------------------- dead-man switch
@@ -325,30 +375,157 @@ def test_gates_need_samples_and_time() -> None:
 
 
 # ---------------------------------------------------------------- NO-side probe never places orders
-class _PreviewOnlyClient:
-    """Records calls; create_order must never be reached by the probe."""
+CROSS = VenueError('HTTP 400 {"code":9,"message":"order would match immediately (participateDontInitiate)"}', 400)
+FUNDS = VenueError('HTTP 400 {"code":5,"message":"insufficient buying power"}', 400)
+OK = {"order": {"state": "ORDER_STATE_NEW", "side": "ORDER_SIDE_SELL", "price": {"value": "0.30"}}}
 
-    def __init__(self, preview: dict[str, Any]) -> None:
-        self.preview, self.calls = preview, []
+
+class _PreviewOnlyClient:
+    """Answers previews by role (resting / control / test); create_order must never be reached."""
+
+    def __init__(self, resting: Any, control: Any, test: Any) -> None:
+        self.answers = {"resting": resting, "control": control, "test": test}
+        self.calls: list[tuple[str, str, Decimal, bool]] = []
 
     async def preview_order(self, req: OrderRequest, min_qty: Decimal = Decimal("0.01")) -> dict[str, Any]:
-        self.calls.append(("preview", req.intent, req.price))
-        return self.preview
+        role = "test" if req.intent == "ORDER_INTENT_BUY_SHORT" else ("control" if req.price >= Decimal("0.45")
+                                                                     else "resting")
+        self.calls.append((role, req.intent, req.price, req.post_only))
+        ans = self.answers[role]
+        if isinstance(ans, Exception):
+            raise ans
+        return dict(ans)
 
     async def create_order(self, *a: Any, **k: Any) -> dict[str, Any]:   # pragma: no cover - must not run
         raise AssertionError("the probe placed an order")
 
 
-@pytest.mark.parametrize(("echo", "expected"), [
-    ({"order": {"cumQuantity": "1", "avgPx": {"value": "0.55"}}}, "yes_terms"),    # would trade now
-    ({"order": {"price": {"value": "0.65"}, "cumQuantity": "0"}}, "no_terms"),      # echoed as 1 − 0.35
-    ({"order": {"price": {"value": "0.35"}, "cumQuantity": "0"}}, "unknown"),       # can't tell
+@pytest.mark.parametrize(("resting", "control", "test", "expected"), [
+    (OK, CROSS, CROSS, "yes_terms"),       # NO order refused exactly like a crossing order
+    (OK, CROSS, OK, "no_terms"),           # NO order rested: the venue read X as a NO price
+    (OK, OK, CROSS, "unknown"),            # previews don't evaluate crossing: can't tell
+    (FUNDS, FUNDS, FUNDS, "unknown"),      # everything refused alike (no funds): must NOT read as yes_terms
+    (OK, CROSS, FUNDS, "unknown"),         # refused for another reason
+    (OK, VenueError("network error: ReadTimeout"), CROSS, "error"),
+    # the 2026-11-03 echo (SELL at the submitted price) carries no information on its own:
+    (OK, OK, {"order": {"side": "ORDER_SIDE_SELL", "price": {"value": "0.30"}, "avgPx": {"value": "0.0000"}}},
+     "unknown"),
 ])
-async def test_no_side_probe_only_previews_and_reads_the_echo(echo: dict[str, Any], expected: str) -> None:
+async def test_no_side_probe_decides_from_post_only_behaviour_and_only_previews(
+        resting: Any, control: Any, test: Any, expected: str) -> None:
     from ticklock.execution.brokers import LiveBroker
-    client = _PreviewOnlyClient(echo)
+    client = _PreviewOnlyClient(resting, control, test)
     broker = LiveBroker(client)  # type: ignore[arg-type]
-    res = await broker.probe_no_side_convention("btc-test", Decimal("0.55"))
+    res = await broker.probe_no_side_convention("btc-test", Decimal("0.40"), Decimal("0.46"))
     assert res["result"] == expected
-    assert client.calls == [("preview", "ORDER_INTENT_BUY_SHORT", Decimal("0.35"))]   # bid − 20¢, 1 contract, preview only
-    assert broker.no_side_convention == (expected if expected != "unknown" else "unknown")
+    assert [c[0] for c in client.calls] == ["resting", "control", "test"]
+    assert all(c[3] for c in client.calls)                                   # every preview is post-only
+    assert client.calls[2][1:3] == ("ORDER_INTENT_BUY_SHORT", Decimal("0.30"))  # bid − 10¢, 1 contract
+    assert broker.no_side_convention == "unknown"                            # the Engine decides, not one probe
+
+
+async def test_no_side_probe_skips_books_where_the_readings_could_overlap() -> None:
+    from ticklock.execution.brokers import LiveBroker
+    client = _PreviewOnlyClient(OK, CROSS, CROSS)
+    broker = LiveBroker(client)  # type: ignore[arg-type]
+    res = await broker.probe_no_side_convention("btc-test", Decimal("0.55"), Decimal("0.57"))
+    assert res["result"] == "skipped" and client.calls == []
+
+
+def test_stored_no_side_answer_needs_the_current_probe_method() -> None:
+    from ticklock.execution.brokers import PROBE_METHOD, stored_convention_ok
+    assert not stored_convention_ok({"value": "yes_terms", "at_ms": 1})          # 2026-11-03 answer: discarded
+    assert stored_convention_ok({"value": "yes_terms", "method": PROBE_METHOD})
+    assert not stored_convention_ok({"value": "changed", "method": PROBE_METHOD})
+
+
+async def test_engine_needs_two_matching_probe_answers_and_locks_on_change(monkeypatch: Any) -> None:
+    from ticklock.engine import runner as rn
+    from ticklock.settings import Settings
+    eng = rn.Engine(Settings(VENUE_MODE="fixtures"))
+    eng.signer = object()  # type: ignore[assignment]
+    answers = iter(["yes_terms", "yes_terms", "no_terms", "no_terms"])
+
+    async def fake_probe(slug: str, bid: Decimal, ask: Decimal) -> dict[str, Any]:
+        return {"result": next(answers)}
+    monkeypatch.setattr(eng.live, "probe_no_side_convention", fake_probe)
+    stored: list[dict[str, Any]] = []
+
+    async def fake_set_control(_s: Any, key: str, value: dict[str, Any], _actor: str) -> None:
+        stored.append(value)
+
+    class _Scope:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *a: Any) -> None:
+            return None
+    monkeypatch.setattr(rn, "set_control", fake_set_control)
+    monkeypatch.setattr(rn, "session_scope", lambda: _Scope())
+    import dataclasses
+    import json
+
+    from ticklock.venue.fixtures import DEFAULT_DIR
+    from ticklock.venue.models import Book, Level, parse_market
+    from ticklock.venue.rules import parse_rules
+    raw = json.loads((DEFAULT_DIR / "markets_crypto_open.json").read_text())["markets"]
+    mk0 = next(x for x in (parse_market(r) for r in raw) if x and parse_rules(x).status.value == "RECOGNIZED")
+    now = rn.now_ms()
+    mk = dataclasses.replace(mk0, window_start_ms=now - 60_000, window_end_ms=now + 600_000)
+    ctx = rn.MarketCtx(mk, parse_rules(mk0), rn.MarketCall(mk.slug))   # rule text matches the original window
+    eng.markets = {mk.slug: ctx}
+
+    async def attempt() -> None:
+        ctx.book = Book(mk.slug, [Level(Decimal("0.40"), Decimal(10))], [Level(Decimal("0.46"), Decimal(10))],
+                        "open", None, rn.now_ms())
+        eng._probe_tried_ms = 0
+        await eng._probe_convention()
+
+    await attempt()
+    assert eng.live.no_side_convention == "unknown" and stored == []          # one answer is not enough
+    await attempt()
+    assert eng.live.no_side_convention == "yes_terms" and stored[-1]["method"]
+    eng._probe_at_ms = 0                                                     # daily re-check is due
+    await attempt()
+    assert eng.live.no_side_convention == "yes_terms"                       # a single different answer waits
+    await attempt()
+    assert eng.live.no_side_convention == "changed" and stored[-1]["value"] == "changed"
+    eng._probe_tried_ms = eng._probe_at_ms = 0
+    await eng._probe_convention()                                            # locked: no more probing
+    assert eng.live.no_side_convention == "changed"
+    await eng.client.close()
+
+
+async def test_probe_backs_off_to_daily_when_previews_ignore_crossing(monkeypatch: Any) -> None:
+    from ticklock.engine import runner as rn
+    from ticklock.settings import Settings
+    eng = rn.Engine(Settings(VENUE_MODE="fixtures"))
+    eng.signer = object()  # type: ignore[assignment]
+    calls = []
+
+    async def fake_probe(slug: str, bid: Decimal, ask: Decimal) -> dict[str, Any]:
+        calls.append(slug)
+        return {"result": "unknown", "control": ["accepted", ""]}
+    monkeypatch.setattr(eng.live, "probe_no_side_convention", fake_probe)
+
+    async def quiet(*a: Any, **k: Any) -> None:
+        return None
+    monkeypatch.setattr(rn.events, "emit", quiet)
+    import dataclasses
+    import json
+
+    from ticklock.venue.fixtures import DEFAULT_DIR
+    from ticklock.venue.models import Book, Level, parse_market
+    from ticklock.venue.rules import parse_rules
+    raw = json.loads((DEFAULT_DIR / "markets_crypto_open.json").read_text())["markets"]
+    mk0 = next(x for x in (parse_market(r) for r in raw) if x and parse_rules(x).status.value == "RECOGNIZED")
+    now = rn.now_ms()
+    mk = dataclasses.replace(mk0, window_start_ms=now - 60_000, window_end_ms=now + 600_000)
+    ctx = rn.MarketCtx(mk, parse_rules(mk0), rn.MarketCall(mk.slug))
+    ctx.book = Book(mk.slug, [Level(Decimal("0.40"), Decimal(10))], [Level(Decimal("0.46"), Decimal(10))],
+                    "open", None, now)
+    eng.markets = {mk.slug: ctx}
+    await eng._probe_convention()
+    await eng._probe_convention()
+    assert len(calls) == 1 and eng._probe_tried_ms > now + 23 * 3600_000
+    await eng.client.close()
