@@ -32,9 +32,14 @@ fee 0 (UNVERIFIED; the taker-fee figure is printed beside it).
   27% filled, right 90%, +9.1¢ (+0.4…+17.7). Both are under 300 fills and were picked from many
   groups: UNPROVEN. Next step would be a paper strategy, not live.
 
-**Algorithm ensemble (D38, added 2026-11-25):** not yet run on real data. The next run of the
-`Edge research (read-only)` button prints its "algos" section; expected from the results above:
-no algo and no ensemble beats the price. Until a run says otherwise it is UNPROVEN.
+**Algorithm ensemble (D38, first run 2026-11-25 21:25 UTC, Actions run 45701236487, 16.4 days):**
+fitted on 31,864 older rows, judged on the newest 11,744. Ensemble right 70.1% (68.4–71.8) vs the
+price 69.8% (68.2–71.4); log-loss gain over the price +5.6 ×1e-4 (−39.6…+50.8): cannot be told from
+the price. Following its side: EV −1.5¢ (−3.0…−0.1), loses money. Its call rules ≥ 60…80% sure by
+half-way (1,816–2,913 calls): all break-even, e.g. ≥ 75% → right 83.5% at 81.9¢, EV −0.7¢ (−2.6…+1.3).
+Each algo alone is worse than the price except "position in the window" (+20.2, CI −30…+70), and the
+ensemble is essentially that algo. Backtest on recorded live data, fee Θ = 0.095 and 1¢ slippage.
+The Engine loaded the model (heartbeat `ensemble: ok`, 80 ms a vote round; CPU 31%).
 
 Everything here is a **backtest on recorded live data** (not paper, not live). "Final slice" numbers
 are out of sample. Profit figures include the taker fee at Θ = 0.095 and 1¢ slippage, held to

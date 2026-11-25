@@ -110,7 +110,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Seven algos over indicator groups + stacker, fitted and judged by the edge research job (report section "algos")
 - [x] Engine votes live every 5 s from its own in-memory copy of the recorder rows; parity test with research
 - [x] Live cards show the vote; Calls page grades it; paper strategy `algo_ensemble` (research stage)
-- [ ] Deployed and verified (heartbeat `ensemble` = ok, `ensemble_ms`, model file written by the first run)
+- [x] Deployed and verified (commit 68d0b27; heartbeat `ensemble: ok`, 80 ms; model from run 45701236487)
 - [ ] Re-read the "algos" section after each run; the ensemble moves toward live only through the gates
 
 ## 18. Cheaper entries after a call (D39)
