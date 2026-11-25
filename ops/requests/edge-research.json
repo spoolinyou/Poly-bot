@@ -1,6 +1,6 @@
 {
-  "reason": "D39 again with one compact table per window length (the first run hit the log size limit)",
-  "mode": "dips",
+  "reason": "fit the first algorithm-ensemble model on the deployed code (D38, 2026-11-25)",
+  "mode": "run",
   "days": 45,
   "rebuild": false
 }
