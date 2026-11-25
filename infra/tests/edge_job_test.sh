@@ -23,6 +23,11 @@ bash "$J" "$REF" show summary rank_all > /tmp/edge_show.sh
 bash -n /tmp/edge_show.sh || fail "show script is not valid bash"
 grep -qx "ARGS=(summary rank_all)" /tmp/edge_show.sh || fail "show sections not passed through"
 
+bash "$J" "$REF" dips --days 20 > /tmp/edge_dips.sh
+bash -n /tmp/edge_dips.sh || fail "dips script is not valid bash"
+grep -qx "ARGS=(--days 20)" /tmp/edge_dips.sh || fail "dips options not passed through"
+grep -q "ticklock_research" /tmp/edge_dips.sh || fail "dips must sign in as the read-only role"
+
 rejects() { if bash "$J" "$@" >/dev/null 2>&1; then fail "accepted: $*"; fi; }
 rejects main run
 rejects "$REF" nope
@@ -36,5 +41,8 @@ rejects "$REF" show notasection
 rejects "$REF" show '$(id)'
 rejects "${REF}0" run
 rejects "$REF" run "; rm -rf /"
+rejects "$REF" dips --rebuild
+rejects "$REF" dips --days '1;id'
+rejects "$REF" dips summary
 if grep -q "env_file" infra/docker-compose.edge.yml; then fail "the research container must not get app.env"; fi
 echo "edge_job_test: ok"

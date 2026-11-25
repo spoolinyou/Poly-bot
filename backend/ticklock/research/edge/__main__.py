@@ -1,4 +1,4 @@
-"""CLI: `python -m ticklock.research.edge run|show|selftest`."""
+"""CLI: `python -m ticklock.research.edge run|show|dips|selftest`."""
 
 from __future__ import annotations
 
@@ -24,6 +24,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("show", help="print one report section")
     s.add_argument("section", choices=report.SECTIONS)
     s.add_argument("--out", default=DEFAULT_OUT)
+    d = sub.add_parser("dips", help="after a call: how often the called side gets cheaper before the close")
+    d.add_argument("--out", default=DEFAULT_OUT)
+    d.add_argument("--days", type=int, default=30)
     sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
@@ -37,6 +40,12 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(report.section(rep, "summary")))
         # OK only when the whole analysis ran. Too little data is not a failure, but it is not a result either.
         print("EDGE_RUN_OK" if rep.get("status") == "ok" else f"EDGE_RUN_INCOMPLETE: {rep.get('status')}")
+        return 0
+    if a.cmd == "dips":
+        from ticklock.research.edge import dips
+        rep = dips.main_run(a.out, a.days)
+        print("\n".join(dips.report_lines(rep)))
+        print("EDGE_DIPS_OK" if rep.get("rows") else "EDGE_DIPS_EMPTY")
         return 0
     if a.cmd == "show":
         f = Path(a.out) / "report.json"

@@ -118,8 +118,10 @@ goes to paper as a research-stage strategy — it is not proof.
 
 ## Running it
 
-- `ops/requests/edge-research.json`: `{"mode": "run" | "show", "days": 45, "rebuild": false}`.
-  `run` rebuilds the report (finished days come from the cache); `show` prints the last report.
+- `ops/requests/edge-research.json`: `{"mode": "run" | "show" | "dips", "days": 45, "rebuild": false}`.
+  `run` rebuilds the report (finished days come from the cache); `show` prints the last report;
+  `dips` answers "after a call, how often does the called side get cheaper before the close, how
+  cheap, and is it still right when it does?" (`dips.py`, D39) and prints only that.
 - The research container re-runs it after each nightly job; the workflow's daily schedule does the
   same once it is on `main`.
 - It reads the database through a read-only session in a throwaway container with no venue keys.

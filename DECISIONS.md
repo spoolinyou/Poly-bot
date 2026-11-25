@@ -534,3 +534,25 @@ measured and can't lose money until it proves itself.
 - Alternatives offered: replace the model's call with the ensemble now (refused: the gate rule);
   a single boosted-tree model over all indicators (already in the research as M2; not readable as
   "which algos agree").
+
+## D39 — Do called sides get cheaper before the close? (2026-11-25, owner's request)
+
+Owner: take calls that are right ≥ 75% of the time (e.g. "UP at 50% of the window") and measure how
+often the called side's price later moves against the call — a cheaper entry — while it still
+settles as called, how cheap it gets, and how often it reaches levels like 50¢.
+
+- **Chosen:** a read-only research mode `dips` (button `Edge research (read-only)`, mode `dips`). For
+  every trusted settled market and every call it read (the model's checkpoint reads, first LEAN /
+  CALLED, LOCKED, the algorithm ensemble's reads, and "follow the price" at 25/50/75/90% as the
+  baseline) it follows the called side's buy price (UP = lowest ask, DOWN = 1 − highest bid in each
+  second; crossed books ignored) from the second after the call to 3 s before the close.
+- Reported per window × call type × confidence ≥ 75/80/90%: right % (95% CI, clock-hour clusters),
+  average entry, EV buying at the call; how often the price later fell ≥ 5/10/20/30¢ — for all calls,
+  for right calls, for wrong calls — and **how often the call was right given that it fell**; how
+  often it reached 50/60/70¢; the median lowest price and when; and a resting buy 5/10/20¢ under the
+  entry: fill rate (touch and 1¢-through), right when filled, EV per fill (maker fee 0, UNVERIFIED;
+  taker-fee figure beside it), EV per call, older vs newer half.
+- Why the conditional number leads: a resting order fills more often on calls going wrong, so
+  "winners dip X% of the time" overstates what a limit order earns.
+- Limits: no queue position (fills optimistic); groups were not chosen in advance, so anything that
+  looks good goes to a fresh slice and paper before it can become a strategy.

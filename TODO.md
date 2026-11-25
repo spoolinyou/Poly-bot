@@ -113,3 +113,6 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [ ] Deployed and verified (heartbeat `ensemble` = ok, `ensemble_ms`, model file written by the first run)
 - [ ] Re-read the "algos" section after each run; the ensemble moves toward live only through the gates
 
+## 18. Cheaper entries after a call (D39)
+- [x] Research mode `dips`: lowest later price of the called side, right-given-dip, resting-limit EV; tests incl. Postgres
+- [ ] Run on the server and write the findings into `docs/edge-research-results.md`
