@@ -2,6 +2,17 @@
 
 **Status: no edge found. No rule passed. The best available "model" is the market price itself.**
 
+**Update 2026-11-25 (scheduled run of 2026-11-24, 15.3 days, 10,908 markets):** the answer holds and
+is firmer. 0 of 92 features add information beyond the price after correcting for the number tried
+(the nine trend indicators that passed on 3.6 days no longer pass). The model chosen is the price.
+0 of 600 rules passed the gate. Best rule for being right: "at least 80% likely by half-way, skip thin
+books" — 641 calls, right 91.0% (95% CI 88.5–93.1%) at 90.1¢ + 1¢, EV −0.9¢ (CI −3.1…+1.3):
+break-even, does not make money. Following the price on 5-minute markets at 10%: right 63.9%
+(CI 61.2–66.5%) at 64.1¢, EV −3.2¢ (CI −5.7…−0.8): loses money. The one positive-looking cell, 1-hour
+markets at half-way (n = 113, EV +5.0¢, CI −2.8…+12.9), includes zero. Backtest on recorded live data,
+fees and slippage included. Coverage after D37: 4,147 of 7,987 five-minute markets have a quote at 5%
+of the window (was 604 of 3,346).
+
 Everything here is a **backtest on recorded live data** (not paper, not live). "Final slice" numbers
 are out of sample. Profit figures include the taker fee at Θ = 0.095 and 1¢ slippage, held to
 settlement. Method: [`edge-research.md`](edge-research.md). Full tables: the run pages of the
