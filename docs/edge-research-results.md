@@ -13,6 +13,25 @@ markets at half-way (n = 113, EV +5.0¢, CI −2.8…+12.9), includes zero. Back
 fees and slippage included. Coverage after D37: 4,147 of 7,987 five-minute markets have a quote at 5%
 of the window (was 604 of 3,346).
 
+**Cheaper entries after a call (D39, run 2026-11-25 19:33 UTC, Actions run 45685994482):** 11,011
+trusted markets, 115,991 calls, 2026-11-09 → 11-25. Backtest on recorded live data; a resting buy is
+counted as filled when the called side's price touched it (no queue position, so optimistic), maker
+fee 0 (UNVERIFIED; the taker-fee figure is printed beside it).
+
+- **Dips are common, but a dip is mostly a call going wrong.** 5-minute, model's read at 50%, ≥ 75%
+  sure: 5,966 calls, right 86% (85–87) at 86¢. 42% later got ≥ 10¢ cheaper, but those were right only
+  67%; 25% reached 50¢ or less, and those were right only 45%. A resting buy 10¢ under: EV −3.9¢ per
+  fill (−6.3…−1.6). At 75% of a 5-minute window (≥ 75% sure, 6,766 calls, right 93% at 93¢): 20% got
+  ≥ 10¢ cheaper (right 64% then), 11% reached 50¢ (right 37% then); 10¢-under buy EV −8.3¢ (−11.2…−5.3).
+- **5-minute and 15-minute windows: waiting never paid.** 0 of 96 (5m) and 0 of 86 (15m) resting-buy
+  tests had an EV interval above zero; most were clearly below.
+- **1-hour windows: possible, not proven.** 9 of 71 tests had an EV interval above zero (about 2
+  expected by chance). Best: follow the price at 75%, ≥ 90% sure — 200 calls, right 100% (97–100) at
+  97¢; a buy 10¢ under filled 16% (32 fills), right 97%, EV +10.8¢ per fill (+4.3…+17.2; taker fee
+  +9.6¢), +1.8¢ per call (+0.5…+3.0), positive in both halves. Model at 75%, ≥ 90% sure: 265 calls,
+  27% filled, right 90%, +9.1¢ (+0.4…+17.7). Both are under 300 fills and were picked from many
+  groups: UNPROVEN. Next step would be a paper strategy, not live.
+
 **Algorithm ensemble (D38, added 2026-11-25):** not yet run on real data. The next run of the
 `Edge research (read-only)` button prints its "algos" section; expected from the results above:
 no algo and no ensemble beats the price. Until a run says otherwise it is UNPROVEN.

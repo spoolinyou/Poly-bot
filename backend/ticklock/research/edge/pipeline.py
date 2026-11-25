@@ -317,7 +317,12 @@ async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: 
     del frames
     rep = analyse(df, notes)
     rep["lag"] = lag_report(out_dir, sorted(by_day))
-    model_path = save_ensemble(out_dir, df, rep)
+    try:
+        model_path = save_ensemble(out_dir, df, rep)
+    except Exception as exc:                      # the report is kept; the Engine keeps no stale model either
+        log.exception("fitting the algorithm ensemble failed")
+        rep["notes"]["ensemble_error"] = f"{type(exc).__name__}: {exc}"[:300]
+        model_path = None
     rep["notes"]["ensemble_model"] = str(model_path) if model_path else None
     rep["notes"]["seconds"] = round(time.time() - started, 1)
     rep["notes"]["peak_memory_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)

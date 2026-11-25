@@ -41,10 +41,12 @@ export type GridRow = {
   ensemble_status?: string;
 };
 
-export type AlgoVote = { name: string; label: string; p_up: number; inputs: number; of: number };
+export type AlgoVote = { name: string; label: string; p_up: number; inputs: number; of: number; votes?: boolean };
 export type EnsembleVote = {
   p_up: number; side: "UP" | "DOWN"; conf: number; agree: number; voting: number; algos: AlgoVote[];
   at: number; price: number | null; edge: number | null; trained_through?: number | null;
+  /** False while warming up or with too few algos holding inputs: shown, never graded or traded. */
+  usable?: boolean; why_not?: string; model?: string;
 };
 
 /** One read of the call ledger: side, confidence, and when in the window (0–1). */

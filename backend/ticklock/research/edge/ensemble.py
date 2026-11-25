@@ -13,8 +13,10 @@ until it passes the usual gates (strategy `algo_ensemble`).
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -25,7 +27,26 @@ from ticklock.research.edge import features
 from ticklock.research.edge.dataset import assign_split
 from ticklock.research.edge.stats import cluster_mean, fit_logit, logloss, pnl_per_contract, share_ci, sigmoid
 
-MODEL_VERSION = 1
+MODEL_VERSION = 2
+# The Engine applies a model only if the code that fitted it computes features and votes exactly as
+# the Engine's own deployed code does (same files, byte for byte), and only while it is fresh.
+CODE_FILES = ("features.py", "series.py", "dataset.py", "livedata.py", "ensemble.py", "config.py")
+MAX_MODEL_AGE_S = 4 * 86400
+MIN_SD = 1e-6                     # a scale this small (or coefficients this large) can only be damage
+MAX_COEF = 1e3
+# An algo "votes" only with at least half of its inputs; the ensemble votes only with enough algos.
+MIN_INPUT_SHARE = 0.5
+MIN_VOTING = 5
+MIN_COVERAGE = 0.9               # share of the last 3 h of spot data the store must hold
+
+
+def code_version() -> str:
+    h = hashlib.sha256()
+    here = Path(__file__).parent
+    for name in CODE_FILES:
+        h.update(name.encode())
+        h.update((here / name).read_bytes())
+    return h.hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -184,9 +205,11 @@ def fit_model(df: pd.DataFrame, trained_through: int, evaluation: dict[str, Any]
     """The live model file: algos and stacker fitted on every row given."""
     d = df[df["lag"] == 0]
     stack, _, _ = fit_stack(d)
-    return {"version": MODEL_VERSION, "feature_version": cfg.FEATURE_VERSION, "trained_through": trained_through,
+    fitted = fit_algos(d)
+    return {"version": MODEL_VERSION, "feature_version": cfg.FEATURE_VERSION, "code": code_version(),
+            "trained_through": trained_through,
             "rows": len(d), "algos": [{"name": a.name, "label": a.label, "what": a.what, "features": list(a.features),
-                                       "params": fit_algos(d)[a.name]} for a in ALGOS],
+                                       "params": fitted[a.name]} for a in ALGOS],
             "stack": stack, "evaluation": evaluation or {}}
 
 
@@ -196,14 +219,20 @@ class InvalidModel(ValueError):
     pass
 
 
-def validate(model: Any) -> dict[str, Any]:
+def validate(model: Any, now_s: float | None = None) -> dict[str, Any]:
     """The Engine applies only a model file that matches this exact shape, with finite numbers and the
-    features it knows. Anything else is refused (and the cards say the algos are unavailable)."""
-    def finite_list(v: Any, n: int) -> bool:
+    features it knows, fitted by this exact code, and recent. Anything else is refused (and the cards
+    say the algos are unavailable)."""
+    def finite_list(v: Any, n: int, lim: float = 1e9) -> bool:
         return isinstance(v, list) and len(v) == n and all(isinstance(x, (int, float)) and math.isfinite(x)
-                                                           and abs(x) < 1e9 for x in v)
+                                                           and abs(x) <= lim for x in v)
     if not isinstance(model, dict) or model.get("version") != MODEL_VERSION:
         raise InvalidModel("unknown model version")
+    if model.get("feature_version") != cfg.FEATURE_VERSION or model.get("code") != code_version():
+        raise InvalidModel("fitted by different code than this Engine runs (run the research job on the deployed commit)")
+    tt = model.get("trained_through")
+    if now_s is not None and (not isinstance(tt, (int, float)) or now_s - tt > MAX_MODEL_AGE_S):
+        raise InvalidModel("model is more than 4 days old")
     algos = model.get("algos")
     if not isinstance(algos, list) or [a.get("name") for a in algos if isinstance(a, dict)] != list(ALGO_NAMES):
         raise InvalidModel("algos do not match this code")
@@ -215,16 +244,17 @@ def validate(model: Any) -> dict[str, Any]:
             raise InvalidModel(f"{spec.name}: bad parameters")
         n = len(spec.features)
         for p in params.values():
-            if not (isinstance(p, dict) and all(finite_list(p.get(k), n) for k in ("lo", "hi", "mean", "sd", "coef"))
-                    and isinstance(p.get("intercept"), (int, float)) and math.isfinite(p["intercept"])
-                    and all(float(s) > 0 for s in p["sd"])):
+            if not (isinstance(p, dict) and all(finite_list(p.get(k), n) for k in ("lo", "hi", "mean", "sd"))
+                    and finite_list(p.get("coef"), n, MAX_COEF)
+                    and isinstance(p.get("intercept"), (int, float)) and abs(p["intercept"]) <= MAX_COEF
+                    and all(float(s) >= MIN_SD for s in p["sd"])):
                 raise InvalidModel(f"{spec.name}: bad numbers")
     stack = model.get("stack")
     if not isinstance(stack, dict) or "*" not in stack or not set(stack) <= {*HORIZONS, "*"}:
         raise InvalidModel("bad combiner")
     for p in stack.values():
-        if not (isinstance(p, dict) and finite_list(p.get("coef"), len(ALGOS))
-                and isinstance(p.get("intercept"), (int, float)) and math.isfinite(p["intercept"])):
+        if not (isinstance(p, dict) and finite_list(p.get("coef"), len(ALGOS), MAX_COEF)
+                and isinstance(p.get("intercept"), (int, float)) and abs(p["intercept"]) <= MAX_COEF):
             raise InvalidModel("bad combiner numbers")
     return model
 
@@ -243,11 +273,15 @@ def apply(model: dict[str, Any], feats: dict[str, float], horizon: str) -> dict[
         votes.append({"name": spec.name, "label": spec.label, "p_up": round(float(sigmoid(np.asarray(z))), 4),
                       "inputs": have, "of": len(spec.features)})
     p_up = float(combine(model["stack"], logits[None, :], np.asarray([horizon]))[0])
+    if not (math.isfinite(p_up) and np.isfinite(logits).all()):
+        raise InvalidModel("the model produced a number that is not finite")
     side = "UP" if p_up >= 0.5 else "DOWN"
-    agree = sum(1 for v in votes if v["inputs"] and (v["p_up"] >= 0.5) == (side == "UP"))
-    voting = sum(1 for v in votes if v["inputs"])
+    for v in votes:
+        v["votes"] = v["inputs"] >= MIN_INPUT_SHARE * v["of"]
+    agree = sum(1 for v in votes if v["votes"] and (v["p_up"] >= 0.5) == (side == "UP"))
+    voting = sum(1 for v in votes if v["votes"])
     return {"p_up": round(p_up, 4), "side": side, "conf": round(max(p_up, 1 - p_up), 4), "agree": agree,
-            "voting": voting, "algos": votes}
+            "voting": voting, "usable": voting >= MIN_VOTING, "algos": votes}
 
 
 # --------------------------------------------------------------------------- evaluation (report)

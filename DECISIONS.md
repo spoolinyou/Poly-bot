@@ -506,7 +506,7 @@ ensemble built on them is not expected to beat the price yet. Built anyway, in a
 measured and can't lose money until it proves itself.
 
 - **Chosen:** seven algorithms, each a ridge-regularised logistic model over one group of indicators
-  (offset by the market price's logit, so each one says only what it adds to the price): trend (EMA,
+  (no market price among the inputs, so the vote can be compared with the price): trend (EMA,
   MACD, ROC, DI, VWAP, OBV, efficiency ratio), oscillators (RSI, stochastic, CCI, Bollinger, Keltner,
   Donchian, MFI), position in the window, order flow (Polymarket book and trades, spot taker flow),
   momentum and lead-lag (spot vs the settlement index, BTC leading, short returns, jumps), the custom
@@ -534,6 +534,30 @@ measured and can't lose money until it proves itself.
 - Alternatives offered: replace the model's call with the ensemble now (refused: the gate rule);
   a single boosted-tree model over all indicators (already in the research as M2; not readable as
   "which algos agree").
+- **Addendum (independent review, 2026-11-25).** Fixed before deploy:
+  - A model file applies only if it was fitted by byte-identical feature/vote code (`code` hash of
+    features, series, dataset, livedata, ensemble, config) and the same feature version, and only
+    while it is under 4 days old; a removed, refused or aged-out file stops the votes (no stale model
+    keeps voting). Each vote carries the model id. Sizes and coefficients outside sane bounds are
+    refused, and a non-finite vote is refused at apply time and by the strategy.
+  - An algo votes only with at least half of its inputs; a vote counts (graded, tradeable) only with
+    at least 5 such algos and 90% of the last 3 h of spot data held. Otherwise the card says why.
+  - Streak inputs: the Engine reads the last window's result from the settlement index 2 s after the
+    close (as research counts it); the venue's settlement replaces it. If the last window is still
+    unknown the streak algo has no view rather than a view shifted by one window.
+  - Start-up seeding runs off the event loop and feeds rows in batches of 2,000.
+  - The composite cache can no longer keep a value for a second that changed while a vote computed
+    (lock + per-second version). The first index tick of a second wins, as in the database.
+  - The strategy is priced on the spoof-aged book at entry with the fee and 1¢ slippage; after the
+    entry jitter the whole decision is re-run; `exit_if_better` never sells an ensemble position on
+    the model's view (held to settlement, as researched); checkpoint reads may be at most 10 s late.
+  - The research job keeps its report if fitting the ensemble fails; the algos are fitted once, not 7×.
+  - Listed, not changed: positions record `state_at_entry = CALLED` for ensemble entries; a row the
+    database failed to write exists only live; research loads 15 min of extra spot history before
+    each day (early-day composites differ slightly); spot feeds are not in the halting feed set (the
+    coverage rule above stops the votes instead).
+- **Correction:** an earlier draft of this entry said each algo is offset by the market price. It is
+  not: the algos see indicators only, and the report compares them with the price.
 
 ## D39 — Do called sides get cheaper before the close? (2026-11-25, owner's request)
 

@@ -157,4 +157,20 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | The paper strategy buys the ensemble's side, keeps its own bars (confidence, edge, agreement, age, half-way) and every risk block stops it | `test_the_ensemble_strategy_buys_the_ensembles_side_not_the_models`, `test_the_ensemble_strategy_keeps_its_own_bars`, `test_every_risk_block_still_stops_the_ensemble_strategy` | Unit |
 | The ensemble's reads are graded next to the model's and never backdated | `test_the_ensembles_reads_are_graded_next_to_the_models` | Unit |
 | The card shows side, %, agreement and one bar per algo; says why when there is no vote | `frontend/tests/ensemble.test.tsx` | Unit |
+| A model fitted by other code, of another feature version, older than 4 days, or with absurd scales or coefficients is refused | `test_a_damaged_or_foreign_model_file_is_refused` (13 cases), `test_an_old_model_is_refused` | Unit |
+| A refused or removed model file stops the votes | `test_the_engine_votes_on_open_markets_from_a_valid_model_file` | Unit |
+| Too few algos with inputs, or a store still warming up: the vote is shown but not graded or traded; a NaN vote is no vote | `test_the_model_file_round_trips_and_applies`, `test_the_ensemble_strategy_keeps_its_own_bars`, `frontend/tests/ensemble.test.tsx` | Unit |
+| No streak rather than a shifted one; the Engine's index reading of a result is replaced by the venue's | `test_no_streak_rather_than_a_shifted_one_when_the_last_window_is_not_known`, `test_provisional_results_come_from_the_settlement_index` | Unit |
+| A second that changes while a vote computes is not cached stale; the first index tick of a second wins | `test_a_second_that_changes_while_a_vote_computes_is_not_cached_stale`, `test_the_first_index_tick_of_a_second_wins_as_in_the_database` | Unit |
+| Start-up seeding feeds rows in batches (the event loop never stalls) | `test_seeding_feeds_rows_in_small_batches` | Unit |
+| `exit_if_better` never sells an ensemble position on the model's view | `test_exit_if_better_never_sells_the_ensembles_position_on_the_models_view` | Unit |
+| Late checkpoint reads are not counted as on time | `test_the_ensembles_reads_are_graded_next_to_the_models` | Unit |
 
+## Cheaper entries after a call (D39)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Lowest later price of the called side, from the second after the call to 3 s before the close; DOWN priced from the bid | `tests/test_dips.py` (first four tests) | Unit |
+| Dips on losing calls are reported as such (right-given-dip), resting-limit EV with touch and strict fills | `test_dips_on_losing_calls_are_reported_as_what_they_are`, `test_a_cheaper_entry_on_calls_that_still_win_shows_up_as_profit` | Unit |
+| The SQL reads books and calls on a read-only session and finds the lowest price inside a second, ignoring crossed books | `tests/api/test_dips_db.py` | API (Postgres) |
+| The button's dips options are a fixed list | `infra/tests/edge_job_test.sh` | CI |

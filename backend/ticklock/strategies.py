@@ -8,6 +8,7 @@ only after its paper gate + the Live switch. Stages are stored on each trade.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -117,8 +118,10 @@ def _ensemble_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: floa
     """Buy the algorithm ensemble's side (D38). Its own bars; every risk block that stops the other
     strategies (halts, paused trading, flips) still applies, because `decide` checked them first."""
     e = ctx.ensemble
-    if not e or e.get("edge") is None or e.get("price") is None:
+    if not e or not e.get("usable", False) or e.get("edge") is None or e.get("price") is None:
         return None
+    if not all(math.isfinite(float(e[k])) for k in ("p_up", "conf", "edge", "price")):
+        return None                                   # a broken number is no vote
     if ctx.now_ms is not None and ctx.now_ms - int(e.get("at", 0)) > p.get("max_age_ms", 15_000):
         return None                                   # a stale vote is no vote
     elapsed = 1 - ctx.seconds_left / max(ctx.window_s, 1)

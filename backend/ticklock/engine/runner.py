@@ -83,7 +83,7 @@ from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, 
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.client import VenueError, make_client
-from ticklock.venue.fees import DEFAULT_TAKER_THETA, per_contract_fee
+from ticklock.venue.fees import DEFAULT_TAKER_THETA
 from ticklock.venue.models import Book, IndexPoint, Trade, UpDownMarket
 from ticklock.venue.rules import RuleSpec, RuleStatus, parse_rules
 
@@ -91,7 +91,10 @@ log = logging.getLogger("ticklock.engine")
 
 MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
-ENSEMBLE_EVERY_S = 5.0     # how often the algorithm ensemble re-votes on each open market (D38)
+ENSEMBLE_EVERY_S = 5.0
+ENSEMBLE_LATE_MS = 10_000    # a checkpoint read may come at most this long after the checkpoint
+SEED_BATCH = 2_000
+EDGE_SLIPPAGE = 0.01         # as in the research (edge config SLIPPAGE)     # how often the algorithm ensemble re-votes on each open market (D38)
 
 
 def trace_for(slug: str) -> str:
@@ -544,13 +547,23 @@ class Engine:
         try:
             mtime = path.stat().st_mtime
         except OSError:
+            if self.ensemble_model is not None or self.ensemble_model_mtime is not None:
+                log.warning("ensemble model file removed: the algos stop voting")
+            self.ensemble_model, self.ensemble_model_mtime = None, None
+            self.ensemble_status = "waiting for the first research run (no model file)"
             return
+        model = self.ensemble_model
+        if model is not None and time.time() - float(model.get("trained_through") or 0) > ensemble_mod.MAX_MODEL_AGE_S:
+            self.ensemble_model = None
+            self.ensemble_status = "model is more than 4 days old (the nightly research run has not refreshed it)"
         if mtime == self.ensemble_model_mtime:
             return
         self.ensemble_model_mtime = mtime
         try:
-            model = ensemble_mod.validate(json.loads(path.read_text()))
+            model = ensemble_mod.validate(json.loads(path.read_text()), time.time())
         except (OSError, ValueError) as exc:
+            # a refused file stops the algos: they never keep voting on a model that has been replaced
+            self.ensemble_model = None
             self.ensemble_status = f"model file refused: {str(exc)[:120]}"
             log.warning("ensemble model refused: %s", exc)
             return
@@ -560,25 +573,42 @@ class Engine:
 
     async def _seed_live_store(self) -> None:
         """Fill the ensemble's live inputs from the recording, so it doesn't need three hours after a
-        restart before the slow indicators have history. Read-only; a failure only delays the algos."""
+        restart before the slow indicators have history. Read-only. The database read and the row
+        building run in a worker thread; the rows are then fed in small batches so the event loop never
+        stalls (a stall would trip the stale-feed halt). Until the store has three hours of data the
+        algos' votes are shown as warming up and are neither graded nor traded."""
         try:
-            from ticklock.research.edge import loader as edge_loader
+            idx, spot, results = await asyncio.to_thread(self._seed_rows_blocking)
+            for kind, rows in (("index", idx), ("spot", spot)):
+                for k in range(0, len(rows), SEED_BATCH):
+                    self.live_store.on_rows(kind, rows[k:k + SEED_BATCH])
+                    await asyncio.sleep(0)
+            for a, hz, tc, outcome in results:
+                self.live_store.result(a, hz, tc, outcome)
+            log.info("ensemble inputs seeded from the recording (%d index, %d spot rows)", len(idx), len(spot))
+        except Exception:
+            log.exception("seeding the ensemble's inputs failed (the algos warm up over three hours)")
+
+    def _seed_rows_blocking(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
+        from ticklock.research.edge import loader as edge_loader
+
+        async def fetch() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
             now = now_ms() // 1000
             eng = edge_loader.read_only_engine(self.s.database_url)
+            idx: list[dict[str, Any]] = []
+            spot: list[dict[str, Any]] = []
             try:
                 async with eng.connect() as conn:
                     for a in ("btc", "eth", "sol", "xrp"):
-                        data = await edge_loader.load_asset(conn, a, now - LIVE_SPAN_S + 60, now - 5)
-                        idx, spot = seed_rows_from_asset(data)
-                        self.live_store.on_rows("index", idx)
-                        self.live_store.on_rows("spot", spot)
-                    for m in await edge_loader.list_markets(conn, now - 6 * 3600, now):
-                        self.live_store.result(m["asset"], m["horizon"], int(m["t_close"]), m["outcome"])
+                        i, sp = seed_rows_from_asset(await edge_loader.load_asset(conn, a, now - LIVE_SPAN_S + 60, now - 5))
+                        idx += i
+                        spot += sp
+                    res = [(m["asset"], m["horizon"], int(m["t_close"]), m["outcome"])
+                           for m in await edge_loader.list_markets(conn, now - 6 * 3600, now)]
             finally:
                 await eng.dispose()
-            log.info("ensemble inputs seeded from the recording")
-        except Exception:
-            log.exception("seeding the ensemble's inputs failed (the slow indicators fill in over three hours)")
+            return idx, spot, res
+        return asyncio.run(fetch())
 
     def _sibling_of(self, ctx: MarketCtx) -> tuple[str, str, int] | None:
         mk = ctx.market
@@ -589,6 +619,32 @@ class Engine:
                 best = c
         return (best.slug, best.market.horizon, best.market.window_start_ms // 1000) if best else None
 
+    def _provisional_results(self, at: int) -> None:
+        """A window's result as the Engine reads it from the settlement index, 2 s after the close: the
+        research counts a result from then on, and the venue's settlement can take much longer. The
+        venue's own result replaces it at grading."""
+        for c in list(self.markets.values()):
+            mk = c.market
+            end = mk.window_end_ms // 1000
+            if (mk.horizon not in ensemble_mod.HORIZONS or mk.price_to_beat is None or at < mk.window_end_ms + 2000
+                    or self.live_store.has_result(mk.asset, mk.horizon, end)):
+                continue
+            a = self.live_store.index_at(mk.asset, end - 1)          # settles on A(T − 1)
+            if a is not None:
+                self.live_store.result(mk.asset, mk.horizon, end, "UP" if a >= float(mk.price_to_beat) else "DOWN")
+
+    def _price_vote(self, ctx: MarketCtx, vote: dict[str, Any], at: int) -> dict[str, Any]:
+        """The price to buy the vote's side now, from the book with young size removed (the same book
+        orders are sized on), and the edge after the fee and 1¢ slippage, as the research counts it."""
+        theta = ctx.market.fee_coefficient or DEFAULT_TAKER_THETA
+        book = self.spoof.aged(ctx.book, at) if ctx.book is not None else None
+        price = side_price(book, vote["side"]) if book is not None else None
+        edge = None
+        if price is not None:
+            paid = min(float(price) + EDGE_SLIPPAGE, 1.0)
+            edge = round(vote["conf"] - paid - float(theta) * paid * (1 - paid), 4)
+        return {**vote, "price": float(price) if price is not None else None, "edge": edge}
+
     async def _ensemble(self) -> None:
         self._load_ensemble_model()
         model = self.ensemble_model
@@ -596,6 +652,7 @@ class Engine:
             return
         at = now_ms()
         t = at // 1000
+        self._provisional_results(at)
         live = [c for c in list(self.markets.values())
                 if not c.graded and c.market.window_start_ms <= at < c.market.window_end_ms
                 and c.market.horizon in ensemble_mod.HORIZONS]
@@ -603,25 +660,43 @@ class Engine:
             return
         mds = [self.live_store.market_data(c.slug, c.market.asset, c.market.horizon, c.market.window_start_ms // 1000,
                                            c.market.window_end_ms // 1000, self._sibling_of(c)) for c in live]
+        store = self.live_store
+        assets = {c.market.asset for c in live} | {"btc"}
+
+        def compute() -> tuple[dict[str, dict[str, float]], dict[str, float]]:
+            return store.features_for(mds, t), {a: store.coverage(a, t) for a in assets}
+
         started = time.perf_counter()
         # The features are heavy (3 h of indicators per coin): computed off the event loop.
-        feats = await asyncio.to_thread(self.live_store.features_for, mds, t)
+        feats, cov = await asyncio.to_thread(compute)
         self.ensemble_ms = round((time.perf_counter() - started) * 1000, 1)
+        model_id = f"{model.get('code', '')[:8]}@{model.get('trained_through')}"
         for ctx in live:
             f = feats.get(ctx.slug)
             if f is None:
                 continue
-            vote = ensemble_mod.apply(model, f, ctx.market.horizon)
-            theta = ctx.market.fee_coefficient or DEFAULT_TAKER_THETA
-            price = side_price(ctx.book, vote["side"])
-            fee = float(per_contract_fee(price, theta)) if price is not None else None
-            vote.update({"at": at, "price": float(price) if price is not None else None,
-                         "edge": round(vote["conf"] - float(price) - fee, 4) if price is not None and fee is not None
-                         else None, "trained_through": model.get("trained_through")})
+            try:
+                vote = ensemble_mod.apply(model, f, ctx.market.horizon)
+            except ensemble_mod.InvalidModel as exc:
+                self.ensemble_model, self.ensemble_status = None, f"model refused while voting: {exc}"
+                log.warning("ensemble model refused while voting: %s", exc)
+                return
+            warm = min(cov.get(ctx.market.asset, 0.0), cov.get("btc", 0.0))
+            if warm < ensemble_mod.MIN_COVERAGE:
+                vote["usable"] = False
+                vote["why_not"] = f"warming up: {warm:.0%} of the last 3 h of spot data held"
+            elif not vote["usable"]:
+                vote["why_not"] = f"only {vote['voting']} of {len(ensemble_mod.ALGOS)} algos have enough inputs"
+            vote = self._price_vote(ctx, {**vote, "at": at, "trained_through": model.get("trained_through"),
+                                          "model": model_id}, at)
             ctx.ensemble = vote
-            frac = (at - ctx.market.window_start_ms) / max(1, ctx.market.window_end_ms - ctx.market.window_start_ms)
-            ctx.ledger.observe_ensemble(vote, frac, ctx.book, theta, self.runtime.thresholds.called,
-                                        self.runtime.thresholds.lean)
+            if not vote["usable"]:
+                continue                     # shown on the card with the reason; never graded or traded
+            w = max(1, ctx.market.window_end_ms - ctx.market.window_start_ms)
+            ctx.ledger.observe_ensemble(vote, (at - ctx.market.window_start_ms) / w, ctx.book,
+                                        ctx.market.fee_coefficient or DEFAULT_TAKER_THETA,
+                                        self.runtime.thresholds.called, self.runtime.thresholds.lean,
+                                        late=ENSEMBLE_LATE_MS / w)
 
     async def _settle_closed(self) -> None:
         """Pick up official settlements for markets we tracked, then grade calls and close trades."""
@@ -969,7 +1044,8 @@ class Engine:
             ectx = EntryContext(sig, mk.horizon, ctx.fv.seconds_left, mk.window_s, key in self.positions,
                                 ctx.p_spot, ctx.p_index_only,
                                 float(at - ctx.book_changed_ms) if ctx.book_changed_ms else None,
-                                self._cross_window_gap(ctx, sig.side), ctx.ensemble, at)
+                                self._cross_window_gap(ctx, sig.side),
+                                self._price_vote(ctx, ctx.ensemble, at) if ctx.ensemble else None, at)
             intent = decide(spec, ectx, th.called_size_fraction)
             if intent is None:
                 continue
@@ -1050,11 +1126,15 @@ class Engine:
         await asyncio.sleep(random.uniform(*hard_rules.ENTRY_JITTER_MS) / 1000)
         book = ctx.book
         if spec.id == "algo_ensemble":
-            # re-check after the jitter on what this strategy trades on: the ensemble's vote
-            e = ctx.ensemble
-            still_ok = (ctx.signal is not None and may_enter(ctx.signal) and e is not None
-                        and e.get("side") == sig.side and now_ms() - int(e.get("at", 0)) <= 15_000)
-            same_side = True
+            # re-check after the jitter: the whole decision again, on the vote and book as they are now
+            again = None
+            if ctx.signal is not None and ctx.fv is not None and ctx.ensemble is not None:
+                t2 = now_ms()
+                again = decide(spec, EntryContext(ctx.signal, mk.horizon, ctx.fv.seconds_left, mk.window_s, False,
+                                                  None, None, None, None, self._price_vote(ctx, ctx.ensemble, t2), t2),
+                               self.runtime.thresholds.called_size_fraction)
+            still_ok = ctx.signal is not None and may_enter(ctx.signal) and again is not None
+            same_side = again is not None and again.side == sig.side
         else:
             still_ok = ctx.signal is not None and (
                 may_enter(ctx.signal) if spec.id.startswith("early_edge")
@@ -1116,6 +1196,8 @@ class Engine:
         for key, pos in list(self.positions.items()):
             if pos.slug != ctx.slug or pos.qty <= 0 or pos.mode != "paper":
                 continue    # live exits are left to resolution until exit fills are verified live
+            if pos.strategy_id == "algo_ensemble":
+                continue    # judged on the model's view it would be sold against its own; held to settlement
             hold = p_up if pos.side == "UP" else 1 - p_up
             bid = ctx.book.best_bid if pos.side == "UP" else (Decimal(1) - ctx.book.best_ask
                                                                if ctx.book.best_ask is not None else None)

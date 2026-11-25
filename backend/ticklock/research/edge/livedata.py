@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import bisect
 import math
+import threading
 from collections import defaultdict, deque
 from decimal import Decimal
 from typing import Any
@@ -33,8 +34,10 @@ from ticklock.research.edge.series import (
 SPAN_S = LOOKBACK_S + 1800 + 600
 # The composite at second s depends only on the 30 minutes before it, so the store caches it per
 # second and each vote recomputes only the newest RECOMPUTE_S seconds (plus the window they need).
-# A spot row that arrives later than that re-opens its own second; the offsets of the seconds after
-# it (30-minute medians) are not redone, which can move them by at most one sample's worth.
+# A spot row that arrives later than that re-opens its second, and the next vote recomputes from it on.
+# The recorder's rows arrive on the event loop while a vote computes in a worker thread: a lock guards
+# the copy and the cache write, and a per-second version number keeps a second that changed while the
+# vote was computing from being cached with the old value.
 RECOMPUTE_S = 120
 # Book features read the last 60 s of snapshots plus the one in force before them; the sibling gap
 # needs a snapshot from the last 120 s. Trades are read from the window's open. Keep a margin over
@@ -42,6 +45,17 @@ RECOMPUTE_S = 120
 BOOK_KEEP_S = 180
 TRADE_KEEP_S = max(HORIZON_S.values()) + BOOK_PRE_S + 60
 _TRIM_BATCH = 64
+
+
+class _NoLock:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+_NOLOCK = _NoLock()
 _EX = {e: k for k, e in enumerate(EXCHANGES)}
 
 
@@ -69,6 +83,7 @@ class _AssetRing:
         self.c_sec = np.full(n, -1, dtype=np.int64)     # second whose composite/spread is cached
         self.c_comp = np.full(n, NAN)
         self.c_spread = np.full(n, NAN)
+        self.ver = np.zeros(n, dtype=np.int64)          # bumped whenever a second's spot data changes
 
     def _slot(self, second: int) -> int:
         """The slot for `second`, or -1 when the slot already holds a newer second (out-of-order rows,
@@ -77,6 +92,7 @@ class _AssetRing:
         if self.sec[i] > second:
             return -1
         if self.sec[i] != second:
+            self.ver[i] += 1
             self.sec[i] = second
             self.index[i] = self.avail[i] = NAN
             self.mid[:, i] = self.spr[:, i] = NAN
@@ -85,7 +101,7 @@ class _AssetRing:
 
     def put_index(self, second: int, value: float, received_s: float) -> None:
         i = self._slot(second)
-        if i >= 0:
+        if i >= 0 and not math.isfinite(self.index[i]):       # the database keeps the first tick of a second
             self.index[i], self.avail[i] = value, received_s
 
     def put_spot(self, second: int, exchange: str, bid: float, ask: float, buy: float, sell: float) -> None:
@@ -93,6 +109,7 @@ class _AssetRing:
         if i < 0:
             return
         self.c_sec[i] = -1
+        self.ver[i] += 1
         k = _EX.get(exchange)
         if k is not None and math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask:
             self.mid[k, i] = (ask + bid) / 2
@@ -100,29 +117,48 @@ class _AssetRing:
         self.buy[i] += buy if math.isfinite(buy) else 0.0
         self.sell[i] += sell if math.isfinite(sell) else 0.0
 
-    def asset_data(self, asset: str, lo: int, hi: int) -> AssetData:
+    def asset_data(self, asset: str, lo: int, hi: int, lock: threading.Lock | None = None) -> AssetData:
         secs = np.arange(lo, hi, dtype=np.int64)
         idx = secs % SPAN_S
-        ok = self.sec[idx] == secs
-        index = np.where(ok, self.index[idx], NAN)
-        avail = np.where(ok, self.avail[idx], NAN)
-        mid = np.where(ok[None, :], self.mid[:, idx], NAN)
-        spr = np.where(ok[None, :], self.spr[:, idx], NAN)
-        buy = np.where(ok, self.buy[idx], 0.0)
-        sell = np.where(ok, self.sell[idx], 0.0)
         n = secs.shape[0]
-        cached = self.c_sec[idx] == secs
+        with lock or _NOLOCK:                            # copy everything at one instant
+            ok = self.sec[idx] == secs
+            index = np.where(ok, self.index[idx], NAN)
+            avail = np.where(ok, self.avail[idx], NAN)
+            mid = np.where(ok[None, :], self.mid[:, idx], NAN)
+            spr = np.where(ok[None, :], self.spr[:, idx], NAN)
+            buy = np.where(ok, self.buy[idx], 0.0)
+            sell = np.where(ok, self.sell[idx], 0.0)
+            cached = self.c_sec[idx] == secs
+            comp, spread = self.c_comp[idx].copy(), self.c_spread[idx].copy()
+            ver = self.ver[idx].copy()
         cached[max(0, n - RECOMPUTE_S):] = False
         miss = np.flatnonzero(~cached)
         first = int(miss[0]) if miss.size else n
-        comp, spread = self.c_comp[idx].copy(), self.c_spread[idx].copy()
         if first < n:
             start = max(0, first - COMP_WINDOW_S - COMP_FFILL_S)
             comp[first:] = composite(mid[:, start:])[first - start:]
             spread[first:] = median_spread(spr[:, first:])
-            keep = idx[first:]
-            self.c_comp[keep], self.c_spread[keep], self.c_sec[keep] = comp[first:], spread[first:], secs[first:]
+            with lock or _NOLOCK:
+                # cache only up to the first second that changed while this was computing
+                changed = np.flatnonzero(self.ver[idx[first:]] != ver[first:])
+                upto = first + (int(changed[0]) if changed.size else n - first)
+                keep = idx[first:upto]
+                self.c_comp[keep], self.c_spread[keep], self.c_sec[keep] = (comp[first:upto], spread[first:upto],
+                                                                            secs[first:upto])
         return AssetData(asset, lo, index, avail, mid, spr, buy, sell, given_comp=comp, given_spread=spread)
+
+    def coverage(self, lo: int, hi: int) -> float:
+        """Share of seconds in [lo, hi) with a spot mid from at least one exchange."""
+        secs = np.arange(lo, hi, dtype=np.int64)
+        idx = secs % SPAN_S
+        have = (self.sec[idx] == secs) & np.isfinite(self.mid[:, idx]).any(axis=0)
+        return float(have.mean()) if secs.size else 0.0
+
+    def index_at(self, second: int) -> float | None:
+        i = second % SPAN_S
+        v = float(self.index[i])
+        return v if self.sec[i] == second and math.isfinite(v) else None
 
 
 class _Book:
@@ -145,9 +181,17 @@ class LiveStore:
         self.assets: dict[str, _AssetRing] = defaultdict(_AssetRing)
         self.books: dict[str, _Book] = defaultdict(_Book)
         self.results: dict[tuple[str, str], deque[tuple[int, int]]] = defaultdict(lambda: deque(maxlen=8))
+        self.lock = threading.Lock()        # rows arrive on the event loop; votes compute in a thread
 
     # ---------------------------------------------------------------- the recorder's rows
     def on_rows(self, kind: str, rows: list[dict[str, Any]]) -> None:
+        if kind in ("index", "spot"):
+            with self.lock:
+                self._on_rows(kind, rows)
+        else:
+            self._on_rows(kind, rows)        # books and trades are only read on the event loop
+
+    def _on_rows(self, kind: str, rows: list[dict[str, Any]]) -> None:
         for r in rows:
             if kind == "index":
                 v = _f(r["value"])
@@ -177,19 +221,34 @@ class LiveStore:
                     del tr[:keep]
 
     def result(self, asset: str, horizon: str, t_close: int, outcome: str) -> None:
+        """A window's result. A later report for the same window (the venue's settlement after the
+        Engine's own reading of the index) replaces the earlier one."""
         q = self.results[(asset, horizon)]
-        if all(tc != t_close for tc, _ in q):
-            q.append((t_close, 1 if outcome == "UP" else -1))
-            ordered = sorted(q)
-            q.clear()
-            q.extend(ordered)
+        ordered = sorted([x for x in q if x[0] != t_close] + [(t_close, 1 if outcome == "UP" else -1)])
+        q.clear()
+        q.extend(ordered)
+
+    def has_result(self, asset: str, horizon: str, t_close: int) -> bool:
+        return any(tc == t_close for tc, _ in self.results.get((asset, horizon), ()))
+
+    def index_at(self, asset: str, second: int) -> float | None:
+        with self.lock:
+            return self.assets[asset].index_at(second) if asset in self.assets else None
+
+    def coverage(self, asset: str, t: int) -> float:
+        """Share of the last LOOKBACK_S seconds with spot data: the slow indicators need all of it, so
+        a vote made before the store has filled up (seeding failed, a coin just added) is not used."""
+        with self.lock:
+            return self.assets[asset].coverage(t - LOOKBACK_S, t) if asset in self.assets else 0.0
 
     def forget(self, slug: str) -> None:
         self.books.pop(slug, None)
 
     # ---------------------------------------------------------------- building research shapes
     def asset_data(self, asset: str, t: int) -> AssetData:
-        return self.assets[asset].asset_data(asset, t - SPAN_S + 600, t + 1)
+        with self.lock:
+            ring = self.assets[asset]
+        return ring.asset_data(asset, t - SPAN_S + 600, t + 1, self.lock)
 
     def market_data(self, slug: str, asset: str, horizon: str, t_open: int, t_close: int,
                     sibling: tuple[str, str, int] | None = None) -> MarketData:
@@ -222,6 +281,9 @@ class LiveStore:
         data = {a: self.asset_data(a, t) for a in assets}
         out = {}
         for md in mds:
+            if t >= md.t_open + 2 and (not md.prior or md.prior[-1][0] != md.t_open):
+                # the window just before is not known yet: no streak rather than one shifted by a window
+                md.prior = []
             btc = data["btc"].view(t) if md.asset != "btc" else None
             out[md.slug] = features.compute(features.Ctx(t, md.view(t), data[md.asset].view(t), btc))
         return out

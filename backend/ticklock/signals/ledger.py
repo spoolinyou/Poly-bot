@@ -73,6 +73,7 @@ class CallLedger:
     reads: dict[str, dict[str, Any]] = field(default_factory=dict)
     flips: int = 0
     last_call: dict[str, Any] | None = None   # the read when the called side last changed (the final call's own read)
+    e_observed_from: float | None = None   # when the algorithm ensemble first voted on this window
 
     def observe(self, sig: Signal, frac: float, book: Book | None, theta: Decimal | None) -> None:
         if frac < 0 or frac > 1:
@@ -102,17 +103,21 @@ class CallLedger:
             self.last_call = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
 
     def observe_ensemble(self, vote: dict[str, Any], frac: float, book: Book | None, theta: Decimal | None,
-                         called_bar: float, lean_bar: float) -> None:
+                         called_bar: float, lean_bar: float, late: float = 0.05) -> None:
         """The algorithm ensemble's reads (D38): at each checkpoint, and the first time it reaches the
-        LEAN and CALLED bars. Graded like the model's own reads, so the two can be compared."""
+        LEAN and CALLED bars. Graded like the model's own reads, so the two can be compared. A checkpoint
+        read counts only if the ensemble was already voting before the checkpoint and the read comes at
+        most `late` (a share of the window) after it."""
         if frac < 0 or frac > 1:
             return
+        if self.e_observed_from is None:
+            self.e_observed_from = frac
         side, conf, p = vote["side"], float(vote["conf"]), float(vote["p_up"])
         price = side_price(book, side)
         extra = {"agree": vote.get("agree"), "voting": vote.get("voting")}
         for key, cp in CHECKPOINTS:
             k = f"e_{key}"
-            if k not in self.reads and frac >= cp and (self.observed_from or 0) <= cp and frac - cp < 0.05:
+            if k not in self.reads and frac >= cp and self.e_observed_from <= cp and frac - cp <= late:
                 self.reads[k] = {**read(side, conf, p, price, frac, "ENSEMBLE", theta), **extra}
         for k, bar in (("e_lean", lean_bar), ("e_called", called_bar)):
             if k not in self.reads and conf >= bar:

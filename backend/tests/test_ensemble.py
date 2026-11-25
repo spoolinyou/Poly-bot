@@ -49,7 +49,7 @@ def test_live_features_equal_the_features_the_algos_were_fitted_on() -> None:
     t_open = T0 + livedata.SPAN_S + 300
     t_open -= t_open % 900
     md = synth.make_market(eth_raw, eth_b, "5m", t_open, rng)
-    md.prior = [(t_open - 300 * k, 1 if k % 2 else -1) for k in range(5, 0, -1)]
+    md.prior = [(t_open - 300 * k, 1 if k % 2 else -1) for k in range(4, -1, -1)]   # the last one ends at the open
     rows = {a.asset: livedata.seed_rows_from_asset(a) for a in (eth, btc)}
     books, trades = _book_rows(md), _trade_rows(md)
     for frac in (0.05, 0.25, 0.5):
@@ -109,6 +109,74 @@ def test_the_model_file_round_trips_and_applies(worlds: dict[str, Any]) -> None:
     assert streak["inputs"] == 0 and blank["voting"] == len(ensemble.ALGOS) - 1
     # a horizon the model has no fit for falls back to the pooled one
     assert ensemble.apply(model, feats, "1h")["side"] in ("UP", "DOWN")
+    # with too few algos holding enough inputs the vote is shown but not usable
+    thin = ensemble.apply(model, {k: (v if k.startswith("st_") else math.nan) for k, v in feats.items()}, "5m")
+    assert thin["voting"] == 1 and thin["usable"] is False and out["usable"] is True
+
+
+def test_an_old_model_is_refused() -> None:
+    df = selftest.simulate(hours=30.0, book_lag_s=0)
+    m = json.loads(json.dumps(ensemble.fit_model(df, T0)))
+    ensemble.validate(m, T0 + 3600)
+    with pytest.raises(ensemble.InvalidModel, match="4 days"):
+        ensemble.validate(m, T0 + ensemble.MAX_MODEL_AGE_S + 1)
+
+
+def test_a_second_that_changes_while_a_vote_computes_is_not_cached_stale(monkeypatch: pytest.MonkeyPatch) -> None:
+    rng = np.random.default_rng(9)
+    raw, _ = synth.make_asset("eth", T0, livedata.SPAN_S + 60, rng, price=3500.0)
+    _idx, spot = livedata.seed_rows_from_asset(_as_recorded(raw))
+    t = T0 + livedata.SPAN_S
+    store = livedata.LiveStore()
+    store.on_rows("spot", [r for r in spot if r["ts"].timestamp() <= t])
+    late_second = t - 1000                                  # older than the always-recomputed tail
+    late = [{**r, "bid": r["bid"] * 2, "ask": r["ask"] * 2} for r in spot
+            if r["ts"].timestamp() == late_second and r["bid"] is not None]
+    real = livedata.composite
+
+    def composite_with_a_late_row(ex_mid: np.ndarray) -> np.ndarray:
+        store.on_rows("spot", late)                       # arrives on the event loop mid-computation
+        return real(ex_mid)
+    monkeypatch.setattr(livedata, "composite", composite_with_a_late_row)
+    store.asset_data("eth", t)
+    monkeypatch.setattr(livedata, "composite", real)
+    ring = store.assets["eth"]
+    i = late_second % livedata.SPAN_S
+    assert ring.c_sec[i] != late_second                     # not cached with the value from before the row
+    fresh = livedata.LiveStore()
+    fresh.on_rows("spot", [r for r in spot if r["ts"].timestamp() <= t])
+    fresh.on_rows("spot", late)
+    k = late_second - (t - livedata.SPAN_S + 600)
+    assert store.asset_data("eth", t).comp[k] == pytest.approx(fresh.asset_data("eth", t).comp[k])
+
+
+def test_the_first_index_tick_of_a_second_wins_as_in_the_database() -> None:
+    store = livedata.LiveStore()
+    ts = datetime.fromtimestamp(T0, UTC)
+    store.on_rows("index", [{"asset": "btc", "ts": ts, "value": 1.0, "received_ms": T0 * 1000 + 100},
+                            {"asset": "btc", "ts": ts, "value": 2.0, "received_ms": T0 * 1000 + 900}])
+    assert store.index_at("btc", T0) == 1.0
+
+
+def test_no_streak_rather_than_a_shifted_one_when_the_last_window_is_not_known() -> None:
+    rng = np.random.default_rng(4)
+    raw, b = synth.make_asset("btc", T0, livedata.SPAN_S + 900, rng)
+    t_open = T0 + livedata.SPAN_S - (T0 + livedata.SPAN_S) % 300
+    md = synth.make_market(raw, b, "5m", t_open, rng)
+    idx, spot = livedata.seed_rows_from_asset(_as_recorded(raw))
+    store = livedata.LiveStore()
+    store.on_rows("index", idx)
+    store.on_rows("spot", [r for r in spot if r["ts"].timestamp() <= t_open + 30])
+    for k in range(5, 0, -1):                               # results up to the window before last
+        store.result("btc", "5m", t_open - 300 * k, "UP")
+    f = store.features_for([store.market_data(md.slug, "btc", "5m", t_open, t_open + 300)], t_open + 30)[md.slug]
+    assert math.isnan(f["st_prev1"]) and math.isnan(f["st_prev5"])
+    store.result("btc", "5m", t_open, "DOWN")
+    f = store.features_for([store.market_data(md.slug, "btc", "5m", t_open, t_open + 300)], t_open + 30)[md.slug]
+    assert f["st_prev1"] == -1.0
+    store.result("btc", "5m", t_open, "UP")                 # the venue's settlement replaces a provisional one
+    f = store.features_for([store.market_data(md.slug, "btc", "5m", t_open, t_open + 300)], t_open + 30)[md.slug]
+    assert f["st_prev1"] == 1.0
 
 
 @pytest.mark.parametrize("breakit", [
@@ -120,6 +188,11 @@ def test_the_model_file_round_trips_and_applies(worlds: dict[str, Any]) -> None:
     lambda m: m["stack"]["*"]["coef"].pop(),
     lambda m: m["stack"].update(weird={"intercept": 0, "coef": [0] * len(ensemble.ALGOS)}),
     lambda m: m.update(stack="x"),
+    lambda m: m.update(code="0" * 16),                                   # fitted by other code
+    lambda m: m.update(feature_version="0"),
+    lambda m: m["algos"][2]["params"]["*"]["sd"].__setitem__(0, 1e-300),   # would overflow to NaN
+    lambda m: m["algos"][3]["params"]["*"]["coef"].__setitem__(0, 1e6),
+    lambda m: m["stack"]["*"].update(intercept=1e6),
 ])
 def test_a_damaged_or_foreign_model_file_is_refused(worlds: dict[str, Any], breakit: Any) -> None:
     df, _ = worlds["efficient"]

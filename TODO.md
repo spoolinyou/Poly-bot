@@ -115,4 +115,5 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 18. Cheaper entries after a call (D39)
 - [x] Research mode `dips`: lowest later price of the called side, right-given-dip, resting-limit EV; tests incl. Postgres
-- [ ] Run on the server and write the findings into `docs/edge-research-results.md`
+- [x] Run on the server and write the findings into `docs/edge-research-results.md` (run 45685994482)
+- [ ] 1-hour resting-buy pattern (UNPROVEN, < 300 fills): re-run in 2–3 weeks; paper strategy only if it holds

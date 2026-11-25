@@ -68,18 +68,21 @@ export function EnsemblePanel({ v, status, pre }: { v: EnsembleVote | null; stat
     return <p className="mt-2 text-[11px] text-muted" title="The algorithm ensemble (research stage)">Algos: {status === "ok" ? "no vote yet" : status}</p>;
   }
   const up = v.side === "UP";
+  if (v.usable === false) {
+    return <p className="mt-2 text-[11px] text-muted" title="Algorithm ensemble — not counted until it has enough data">Algos: {v.why_not ?? "not enough data yet"}</p>;
+  }
   return (
     <div className="mt-2 rounded border border-line bg-panel2/50 p-1.5 text-[11px]" title="Algorithm ensemble — research stage, paper only. Graded on the Calls page beside the model and the price.">
       <div className="flex items-center justify-between">
         <span className="text-muted">Algos</span>
         <span className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}</span>
         <span className="num text-muted">{v.agree}/{v.voting} agree</span>
-        <span className={clsx("num", v.edge != null && v.edge > 0 ? "text-up" : "text-muted")} title="Edge after fees at the price to buy this side">{v.edge == null ? "—" : cents(v.edge)}</span>
+        <span className={clsx("num", v.edge != null && v.edge > 0 ? "text-up" : "text-muted")} title="Edge after fees and 1¢ slippage at the price to buy this side">{v.edge == null ? "—" : cents(v.edge)}</span>
       </div>
       <div className="mt-1 grid grid-cols-7 gap-0.5" aria-label="Each algorithm's P(Up)">
         {v.algos.map((a) => (
-          <div key={a.name} title={`${a.label}: P(Up) ${pct(a.p_up, 0)}${a.inputs ? ` · ${a.inputs}/${a.of} inputs` : " · no inputs, no view"}`} className="flex h-5 flex-col justify-end overflow-hidden rounded-sm bg-panel2">
-            <div className={clsx("w-full", !a.inputs ? "bg-line" : a.p_up >= 0.5 ? "bg-up/70" : "bg-down/70")} style={{ height: `${a.inputs ? Math.max(8, Math.abs(a.p_up - 0.5) * 200) : 8}%` }} />
+          <div key={a.name} title={`${a.label}: P(Up) ${pct(a.p_up, 0)} · ${a.inputs}/${a.of} inputs${a.votes === false ? " — too few, no vote" : ""}`} className="flex h-5 flex-col justify-end overflow-hidden rounded-sm bg-panel2">
+            <div className={clsx("w-full", a.votes === false || !a.inputs ? "bg-line" : a.p_up >= 0.5 ? "bg-up/70" : "bg-down/70")} style={{ height: `${a.votes === false || !a.inputs ? 8 : Math.max(8, Math.abs(a.p_up - 0.5) * 200)}%` }} />
           </div>
         ))}
       </div>
