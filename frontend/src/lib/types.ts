@@ -35,6 +35,16 @@ export type GridRow = {
   /** How the previous window of the same coin and length ended (null result = still settling). */
   previous?: { slug: string; window_end_ms: number; side: "UP" | "DOWN" | null; call: string;
     result: "WIN" | "LOSS" | "VOID" | null; outcome: "UP" | "DOWN" | null; reversed: boolean } | null;
+  /** The algorithm ensemble's vote (DECISIONS D38): seven algos over indicator groups, stacked. Null when
+   *  there is no model yet, the vote is stale, or the window has not opened. Research stage, paper only. */
+  ensemble?: EnsembleVote | null;
+  ensemble_status?: string;
+};
+
+export type AlgoVote = { name: string; label: string; p_up: number; inputs: number; of: number };
+export type EnsembleVote = {
+  p_up: number; side: "UP" | "DOWN"; conf: number; agree: number; voting: number; algos: AlgoVote[];
+  at: number; price: number | null; edge: number | null; trained_through?: number | null;
 };
 
 /** One read of the call ledger: side, confidence, and when in the window (0–1). */

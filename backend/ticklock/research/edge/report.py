@@ -10,7 +10,7 @@ from typing import Any
 from ticklock.research.edge import config as cfg
 
 SECTIONS = ("summary", "coverage", "baselines", "lag", "rank_all", "rank_5m", "rank_15m", "rank_1h",
-            "fifths", "models", "rules", "cheap", "gaps")
+            "fifths", "models", "rules", "cheap", "algos", "gaps")
 
 
 def _f(x: Any, nd: int = 1, pct: bool = False, sign: bool = False) -> str:
@@ -115,6 +115,13 @@ def summary(rep: dict[str, Any]) -> list[str]:
     out.append("Best rule for profit: " + (_rule_sentence(br["profit"]) if br["profit"] else
                "NO RULE PASSED (needs ≥300 final-slice calls, EV interval above zero, false-discovery "
                "control and deflated Sharpe ≥ 0.95)."))
+    ev = rep.get("ensemble_eval") or {}
+    if ev.get("status") == "ok":
+        e, pr = ev["ensemble"], ev["price"]
+        out.append(f"Algorithm ensemble (7 algos, no price input), newest slice: right {_f(e['right'], 1, True)}% "
+                   f"(CI {_f(e['right_lo'], 1, True)}–{_f(e['right_hi'], 1, True)}) vs the price "
+                   f"{_f(pr['right'], 1, True)}% (CI {_f(pr['right_lo'], 1, True)}–{_f(pr['right_hi'], 1, True)}); "
+                   f"following its side: EV {_c(e['ev'])}c (CI {_c(e['ev_lo'])}…{_c(e['ev_hi'])}c).")
     lk = rep["notes"].get("leak")
     if lk:
         out.append(f"Look-ahead self-check on {lk['markets']} real markets: "
@@ -272,6 +279,11 @@ def cheap(rep: dict[str, Any]) -> list[str]:
     return out
 
 
+def algos(rep: dict[str, Any]) -> list[str]:
+    from ticklock.research.edge.ensemble import report_lines
+    return report_lines(rep.get("ensemble_eval"))
+
+
 def gaps(rep: dict[str, Any]) -> list[str]:
     out = ["Not computable from what is recorded today:"]
     out += [f"- [{g['group']}] {g['what']} — {g['why']}" for g in rep.get("not_recorded", [])]
@@ -291,11 +303,11 @@ def section(rep: dict[str, Any], name: str) -> list[str]:
     if name.startswith("rank_"):
         return rank(rep, name[5:])
     fn = {"coverage": coverage, "baselines": baselines, "lag": lag, "fifths": fifths, "models": models,
-          "rules": rules, "cheap": cheap, "gaps": gaps}.get(name)
+          "rules": rules, "cheap": cheap, "gaps": gaps, "algos": algos}.get(name)
     if fn is None:
         return [f"unknown section {name}; one of {', '.join(SECTIONS)}"]
     stamp = f"[report generated {rep.get('generated')} · code {rep.get('notes', {}).get('cache_version')}]"
-    if name not in ("coverage", "gaps", "lag") and rep.get("status") != "ok":
+    if name not in ("coverage", "gaps", "lag", "algos") and rep.get("status") != "ok":
         return [stamp, f"not available: {rep.get('status')}"]
     return [stamp, *fn(rep)]
 

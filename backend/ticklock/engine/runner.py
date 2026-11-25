@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
+import json
 import logging
 import random
+import time
 import traceback
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -45,6 +49,9 @@ from ticklock.model.calibration import Calibrator
 from ticklock.model.fairvalue import FairValue, FairValueInputs, fair_value
 from ticklock.model.rawindex import RawIndexEstimator, raw_from_a
 from ticklock.model.vol import IndexVol
+from ticklock.research.edge import ensemble as ensemble_mod
+from ticklock.research.edge.livedata import SPAN_S as LIVE_SPAN_S
+from ticklock.research.edge.livedata import LiveStore, seed_rows_from_asset
 from ticklock.risk.engine import (
     BreakerState,
     ClosedTrade,
@@ -70,13 +77,13 @@ from ticklock.signals.engine import (
     evaluate,
     resolve,
 )
-from ticklock.signals.ledger import CallLedger
+from ticklock.signals.ledger import CallLedger, side_price
 from ticklock.store import current_settings, get_control, set_control, upsert_market
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.client import VenueError, make_client
-from ticklock.venue.fees import DEFAULT_TAKER_THETA
+from ticklock.venue.fees import DEFAULT_TAKER_THETA, per_contract_fee
 from ticklock.venue.models import Book, IndexPoint, Trade, UpDownMarket
 from ticklock.venue.rules import RuleSpec, RuleStatus, parse_rules
 
@@ -84,6 +91,7 @@ log = logging.getLogger("ticklock.engine")
 
 MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
+ENSEMBLE_EVERY_S = 5.0     # how often the algorithm ensemble re-votes on each open market (D38)
 
 
 def trace_for(slug: str) -> str:
@@ -113,6 +121,7 @@ class MarketCtx:
     trade_times: deque[int] = field(default_factory=lambda: deque(maxlen=400))
     graded: bool = False
     result: str | None = None         # WIN | LOSS | VOID once graded (shown as the slot's "last" call)
+    ensemble: dict[str, Any] | None = None   # the algorithm ensemble's latest vote (D38)
     status_checked_ms: int = 0        # last direct status check while a pre-listed window opens
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
@@ -221,6 +230,13 @@ class Engine:
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
         self.recent_signals: deque[dict[str, Any]] = deque(maxlen=40)   # the dashboard's signal feed
+        # Algorithm ensemble (D38): live inputs mirror what the recorder writes; the model comes from research.
+        self.live_store = LiveStore()
+        self.recorder.listener = self.live_store.on_rows
+        self.ensemble_model: dict[str, Any] | None = None
+        self.ensemble_model_mtime: float | None = None
+        self.ensemble_status = "waiting for the first research run"
+        self.ensemble_ms: float | None = None
         self._feed_alerted: dict[str, str] = {}
         self._tasks: list[asyncio.Task[Any]] = []
         self._stop = asyncio.Event()
@@ -240,7 +256,8 @@ class Engine:
         coros = [self.index_feed.run(), self.venue_feed.run(), self.spot.run(), self.recorder.run(),
                  self._loop(self._tick, self.TICK_MS / 1000), self._loop(self._publish, 0.5),
                  self._loop(self._discover, 20.0), self._loop(self._heartbeat, 1.0),
-                 self._loop(self._refresh_opening, 1.0),
+                 self._loop(self._refresh_opening, 1.0), self._loop(self._ensemble, ENSEMBLE_EVERY_S),
+                 self._seed_live_store(),
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
                  self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands()]
@@ -522,6 +539,90 @@ class Engine:
                 if mk.status == MARKET_OPEN:
                     log.info("%s open (%.1f s after its window started)", ctx.slug, (at - mk.window_start_ms) / 1000)
 
+    def _load_ensemble_model(self) -> None:
+        path = Path(self.s.data_dir) / "edge" / "ensemble-model.json"
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return
+        if mtime == self.ensemble_model_mtime:
+            return
+        self.ensemble_model_mtime = mtime
+        try:
+            model = ensemble_mod.validate(json.loads(path.read_text()))
+        except (OSError, ValueError) as exc:
+            self.ensemble_status = f"model file refused: {str(exc)[:120]}"
+            log.warning("ensemble model refused: %s", exc)
+            return
+        self.ensemble_model = model
+        self.ensemble_status = "ok"
+        log.info("ensemble model loaded (trained through %s, %s rows)", model.get("trained_through"), model.get("rows"))
+
+    async def _seed_live_store(self) -> None:
+        """Fill the ensemble's live inputs from the recording, so it doesn't need three hours after a
+        restart before the slow indicators have history. Read-only; a failure only delays the algos."""
+        try:
+            from ticklock.research.edge import loader as edge_loader
+            now = now_ms() // 1000
+            eng = edge_loader.read_only_engine(self.s.database_url)
+            try:
+                async with eng.connect() as conn:
+                    for a in ("btc", "eth", "sol", "xrp"):
+                        data = await edge_loader.load_asset(conn, a, now - LIVE_SPAN_S + 60, now - 5)
+                        idx, spot = seed_rows_from_asset(data)
+                        self.live_store.on_rows("index", idx)
+                        self.live_store.on_rows("spot", spot)
+                    for m in await edge_loader.list_markets(conn, now - 6 * 3600, now):
+                        self.live_store.result(m["asset"], m["horizon"], int(m["t_close"]), m["outcome"])
+            finally:
+                await eng.dispose()
+            log.info("ensemble inputs seeded from the recording")
+        except Exception:
+            log.exception("seeding the ensemble's inputs failed (the slow indicators fill in over three hours)")
+
+    def _sibling_of(self, ctx: MarketCtx) -> tuple[str, str, int] | None:
+        mk = ctx.market
+        best = None
+        for c in list(self.markets.values()):
+            if (c is not ctx and c.market.asset == mk.asset and c.market.window_end_ms == mk.window_end_ms
+                    and c.market.window_s > mk.window_s and (best is None or c.market.window_s < best.market.window_s)):
+                best = c
+        return (best.slug, best.market.horizon, best.market.window_start_ms // 1000) if best else None
+
+    async def _ensemble(self) -> None:
+        self._load_ensemble_model()
+        model = self.ensemble_model
+        if model is None:
+            return
+        at = now_ms()
+        t = at // 1000
+        live = [c for c in list(self.markets.values())
+                if not c.graded and c.market.window_start_ms <= at < c.market.window_end_ms
+                and c.market.horizon in ensemble_mod.HORIZONS]
+        if not live:
+            return
+        mds = [self.live_store.market_data(c.slug, c.market.asset, c.market.horizon, c.market.window_start_ms // 1000,
+                                           c.market.window_end_ms // 1000, self._sibling_of(c)) for c in live]
+        started = time.perf_counter()
+        # The features are heavy (3 h of indicators per coin): computed off the event loop.
+        feats = await asyncio.to_thread(self.live_store.features_for, mds, t)
+        self.ensemble_ms = round((time.perf_counter() - started) * 1000, 1)
+        for ctx in live:
+            f = feats.get(ctx.slug)
+            if f is None:
+                continue
+            vote = ensemble_mod.apply(model, f, ctx.market.horizon)
+            theta = ctx.market.fee_coefficient or DEFAULT_TAKER_THETA
+            price = side_price(ctx.book, vote["side"])
+            fee = float(per_contract_fee(price, theta)) if price is not None else None
+            vote.update({"at": at, "price": float(price) if price is not None else None,
+                         "edge": round(vote["conf"] - float(price) - fee, 4) if price is not None and fee is not None
+                         else None, "trained_through": model.get("trained_through")})
+            ctx.ensemble = vote
+            frac = (at - ctx.market.window_start_ms) / max(1, ctx.market.window_end_ms - ctx.market.window_start_ms)
+            ctx.ledger.observe_ensemble(vote, frac, ctx.book, theta, self.runtime.thresholds.called,
+                                        self.runtime.thresholds.lean)
+
     async def _settle_closed(self) -> None:
         """Pick up official settlements for markets we tracked, then grade calls and close trades."""
         pending = [c for c in self.markets.values() if not c.graded and c.market.window_end_ms < now_ms() - 5000]
@@ -551,6 +652,8 @@ class Engine:
         final_conf = ctx.signal.confidence if ctx.signal is not None else None
         side, result = resolve(ctx.call, outcome, now_ms())
         ctx.result = result
+        if outcome is not None:
+            self.live_store.result(ctx.market.asset, ctx.market.horizon, ctx.market.window_end_ms // 1000, outcome)
         # Self-check of the settlement convention against our own index recording.
         mk = ctx.market
         conv = "n/a"
@@ -721,6 +824,7 @@ class Engine:
         self.markets.pop(slug, None)
         self.spoof.forget(slug)
         self.recorder.forget(slug)
+        self.live_store.forget(slug)
         self.last_halt_logged.pop(slug, None)
 
     async def _tick(self) -> None:
@@ -865,10 +969,15 @@ class Engine:
             ectx = EntryContext(sig, mk.horizon, ctx.fv.seconds_left, mk.window_s, key in self.positions,
                                 ctx.p_spot, ctx.p_index_only,
                                 float(at - ctx.book_changed_ms) if ctx.book_changed_ms else None,
-                                self._cross_window_gap(ctx, sig.side))
+                                self._cross_window_gap(ctx, sig.side), ctx.ensemble, at)
             intent = decide(spec, ectx, th.called_size_fraction)
             if intent is None:
                 continue
+            # A strategy trading on its own probability (the algorithm ensemble) sizes and enters on that
+            # probability and side; every other strategy on the model's signal.
+            s_use = sig if intent.p_up is None else dataclasses.replace(
+                sig, side=intent.side, p_up=intent.p_up, confidence=intent.confidence, edge=intent.edge,
+                price=Decimal(str(intent.price)) if intent.price is not None else sig.price, state=State.CALLED)
             mode, stage = self._mode_for(spec)
             equity, buying_power, br = self._account(mode, spec.id)
             if mode == "live" and br.drawdown_latched:
@@ -879,14 +988,14 @@ class Engine:
             await self._save_latches()
             if block:
                 continue
-            p_market = float(sig.price) if sig.price is not None else None
+            p_market = float(s_use.price) if s_use.price is not None else None
             p_side_market = p_market
-            p_up_shrunk = shrink(sig.p_up or 0.5,
-                                 (p_side_market if sig.side == "UP" else (1 - p_side_market))
+            p_up_shrunk = shrink(s_use.p_up or 0.5,
+                                 (p_side_market if s_use.side == "UP" else (1 - p_side_market))
                                  if p_side_market is not None else None, th.calibration_shrink)
             sz = self.runtime.sizing
             aged = self.spoof.aged(ctx.book, at)     # hard rule: only size that has rested counts
-            decision = size_trade(side=sig.side, book=aged,
+            decision = size_trade(side=s_use.side or "UP", book=aged,
                                   balance=equity, p_cal=p_up_shrunk, theta=theta,
                                   risk_fraction=sz.risk_fraction(), kelly_fraction=sz.kelly_fraction(),
                                   size_multiplier=br.size_multiplier * Decimal(str(intent.size_scale)),
@@ -905,7 +1014,7 @@ class Engine:
                 rl = self.rate.check(mk.slug, at)
                 if rl:
                     continue
-            await self._enter(ctx, spec, stage, mode, intent.reason, decision, sig, theta)
+            await self._enter(ctx, spec, stage, mode, intent.reason, decision, s_use, theta)
 
     def _cross_window_gap(self, ctx: MarketCtx, side: str) -> float | None:
         """Price gap vs sibling windows that end at the same instant (same close value)."""
@@ -940,10 +1049,18 @@ class Engine:
                                            self.runtime.config_hash(), spec.version)
         await asyncio.sleep(random.uniform(*hard_rules.ENTRY_JITTER_MS) / 1000)
         book = ctx.book
-        still_ok = ctx.signal is not None and (
-            may_enter(ctx.signal) if spec.id.startswith("early_edge")
-            else ctx.signal.state in (State.CALLED, State.LOCKED))
-        if book is None or ctx.signal is None or not still_ok or ctx.signal.side != sig.side:
+        if spec.id == "algo_ensemble":
+            # re-check after the jitter on what this strategy trades on: the ensemble's vote
+            e = ctx.ensemble
+            still_ok = (ctx.signal is not None and may_enter(ctx.signal) and e is not None
+                        and e.get("side") == sig.side and now_ms() - int(e.get("at", 0)) <= 15_000)
+            same_side = True
+        else:
+            still_ok = ctx.signal is not None and (
+                may_enter(ctx.signal) if spec.id.startswith("early_edge")
+                else ctx.signal.state in (State.CALLED, State.LOCKED))
+            same_side = ctx.signal is not None and ctx.signal.side == sig.side
+        if book is None or ctx.signal is None or not still_ok or not same_side:
             self.positions.pop(key, None)
             return
         broker = self.live if mode == "live" else self.paper
@@ -1106,6 +1223,7 @@ class Engine:
                                             "loop_lag_ms": round(self.loop_lag_ms or 0.0, 1),
                                             "loop_lag_max_ms": round(self.loop_lag_max_ms, 1),
                                             "spoof_state": self.spoof.size(),
+                                            "ensemble": self.ensemble_status, "ensemble_ms": self.ensemble_ms,
                                             **self._gate_counts(),
                                             "started_ms": self.started_ms, "commit": self.s.git_commit})
 
@@ -1155,6 +1273,10 @@ class Engine:
                                       "locked" if "locked" in ctx.ledger.reads else
                                       "called" if "called" in ctx.ledger.reads else "lean"),
             "early_read": _brief_read(ctx.ledger.reads.get("cp25") or ctx.ledger.reads.get("cp10"), "early"),
+            # the algorithm ensemble's vote, if it is fresh (D38)
+            "ensemble": ctx.ensemble if ctx.ensemble and at - ctx.ensemble["at"] <= 3 * ENSEMBLE_EVERY_S * 1000
+            and mk.window_start_ms <= at < mk.window_end_ms else None,
+            "ensemble_status": self.ensemble_status,
         }
 
     async def _feed_signal(self, item: dict[str, Any]) -> None:

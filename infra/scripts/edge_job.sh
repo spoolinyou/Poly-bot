@@ -21,7 +21,7 @@ case "$mode" in
     done ;;
   show)
     [ $# -ge 1 ] || { echo "show needs a section" >&2; exit 2; }
-    SECTIONS=" summary coverage baselines lag rank_all rank_5m rank_15m rank_1h fifths models rules cheap gaps "
+    SECTIONS=" summary coverage baselines lag rank_all rank_5m rank_15m rank_1h fifths models rules cheap algos gaps "
     for s in "$@"; do [[ "$SECTIONS" == *" $s "* ]] || { echo "bad section: $s" >&2; exit 2; }; done
     args=("$@") ;;
   *) echo "mode must be run or show" >&2; exit 2 ;;

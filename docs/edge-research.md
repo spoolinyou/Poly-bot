@@ -88,6 +88,17 @@ a 95% interval above zero — otherwise the answer is "the price". Probabilities
 predictions on the first 70%, so "70%" should be right about 70% of the time; the report prints the
 check on the final slice.
 
+## Algorithm ensemble (D38)
+
+Seven algorithms, each a ridge logistic model over one group of indicators with the market price's
+logit as an offset (so each says only what it adds to the price): trend, oscillators, position,
+order flow, momentum/lead-lag, custom scores, streaks (`ensemble.py` lists the features of each). A
+stacker weights them per window length from forward-chained out-of-sample predictions. The report
+section "algos" fits on the oldest 70% and judges each algo and the ensemble on the newest 30%: share
+right (95% CI), log-loss gain over the price (95% CI), and EV per contract after fee and slippage for
+"≥ 60…80% sure by half-way". The job then refits on everything and writes `ensemble-model.json`, which
+the Engine votes from live (shown on the cards, graded on the Calls page, paper strategy only).
+
 ## Call rules (Phases 6–7)
 
 A rule calls a side at the first checkpoint, no later than a latest time, where the calibrated

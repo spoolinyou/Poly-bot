@@ -143,3 +143,18 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | An opened window is checked directly until the venue says open, then no more | `test_an_opened_window_is_checked_directly_until_the_venue_says_open` | Unit |
 | The signal feed keeps its newest 40 entries for a page load | `test_the_signal_feed_keeps_its_newest_entries_for_a_page_load`; `GET /api/live/signals` | Unit |
 | The card's last-window line: right / wrong (flipped) / settling / no call | `frontend/tests/lastwindow.test.tsx` | Unit |
+
+## Algorithm ensemble (D38)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Every one of the 92 features computed live from recorder rows equals the research value | `tests/test_ensemble.py::test_live_features_equal_the_features_the_algos_were_fitted_on` | Unit |
+| The cached spot composite equals one built from scratch | `test_the_live_stores_cached_composite_equals_a_fresh_one` | Unit |
+| In an efficient market the algos don't beat the price; with a planted 20 s lag the momentum algo and the ensemble find it | `test_in_an_efficient_market_the_algos_do_not_beat_the_price`, `test_when_the_price_is_stale_the_momentum_algo_and_the_ensemble_see_it` | Unit |
+| The model file round-trips; a damaged or foreign file is refused (8 cases) | `test_the_model_file_round_trips_and_applies`, `test_a_damaged_or_foreign_model_file_is_refused` | Unit |
+| The research job writes the model and the "algos" report section | `test_the_research_job_writes_the_model_and_the_report_section` | Unit |
+| The Engine votes only on open windows, shows the vote on the grid, grades it, refuses a damaged file and keeps the last good one; no file → no vote and says why | `tests/test_ensemble_engine.py::test_the_engine_votes_on_open_markets_from_a_valid_model_file`, `test_no_model_file_means_no_vote_and_says_so` | Unit |
+| The paper strategy buys the ensemble's side, keeps its own bars (confidence, edge, agreement, age, half-way) and every risk block stops it | `test_the_ensemble_strategy_buys_the_ensembles_side_not_the_models`, `test_the_ensemble_strategy_keeps_its_own_bars`, `test_every_risk_block_still_stops_the_ensemble_strategy` | Unit |
+| The ensemble's reads are graded next to the model's and never backdated | `test_the_ensembles_reads_are_graded_next_to_the_models` | Unit |
+| The card shows side, %, agreement and one bar per algo; says why when there is no vote | `frontend/tests/ensemble.test.tsx` | Unit |
+

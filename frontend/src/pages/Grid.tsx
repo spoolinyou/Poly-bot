@@ -6,7 +6,7 @@ import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct, clock } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
 import { resultLabel } from "../lib/states";
-import { HORIZON_LABEL, type Feeds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
+import { HORIZON_LABEL, type EnsembleVote, type Feeds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
 import { get } from "../lib/api";
 import { live } from "../lib/ws";
 
@@ -48,6 +48,7 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
         <dt className="text-muted">Market (bid/ask)</dt><dd className="text-right">{r.bid ?? "—"} / {r.ask ?? "—"}{mid != null && <span className="text-muted"> · {pct(mid, 0)}</span>}</dd>
         <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>
       </dl>
+      <EnsemblePanel v={r.ensemble ?? null} status={r.ensemble_status} pre={pre} />
       {r.reason && <p className="mt-2 line-clamp-2 text-[11px] text-muted" title={r.reason}>{r.reason}</p>}
       <LastWindow p={r.previous} />
       <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
@@ -56,6 +57,33 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
         {admin && r.size && <span className="rounded bg-lock/15 px-1.5 py-0.5 text-lock" title={r.size.why}>size ${num(r.size.usd)}</span>}
       </div>
     </Link>
+  );
+}
+
+/** The algorithm ensemble's vote: combined side and %, how many of the algos agree, and each algo's lean.
+ *  Shown beside the model's call, never instead of it: it has not passed backtest → paper → live (D38). */
+export function EnsemblePanel({ v, status, pre }: { v: EnsembleVote | null; status?: string; pre?: boolean }) {
+  if (!v) {
+    if (pre || !status) return null;
+    return <p className="mt-2 text-[11px] text-muted" title="The algorithm ensemble (research stage)">Algos: {status === "ok" ? "no vote yet" : status}</p>;
+  }
+  const up = v.side === "UP";
+  return (
+    <div className="mt-2 rounded border border-line bg-panel2/50 p-1.5 text-[11px]" title="Algorithm ensemble — research stage, paper only. Graded on the Calls page beside the model and the price.">
+      <div className="flex items-center justify-between">
+        <span className="text-muted">Algos</span>
+        <span className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}</span>
+        <span className="num text-muted">{v.agree}/{v.voting} agree</span>
+        <span className={clsx("num", v.edge != null && v.edge > 0 ? "text-up" : "text-muted")} title="Edge after fees at the price to buy this side">{v.edge == null ? "—" : cents(v.edge)}</span>
+      </div>
+      <div className="mt-1 grid grid-cols-7 gap-0.5" aria-label="Each algorithm's P(Up)">
+        {v.algos.map((a) => (
+          <div key={a.name} title={`${a.label}: P(Up) ${pct(a.p_up, 0)}${a.inputs ? ` · ${a.inputs}/${a.of} inputs` : " · no inputs, no view"}`} className="flex h-5 flex-col justify-end overflow-hidden rounded-sm bg-panel2">
+            <div className={clsx("w-full", !a.inputs ? "bg-line" : a.p_up >= 0.5 ? "bg-up/70" : "bg-down/70")} style={{ height: `${a.inputs ? Math.max(8, Math.abs(a.p_up - 0.5) * 200) : 8}%` }} />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

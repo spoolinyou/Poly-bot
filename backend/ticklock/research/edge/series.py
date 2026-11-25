@@ -24,6 +24,37 @@ def _ffill(a: np.ndarray, limit: int) -> np.ndarray:
     return pd.Series(a).ffill(limit=limit).to_numpy()
 
 
+COMP_WINDOW_S = 1800      # trailing window of each exchange's offset in the composite
+COMP_FFILL_S = 5
+
+
+def composite(ex_mid: np.ndarray) -> np.ndarray:
+    """Median of the exchanges' mids after removing each exchange's own trailing offset, so an
+    exchange dropping in or out doesn't move the composite. Every step uses data ≤ s only: the
+    offset at s is the trailing 30-minute median of (exchange mid − raw median). The value at s
+    therefore depends only on seconds s − 1804 … s, which lets the live store cache it."""
+    n = ex_mid.shape[1] if ex_mid.ndim == 2 else 0
+    if not ex_mid.size:
+        return np.full(n, NAN)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        raw = np.nanmedian(ex_mid, axis=0)
+        diff = pd.DataFrame((ex_mid - raw).T)
+        off = diff.rolling(COMP_WINDOW_S, min_periods=30).median().to_numpy().T
+        off = np.where(np.isnan(off), 0.0, off)
+        comp = np.nanmedian(ex_mid - off, axis=0)
+    return _ffill(comp, COMP_FFILL_S)
+
+
+def median_spread(ex_spread: np.ndarray) -> np.ndarray:
+    n = ex_spread.shape[1] if ex_spread.ndim == 2 else 0
+    if not ex_spread.size:
+        return np.full(n, NAN)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)       # seconds with no exchange at all
+        return np.nanmedian(ex_spread, axis=0)
+
+
 @dataclass
 class AssetData:
     """One asset on a 1-second grid `t0 … t0+n−1` (epoch seconds)."""
@@ -38,33 +69,19 @@ class AssetData:
     sell: np.ndarray
     perp_t: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))   # 1 m candle open time
     perp_close: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    # The live store passes these in from its per-second cache (livedata.py); research computes them.
+    given_comp: np.ndarray | None = field(default=None, repr=False)
+    given_spread: np.ndarray | None = field(default=None, repr=False)
     comp: np.ndarray = field(init=False)        # causal spot composite mid
     spread: np.ndarray = field(init=False)      # median relative spread
 
     def __post_init__(self) -> None:
-        self.comp = self._composite()
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning)       # seconds with no exchange at all
-            self.spread = np.nanmedian(self.ex_spread, axis=0) if self.ex_spread.size else np.full(self.n, NAN)
+        self.comp = self.given_comp if self.given_comp is not None else composite(self.ex_mid)
+        self.spread = self.given_spread if self.given_spread is not None else median_spread(self.ex_spread)
 
     @property
     def n(self) -> int:
         return int(self.index.shape[0])
-
-    def _composite(self) -> np.ndarray:
-        """Median of the exchanges' mids after removing each exchange's own trailing offset, so an
-        exchange dropping in or out doesn't move the composite. Every step uses data ≤ s only:
-        the offset at s is the trailing 30-minute median of (exchange mid − raw median)."""
-        if not self.ex_mid.size:
-            return np.full(self.n, NAN)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning)
-            raw = np.nanmedian(self.ex_mid, axis=0)
-            diff = pd.DataFrame((self.ex_mid - raw).T)
-            off = diff.rolling(1800, min_periods=30).median().to_numpy().T
-            off = np.where(np.isnan(off), 0.0, off)
-            comp = np.nanmedian(self.ex_mid - off, axis=0)
-        return _ffill(comp, 5)
 
     def view(self, t: int) -> AssetView:
         """Everything that had arrived by second `t` (at most LOOKBACK_S of it).

@@ -13,6 +13,10 @@ markets at half-way (n = 113, EV +5.0¢, CI −2.8…+12.9), includes zero. Back
 fees and slippage included. Coverage after D37: 4,147 of 7,987 five-minute markets have a quote at 5%
 of the window (was 604 of 3,346).
 
+**Algorithm ensemble (D38, added 2026-11-25):** not yet run on real data. The next run of the
+`Edge research (read-only)` button prints its "algos" section; expected from the results above:
+no algo and no ensemble beats the price. Until a run says otherwise it is UNPROVEN.
+
 Everything here is a **backtest on recorded live data** (not paper, not live). "Final slice" numbers
 are out of sample. Profit figures include the taker fee at Θ = 0.095 and 1¢ slippage, held to
 settlement. Method: [`edge-research.md`](edge-research.md). Full tables: the run pages of the

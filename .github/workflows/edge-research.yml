@@ -126,6 +126,10 @@ jobs:
         run: |
           bash infra/scripts/edge_job.sh "$REF" show cheap > /tmp/s9.sh
           SSM_OUTPUT_FILE=/tmp/s9.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s9.sh 600
+      - name: The algorithm ensemble (7 algos voting UP or DOWN) against the price
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" show algos > /tmp/s10.sh
+          SSM_OUTPUT_FILE=/tmp/s10.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s10.sh 600
       - name: Remove the fetch token
         if: always()
         run: |
@@ -136,7 +140,7 @@ jobs:
           {
             echo "## Edge research — $(date -u '+%Y-%m-%d %H:%M UTC')"
             echo "Backtest on recorded live data. Final-slice numbers are out of sample; fees (Θ = 0.095) and 1¢ slippage are included. Nothing here is a paper or live result."
-            for f in s1 s2 s3 s4 s5 s6 s7 s8 s9; do
+            for f in s1 s2 s3 s4 s5 s6 s7 s8 s9 s10; do
               echo ""; echo '```'
               cut -c1-900 "/tmp/$f.out" 2>/dev/null || echo "not run"
               echo '```'

@@ -496,3 +496,41 @@ a quote at 5% of the window.
 - Alternatives offered: hold the last call until the new window has a read; show an "up next" card a
   minute early. Not chosen.
 - Not changed: the single-market page (its URL is one market; owner did not pick it).
+
+## D38 — Calls from several algorithms over many indicators (2026-11-25, owner's request)
+
+Owner: "signal calls should be made from algos and indicator data, multiple different indicators,
+open to custom indicators, and use multiple custom algos to determine up or down". Flagged once:
+on 15.3 days (10,908 markets) none of the 92 indicators added anything beyond the market price, so an
+ensemble built on them is not expected to beat the price yet. Built anyway, in a way that can be
+measured and can't lose money until it proves itself.
+
+- **Chosen:** seven algorithms, each a ridge-regularised logistic model over one group of indicators
+  (offset by the market price's logit, so each one says only what it adds to the price): trend (EMA,
+  MACD, ROC, DI, VWAP, OBV, efficiency ratio), oscillators (RSI, stochastic, CCI, Bollinger, Keltner,
+  Donchian, MFI), position in the window, order flow (Polymarket book and trades, spot taker flow),
+  momentum and lead-lag (spot vs the settlement index, BTC leading, short returns, jumps), the custom
+  scores (price lag, pressure, cross-venue agreement, exhaustion, sibling gap, boundary flow) and
+  streaks. A stacker weights them per window length from forward-chained out-of-sample predictions
+  (equal weights when there is too little data). Adding an indicator = add a feature to
+  `features.py` and name it in an algo in `ensemble.py`; the parity test then proves it is computed
+  live exactly as in research.
+- **Fitted by the edge research job** on all trusted history and written to
+  `/data/edge/ensemble-model.json`; the report's new "algos" section judges every algo and the
+  ensemble on the untouched newest 30% (share right with 95% CI, log-loss gain vs the price, EV
+  after fee and slippage, and rules "≥ 60…80% sure by half-way").
+- **Live:** the Engine keeps the last ~4 hours of recorder rows in memory (`livedata.py`), votes
+  every 5 s on every open window, shows the vote on each live card (side, %, how many algos agree,
+  one bar per algo, edge after fees) and grades it on the Calls page beside the model (`e_cp10…`,
+  `e_lean`, `e_called`). A model file that fails validation is refused and the last good one kept;
+  no file means no vote and the card says why.
+- **Trading:** a research-stage paper strategy `algo_ensemble` buys the ensemble's side when it is
+  ≥ 75% sure, ≥ 2¢ edge after fees, ≥ 5 algos agree, the vote is < 15 s old and less than half the
+  window has gone. Every risk block, halt, pause and flip check still applies first. It does **not**
+  replace the model's call or the live strategy; that needs backtest → paper → live gates (≥ 300
+  holdout trades, FDR, deflated Sharpe).
+- **Cost:** one vote round for 12 markets takes ~60 ms (spot composite cached per second; it was
+  225 ms uncached). Reported on the heartbeat as `ensemble_ms`.
+- Alternatives offered: replace the model's call with the ensemble now (refused: the gate rule);
+  a single boosted-tree model over all indicators (already in the research as M2; not readable as
+  "which algos agree").

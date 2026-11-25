@@ -105,3 +105,11 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Engine pre-lists the next windows, checks them at the open, never trades before the venue says open
 - [x] Grid: one card per coin and window length with the last window's result; signal feed keeps 40 entries
 - [ ] Deployed and verified on the live server (cards roll over at a boundary; 5% checkpoint coverage rises)
+
+## 17. Calls from several algorithms (D38)
+- [x] Seven algos over indicator groups + stacker, fitted and judged by the edge research job (report section "algos")
+- [x] Engine votes live every 5 s from its own in-memory copy of the recorder rows; parity test with research
+- [x] Live cards show the vote; Calls page grades it; paper strategy `algo_ensemble` (research stage)
+- [ ] Deployed and verified (heartbeat `ensemble` = ok, `ensemble_ms`, model file written by the first run)
+- [ ] Re-read the "algos" section after each run; the ensemble moves toward live only through the gates
+
