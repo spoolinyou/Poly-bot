@@ -44,5 +44,7 @@ rejects "$REF" run "; rm -rf /"
 rejects "$REF" dips --rebuild
 rejects "$REF" dips --days '1;id'
 rejects "$REF" dips summary
+rejects "$REF" dips --show '1h;id'
+bash "$J" "$REF" dips --show 5m-model > /tmp/edge_dshow.sh && grep -qx "ARGS=(--show 5m-model)" /tmp/edge_dshow.sh || fail "dips --show not passed through"
 if grep -q "env_file" infra/docker-compose.edge.yml; then fail "the research container must not get app.env"; fi
 echo "edge_job_test: ok"

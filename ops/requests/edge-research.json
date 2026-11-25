@@ -1,5 +1,5 @@
 {
-  "reason": "D39: after a call, how often the called side gets cheaper before the close (2026-11-25)",
+  "reason": "D39 again with one compact table per window length (the first run hit the log size limit)",
   "mode": "dips",
   "days": 45,
   "rebuild": false

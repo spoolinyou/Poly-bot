@@ -250,6 +250,38 @@ def report_lines(rep: dict[str, Any]) -> list[str]:
     return out
 
 
+def _pct(x: list[float] | None) -> str:
+    return "—" if not x else f"{x[0] * 100:.0f}"
+
+
+def table_lines(rep: dict[str, Any], horizon: str, kinds: str = "all") -> list[str]:
+    """One line per group for one window length (fits in a server log). `kinds`: all | model | price."""
+    gs = [g for g in rep.get("groups", []) if g["horizon"] == horizon
+          and (kinds == "all" or (kinds == "price") == g["kind"].startswith("px"))]
+    tests = [(g, lim) for g in gs for lim in g["limits"] if not lim["strict"] and lim.get("ev_fill_maker")]
+    above = sum(1 for _, lim in tests if (lim["ev_fill_maker"][1] or -1) > 0)
+    out = [f"{horizon} windows ({kinds} calls): {len(gs)} groups. Columns: calls | right % (95% CI) | avg entry | "
+           "median lowest later price, right calls / wrong calls | share that got ≥10¢ cheaper → right % when it did | "
+           "share that reached ≤50¢ → right % when it did | resting buy 10¢ under: filled %, right % when filled, "
+           "EV per fill (95% CI), older|newer half. ★ = right ≥ 75%.",
+           f"Multiple testing: {len(tests)} limit tests here, {above} with an EV interval above zero "
+           f"(about {0.025 * len(tests):.0f} would by chance)."]
+    for g in sorted(gs, key=lambda g: (g["kind"], g["min_conf"])):
+        d10: dict[str, Any] = next((d for d in g["dips"] if abs(d["at"] - 0.10) < 1e-9), {})
+        l50: dict[str, Any] = next((x for x in g["levels"] if abs(x["level"] - 0.50) < 1e-9), {})
+        lim: dict[str, Any] = next((x for x in g["limits"] if abs(x["under"] - 0.10) < 1e-9 and not x["strict"]), {})
+        h = lim.get("ev_fill_halves") or {}
+        star = "★" if g["right"][0] >= TARGET_RIGHT else " "
+        out.append(
+            f"{star} {g['label']} ≥{g['min_conf'] * 100:.0f}% | {g['n']:,} | {_p(g['right'])} | {_c(g['entry'])} | "
+            f"low {_c(g['low_median']['right'])}/{_c(g['low_median']['wrong'])} | "
+            f"≥10¢ {_pct(d10.get('all'))}% → {_pct(d10.get('right_if_hit'))}% | "
+            f"≤50¢ {_pct(l50.get('all'))}% → {_pct(l50.get('right_if_hit'))}% | "
+            f"−10¢: {_pct(lim.get('fill'))}%, {_pct(lim.get('right_if_filled'))}%, {_evs(lim.get('ev_fill_maker'))}, "
+            f"{_c(h.get('older'), True)}|{_c(h.get('newer'), True)} | buy now {_evs(g['ev_now'])}")
+    return out
+
+
 def group_lines(g: dict[str, Any]) -> list[str]:
     lines = [f"{g['horizon']} · {g['label']} · ≥{g['min_conf']:.0%} sure — {g['n']:,} calls over {g['days']} days: "
              f"right {_p(g['right'])}, bought at {_c(g['entry'])} on average, EV buying at the call {_evs(g['ev_now'])}"]

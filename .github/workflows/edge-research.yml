@@ -97,6 +97,26 @@ jobs:
           bash infra/scripts/edge_job.sh "$REF" dips ${EDGE_OPTS%% --rebuild} > /tmp/dips.sh
           SSM_OUTPUT_FILE=/tmp/dips.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/dips.sh 3000
           grep -Eq 'EDGE_DIPS_OK|EDGE_DIPS_EMPTY' /tmp/dips.out
+      - name: "Dips table: 5-minute windows, the model's calls"
+        if: env.EDGE_MODE == 'dips'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" dips --show 5m-model > /tmp/d0.sh
+          SSM_OUTPUT_FILE=/tmp/d0.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/d0.sh 600
+      - name: "Dips table: 5-minute windows, following the price"
+        if: env.EDGE_MODE == 'dips'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" dips --show 5m-price > /tmp/d1.sh
+          SSM_OUTPUT_FILE=/tmp/d1.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/d1.sh 600
+      - name: "Dips table: 15-minute windows"
+        if: env.EDGE_MODE == 'dips'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" dips --show 15m > /tmp/d2.sh
+          SSM_OUTPUT_FILE=/tmp/d2.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/d2.sh 600
+      - name: "Dips table: 1-hour windows"
+        if: env.EDGE_MODE == 'dips'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" dips --show 1h > /tmp/d3.sh
+          SSM_OUTPUT_FILE=/tmp/d3.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/d3.sh 600
       - name: Summary, coverage, spot-to-Polymarket delay, what is not recorded
         if: env.EDGE_MODE != 'dips'
         run: |
@@ -157,7 +177,7 @@ jobs:
           {
             echo "## Edge research — $(date -u '+%Y-%m-%d %H:%M UTC')"
             echo "Backtest on recorded live data. Final-slice numbers are out of sample; fees (Θ = 0.095) and 1¢ slippage are included. Nothing here is a paper or live result."
-            for f in dips s1 s2 s3 s4 s5 s6 s7 s8 s9 s10; do
+            for f in dips d0 d1 d2 d3 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10; do
               [ -f "/tmp/$f.out" ] || continue
               echo ""; echo '```'
               cut -c1-900 "/tmp/$f.out"

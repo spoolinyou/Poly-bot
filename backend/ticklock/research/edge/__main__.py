@@ -27,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("dips", help="after a call: how often the called side gets cheaper before the close")
     d.add_argument("--out", default=DEFAULT_OUT)
     d.add_argument("--days", type=int, default=30)
+    d.add_argument("--show", choices=["5m", "15m", "1h", "5m-model", "5m-price"], default=None,
+                   help="print one window length's table from the last saved run instead of running")
     sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
@@ -43,8 +45,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "dips":
         from ticklock.research.edge import dips
+        if a.show:
+            f = Path(a.out) / "dips.json"
+            if not f.exists():
+                print("no dips run yet")
+                return 1
+            hz, _, kinds = a.show.partition("-")
+            print("\n".join(dips.table_lines(json.loads(f.read_text()), hz, kinds or "all")))
+            return 0
         rep = dips.main_run(a.out, a.days)
-        print("\n".join(dips.report_lines(rep)))
+        print("\n".join(dips.report_lines(rep)[:6]))
         print("EDGE_DIPS_OK" if rep.get("rows") else "EDGE_DIPS_EMPTY")
         return 0
     if a.cmd == "show":
