@@ -64,7 +64,7 @@ from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.client import VenueClient, VenueError
-from ticklock.venue.fees import DEFAULT_TAKER_THETA, order_fee_bound
+from ticklock.venue.fees import DEFAULT_TAKER_THETA, MAKER_FEE
 from ticklock.venue.models import Book, IndexPoint, Trade, UpDownMarket
 from ticklock.venue.rules import RuleSpec, RuleStatus, parse_rules
 
@@ -93,6 +93,7 @@ class MarketCtx:
     graded: bool = False
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
+    first_call: dict[str, Any] | None = None     # the first CALLED/LOCKED of this window (for the gauges)
 
     @property
     def slug(self) -> str:
@@ -415,6 +416,7 @@ class Engine:
                 if ctx is None:
                     ctx = MarketCtx(mk, spec, MarketCall(mk.slug))
                     self.markets[mk.slug] = ctx
+                    ctx.first_call = await self._first_call_from_db(s, mk.slug)
                     if spec.status is not RuleStatus.RECOGNIZED:
                         await events.emit("SYSTEM", "WARN", f"Rules text not recognized for {mk.slug}: NO-TRADE",
                                           reason=spec.reason, trace_id=trace_for(mk.slug),
@@ -617,11 +619,26 @@ class Engine:
             ctx.signal = sig
             if changed:
                 await self._log_signal(ctx, sig, prev)
+            if ctx.first_call is None and sig.state in (State.CALLED, State.LOCKED) and sig.side:
+                ctx.first_call = {"ts": at, "state": sig.state.value, "side": sig.side,
+                                  "confidence": sig.confidence, "z": fv.z if fv else None}
             if any(k[1] == ctx.slug for k in self.resting):
                 await self._manage_resting(ctx, cond, at)
             if mk.horizon in self.runtime.windows:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
+
+    @staticmethod
+    async def _first_call_from_db(s: Any, slug: str) -> dict[str, Any] | None:
+        """After a restart, recover the window's first call from the signal log."""
+        row = (await s.execute(select(m.SignalEvent).where(
+            m.SignalEvent.slug == slug, m.SignalEvent.state.in_(["CALLED", "LOCKED"]))
+            .order_by(m.SignalEvent.ts).limit(1))).scalar_one_or_none()
+        if row is None:
+            return None
+        return {"ts": int(row.ts.timestamp() * 1000), "state": row.state, "side": row.side,
+                "confidence": float(row.confidence) if row.confidence is not None else None,
+                "z": (row.inputs or {}).get("z")}
 
     async def _log_signal(self, ctx: MarketCtx, sig: Signal, prev: State) -> None:
         async with session_scope() as s:
@@ -920,9 +937,7 @@ class Engine:
                 if why is not None:
                     await self._end_resting(key, o, "CANCELED", why)
                 elif paper_fills(o, self._side_ask(ctx.book, o.side), cfg.paper_through_ticks):
-                    theta = Decimal(o.extra.get("theta", str(DEFAULT_TAKER_THETA)))
-                    # Maker fee at our tier is UNVERIFIED (market-mechanics): charge the taker bound.
-                    fee = order_fee_bound([(o.limit, o.contracts)], theta)
+                    fee = MAKER_FEE   # standard maker fills pay no fee (docs.polymarket.us/fees, 2026-11-25)
                     await self._fill_resting(key, o, FillReport(o.contracts, o.limit, fee, [(o.limit, o.contracts)]))
                 continue
             # live
@@ -1140,7 +1155,7 @@ class Engine:
             "bid": str(ctx.book.best_bid) if ctx.book and ctx.book.best_bid is not None else None,
             "ask": str(ctx.book.best_ask) if ctx.book and ctx.book.best_ask is not None else None,
             "size": size_hint, "traded": mk.horizon in self.runtime.windows,
-            "rule": ctx.spec.status.value, "settled": ctx.graded,
+            "rule": ctx.spec.status.value, "settled": ctx.graded, "first_call": ctx.first_call,
         }
 
     async def _publish(self) -> None:

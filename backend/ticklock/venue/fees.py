@@ -3,7 +3,8 @@
 Fee schedule (docs.polymarket.us/fees, effective 2026-10-19, checked 2026-11-02):
     fee = Θ × C × p × (1 − p)        p = trade price in YES terms, C = contracts
     taker Θ = 0.0695 (Table Tennis 0.10); read per market from `feeCoefficient`
-    maker rebate: Tier 1 (< $10M prior-month maker volume) → none
+    maker (standard, non-combo) fills: no fee; rebate by 30-day maker volume, Tier 1 (< $10M) → 0
+        (docs.polymarket.us/fees, effective 2026-11-25, checked 2026-11-26)
     rounding: each fill rounded to the cent with banker's rounding; an order's total
     never exceeds the banker's rounding of its cumulative exact fee.
 
@@ -16,6 +17,7 @@ from collections.abc import Iterable
 from decimal import ROUND_HALF_EVEN, Decimal
 
 CENT = Decimal("0.01")
+MAKER_FEE = Decimal("0")                  # standard maker fills, our tier: no fee, no rebate
 DEFAULT_TAKER_THETA = Decimal("0.0695")   # only used when a market omits feeCoefficient (logged)
 
 

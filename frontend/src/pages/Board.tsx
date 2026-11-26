@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ConfidenceGauge, DEFAULT_THRESHOLDS, LockTrack, MarketGauges, lockProgress, rememberCall, sideConfidence, sideSigma } from "../components/Gauges";
+import { ConfidenceGauge, DEFAULT_THRESHOLDS, firstCallProgress, LockTrack, MarketGauges, lockProgress, rememberCall, sideConfidence, sideSigma } from "../components/Gauges";
 import { Empty, StateBadge, Spinner } from "../components/ui";
 import { get, put } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -164,7 +164,7 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
             <div>edge <span className={clsx(r.edge != null && r.edge > 0 ? "text-up" : "text-fg")}>{cents(r.edge)}</span></div>
           </div>
         </div>
-        <LockTrack progress={prog} callAt={rememberCall(r.slug, r.state, prog)} state={r.state} conf={conf} sigma={sigma} th={th} compact />
+        <LockTrack progress={prog} callAt={firstCallProgress(r, th) ?? rememberCall(r.slug, r.state, prog)} state={r.state} conf={conf} sigma={sigma} th={th} compact />
       </div>
     );
   }

@@ -207,7 +207,7 @@ async def test_paper_place_then_fill_on_a_dip(engine: Any) -> None:
     await e._manage_resting(ctx, Conditions(), NOW + 2000)
     assert key not in e.resting
     pos = e.positions[key]
-    assert pos.qty == D("6") and pos.avg_price == D("0.77") and pos.fees > 0
+    assert pos.qty == D("6") and pos.avg_price == D("0.77") and pos.fees == 0     # maker: no fee
     assert store["Order"][0].status == "FILLED" and store["Fill"][0].liquidity == "maker"
     assert store["BotTrade"][0].slippage < 0                         # paid less than the ask at the call
     assert any("saved" in t for t in emitted)

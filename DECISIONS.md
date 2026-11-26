@@ -213,8 +213,8 @@ All are on the README to-do list.
   post-only (they can never take liquidity). Any order left open from a previous run is
   canceled at startup; the kill switch and dead-man switch cancel all as before.
 - Paper fills need the ask to trade *through* the limit by ≥ 1¢ (queue-position haircut) and
-  fill at the limit, never better. Fees are charged at the taker rate because the maker fee at
-  our tier is UNVERIFIED (docs say "no rebate" for Tier 1, not "no fee").
+  fill at the limit, never better. Maker fills pay no fee (verified on docs.polymarket.us/fees,
+  2026-11-26); the 70% API taker rebate running to 2026-12-31 is ignored (conservative).
 - Ships as `take` (unchanged). The backtest reports missed calls and their win rate, because
   waiting for a dip selects for calls that are going wrong (adverse selection).
 - Alternatives: chase the price (re-price the order upward) — rejected, it turns into paying

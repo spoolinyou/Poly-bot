@@ -25,6 +25,7 @@ export type GridRow = {
   traded: boolean;
   rule: string;
   settled: boolean;
+  first_call?: { ts: number; state: string; side: "UP" | "DOWN" | null; confidence: number | null; z: number | null } | null;
 };
 
 export type GaugeThresholds = { lean: number; called: number; locked_confidence: number; locked_sigma: number };

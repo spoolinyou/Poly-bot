@@ -61,7 +61,7 @@ def test_fills_at_the_limit_only_after_a_dip_through_it(script: list[tuple[State
     t = trades[0]
     assert t.price == D("0.77")                  # limit = 0.80 − 0.03, filled at the limit, never better
     assert t.t == 240                            # ask 0.76 ≤ 0.77 − 1 tick; 0.78 wasn't through it
-    assert t.fee > 0 and t.pnl == t.contracts - t.price * t.contracts - t.fee
+    assert t.fee == 0 and t.pnl == t.contracts - t.price * t.contracts   # maker fill: no fee
 
 
 def test_cancels_when_the_call_is_downgraded_and_records_the_miss(script: list[tuple[State, str | None]]) -> None:

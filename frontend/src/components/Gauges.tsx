@@ -95,7 +95,7 @@ export function LockTrack({ progress, callAt, state, conf, sigma, th = DEFAULT_T
         <div className={clsx("absolute inset-y-0 left-0 rounded-full", locked && "animate-pulse")}
           style={{ width: `${progress * 100}%`, background: color, transition: "width 400ms ease, background 300ms ease" }} />
         {callAt != null && (
-          <div className="absolute -top-1 h-4.5 w-0.5 rounded bg-fg/80" style={{ left: `${callAt * 100}%` }} title="Where the first CALL was seen" />
+          <div className="absolute -top-1 h-4.5 w-0.5 rounded bg-fg/80" style={{ left: `${callAt * 100}%` }} title="Where this window\u2019s first CALL was made" />
         )}
         <div className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-ink"
           style={{ left: `${progress * 100}%`, background: color, transition: "left 400ms ease" }} />
@@ -114,7 +114,15 @@ export function LockTrack({ progress, callAt, state, conf, sigma, th = DEFAULT_T
   );
 }
 
-/** Remembers, per market, where on the lock track the first CALL happened (this browser session). */
+/** Where on the lock track the window's first CALL sat, from the Engine's record (survives reloads). */
+export function firstCallProgress(r: Pick<GridRow, "first_call">, th: GaugeThresholds): number | null {
+  const fc = r.first_call;
+  if (!fc) return null;
+  const sigma = fc.z == null ? null : fc.side === "DOWN" ? -fc.z : fc.z;
+  return Math.min(lockProgress(fc.confidence, sigma, fc.state === "LOCKED" ? "LOCKED" : "CALLED", th), 1);
+}
+
+/** Fallback when the Engine hasn't sent a first call: what this browser saw first. */
 const firstCall = new Map<string, number>();
 export function rememberCall(slug: string, state: string, progress: number): number | null {
   if (!firstCall.has(slug) && ["CALLED", "LOCKED", "LOCKED_AT_RISK"].includes(state)) firstCall.set(slug, Math.min(progress, 1));
@@ -127,7 +135,7 @@ export function MarketGauges({ r, th, size = 110, compact = false }: { r: GridRo
   const conf = sideConfidence(r);
   const sigma = sideSigma(r);
   const prog = lockProgress(conf, sigma, r.state, t);
-  const callAt = rememberCall(r.slug, r.state, prog);
+  const callAt = firstCallProgress(r, t) ?? rememberCall(r.slug, r.state, prog);
   return (
     <div className="flex items-center gap-3">
       <ConfidenceGauge conf={conf} state={r.state} th={t} size={size} />

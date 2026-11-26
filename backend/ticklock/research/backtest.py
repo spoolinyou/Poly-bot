@@ -25,7 +25,7 @@ from ticklock.model.fairvalue import FairValueInputs, fair_value
 from ticklock.model.rawindex import raw_from_a
 from ticklock.signals.engine import Conditions, MarketCall, State, apply, evaluate
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
-from ticklock.venue.fees import exact_fee, round_fee
+from ticklock.venue.fees import MAKER_FEE, exact_fee, round_fee
 from ticklock.venue.models import Book, Level
 
 STAKE = Decimal("5")
@@ -246,8 +246,8 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
             if why is None:
                 ask = _side_ask(snap, po.side)
                 if ask is not None and ask <= po.limit - entry.through_ticks * TICK:
-                    qty = (po.usd / (po.limit + exact_fee(Decimal(1), po.limit, md.theta))).quantize(Decimal("0.01"))
-                    fee = round_fee(exact_fee(qty, po.limit, md.theta))
+                    qty = (po.usd / po.limit).quantize(Decimal("0.01"))
+                    fee = MAKER_FEE         # a resting buy that the ask trades into is a maker fill
                     win = po.side == md.outcome
                     pnl = (qty if win else Decimal(0)) - po.limit * qty - fee
                     trades.append(SimTrade(sid, md.slug, md.asset, md.horizon, snap.t, po.side, po.state, po.p_entry,

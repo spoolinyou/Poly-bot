@@ -117,9 +117,13 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 | International rules (Chainlink, Binance candle) | Reference only; not traded |
 
 
-## Resting (maker) orders — added 2026-11-26
+## Resting (maker) orders — added 2026-11-26, fees verified 2026-11-26
 - Time in force GOOD_TILL_DATE with `goodTillTime`, and post-only (`participateDontInitiate`),
   per the order docs (table above). Used by patient entries (DECISIONS D27).
-- **UNVERIFIED:** whether a maker fill pays a fee at Tier 1 (< $10M prior-month maker volume).
-  The fee page lists no maker *rebate* at Tier 1; it doesn't say maker fills are free. The
-  Engine and backtester charge the taker formula on maker fills until a live fill settles it.
+- ✅ **Maker fee:** standard (non-combo) maker fills pay **no fee**; makers earn a rebate by
+  30-day maker volume and Tier 1 (< $10M) is 0%. Source: https://docs.polymarket.us/fees
+  ("Effective exchange-wide from 09:45 PM ET, Wednesday, November 25, 2026"), read 2026-11-26.
+  Combo maker fills do pay a fee (0.03 × C × p × (1 − p)); we don't trade combos.
+- ✅ **Taker fee (API):** all API taker trades use Θ = 0.0695 (the app/web tiers 0.11 → 0.0695 don't
+  apply to API orders). A 70% API taker *rebate* runs 2026-11-21 → 2026-12-31; the Engine and
+  backtests ignore it (conservative) and keep charging the full fee.

@@ -59,3 +59,15 @@ describe("board layout", () => {
     expect(pickMarket(rows, "sol", "5m", 0)).toBeNull();
   });
 });
+
+describe("first-call tick from the Engine", () => {
+  it("places the tick from the recorded first call, in the call's direction", async () => {
+    const { firstCallProgress } = await import("../src/components/Gauges");
+    expect(firstCallProgress({ first_call: null }, DEFAULT_THRESHOLDS)).toBeNull();
+    const up = firstCallProgress({ first_call: { ts: 1, state: "CALLED", side: "UP", confidence: 0.75, z: 0 } }, DEFAULT_THRESHOLDS);
+    expect(up).toBeCloseTo(0.45);
+    const down = firstCallProgress({ first_call: { ts: 1, state: "CALLED", side: "DOWN", confidence: 0.97, z: -3 } }, DEFAULT_THRESHOLDS);
+    expect(down).toBeCloseTo(1);
+    expect(firstCallProgress({ first_call: { ts: 1, state: "LOCKED", side: "UP", confidence: 0.99, z: 4 } }, DEFAULT_THRESHOLDS)).toBe(1);
+  });
+});
