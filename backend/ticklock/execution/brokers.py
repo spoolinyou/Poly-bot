@@ -26,6 +26,18 @@ from ticklock.venue.models import Book
 
 log = logging.getLogger(__name__)
 
+PROBE_METHOD = "postonly-control-v2"   # stored with the answer; answers from older methods are discarded
+
+
+def stored_convention_ok(conv: dict[str, Any]) -> bool:
+    """A stored NO-side answer counts only if the current probe method produced it."""
+    return conv.get("value") in ("yes_terms", "no_terms") and conv.get("method") == PROBE_METHOD
+
+
+def _reason(text: str) -> str:
+    """Normalise a refusal message so two refusals can be compared (numbers and ids removed)."""
+    return " ".join("".join(ch if ch.isalpha() or ch.isspace() else " " for ch in text.lower()).split())[:120]
+
 
 @dataclass
 class Entry:
@@ -85,7 +97,7 @@ class LiveBroker:
     def __init__(self, client: VenueClient, poll_s: float = 0.25, max_wait_s: float = 3.0) -> None:
         self.client = client
         self.poll_s, self.max_wait_s = poll_s, max_wait_s
-        self.no_side_convention = "unknown"     # unknown | yes_terms | no_terms
+        self.no_side_convention = "unknown"     # unknown | yes_terms | no_terms | changed (blocked until a human clears it)
 
     def venue_request(self, entry: Entry) -> OrderRequest | None:
         if entry.side == "UP":
@@ -173,29 +185,61 @@ class LiveBroker:
         status = "FILLED" if qty >= entry.contracts else "PARTIAL"
         return FillReport(qty, avg_side, fee, [(avg_side or Decimal(0), qty)], status, oid)
 
-    async def probe_no_side_convention(self, slug: str, best_bid: Decimal) -> dict[str, Any]:
-        """Preview (never places) a 1-contract NO order whose two readings differ, and record what
-        the venue echoes. Price X = best YES bid − 20¢:
-          YES terms → 'sell YES at ≥ X' would trade now (X is below the bid);
-          NO terms  → 'buy NO at ≤ X' = sell YES at ≥ 1 − X, far above the bid, would rest."""
-        x = max(Decimal("0.01"), (best_bid - Decimal("0.20")).quantize(Decimal("0.01")))
-        req = OrderRequest(slug, "ORDER_INTENT_BUY_SHORT", x, Decimal("1"))
+    async def _preview_outcome(self, req: OrderRequest) -> tuple[str, str]:
+        """('rejected', reason) | ('accepted', '') | ('error', detail) for one preview (never placed)."""
         try:
             preview = await self.client.preview_order(req)
         except VenueError as exc:
-            return {"result": "error", "detail": str(exc)[:300]}
+            if exc.status in (400, 409, 422):
+                return "rejected", _reason(str(exc))
+            return "error", str(exc)[:300]
         order = preview.get("order") or {}
-        echo_side, echo_px = order.get("side"), (order.get("price") or {}).get("value")
-        cum = Decimal(str(order.get("cumQuantity") or 0))
-        avg = (order.get("avgPx") or {}).get("value")
-        result = "unknown"
-        if cum > 0 or avg is not None:
-            result = "yes_terms"           # would trade immediately → price read as YES
-        elif echo_px is not None and Decimal(str(echo_px)) == Decimal(1) - x:
-            result = "no_terms"            # venue converted our NO price to YES terms
-        self.no_side_convention = result if result != "unknown" else self.no_side_convention
-        return {"result": result, "probe_price": str(x), "echo_side": echo_side, "echo_price": echo_px,
-                "echo_cum_qty": str(cum), "echo_avg": avg}
+        state = str(order.get("state") or "")
+        if state in ("ORDER_STATE_REJECTED", "ORDER_STATE_CANCELED", "ORDER_STATE_EXPIRED"):
+            why = order.get("rejectReason") or order.get("text") or order.get("reason") or state
+            return "rejected", _reason(str(why))
+        return "accepted", ""
+
+    async def probe_no_side_convention(self, slug: str, best_bid: Decimal, best_ask: Decimal) -> dict[str, Any]:
+        """Learn how the venue reads a NO order's price from behaviour, with three POST-ONLY previews
+        (never placed). Post-only ('participateDontInitiate') is refused when it would match at once.
+          resting: BUY_LONG post-only 10¢ below the bid — can't cross; must be ACCEPTED, which shows
+                   the account and order shape pass (otherwise every refusal looks alike) → else 'unknown'
+          control: BUY_LONG post-only at the best ask — crosses under any reading; must be REFUSED,
+                   which shows previews evaluate crossing → else 'unknown'
+          test:    BUY_SHORT post-only at X = best bid − 10¢, with the bid in [0.15, 0.45]:
+                   YES terms → sell YES at X, below the bid → crosses → refused like the control
+                   NO terms  → sell YES at 1 − X, ≥ 15¢ above the bid → rests → accepted
+        The echoed side/price is NOT evidence: BUY_SHORT is a SELL on the YES book either way, and
+        an echo of the submitted price fits both readings (docs/failures.md, 2026-11-09)."""
+        base = {"method": PROBE_METHOD, "slug": slug, "best_bid": str(best_bid), "best_ask": str(best_ask)}
+        if not (Decimal("0.15") <= best_bid <= Decimal("0.45")) or not (best_bid < best_ask <= Decimal("0.99")):
+            return {**base, "result": "skipped", "detail": "book outside the probe's range"}
+        x = (best_bid - Decimal("0.10")).quantize(Decimal("0.01"))
+        resting = OrderRequest(slug, "ORDER_INTENT_BUY_LONG", x, Decimal("1"),
+                               tif="TIME_IN_FORCE_GOOD_TILL_CANCEL", post_only=True)
+        control = OrderRequest(slug, "ORDER_INTENT_BUY_LONG", best_ask.quantize(Decimal("0.01")), Decimal("1"),
+                               tif="TIME_IN_FORCE_GOOD_TILL_CANCEL", post_only=True)
+        test = OrderRequest(slug, "ORDER_INTENT_BUY_SHORT", x, Decimal("1"),
+                            tif="TIME_IN_FORCE_GOOD_TILL_CANCEL", post_only=True)
+        r_out, r_why = await self._preview_outcome(resting)
+        c_out, c_why = await self._preview_outcome(control)
+        t_out, t_why = await self._preview_outcome(test)
+        res = {**base, "probe_price": str(x), "resting": [r_out, r_why], "control": [c_out, c_why],
+               "test": [t_out, t_why]}
+        if "error" in (r_out, c_out, t_out):
+            result = "error"
+        elif r_out != "accepted":
+            result = "unknown"            # even a resting order is refused (funds, shape…): can't tell
+        elif c_out == "accepted":
+            result = "unknown"            # previews don't check crossing: can't tell
+        elif t_out == "rejected" and t_why == c_why:
+            result = "yes_terms"          # refused for the same reason as a crossing order
+        elif t_out == "accepted":
+            result = "no_terms"           # rested: the venue read X as a NO price
+        else:
+            result = "unknown"            # refused for some other reason
+        return {**res, "result": result}
 
     async def cancel_all(self) -> int:
         try:

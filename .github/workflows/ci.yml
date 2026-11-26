@@ -2,7 +2,8 @@ name: CI
 
 # Every pull request and every push to main or a claude/* branch: lint, types, tests
 # (with real TimescaleDB and Redis), frontend build, workflow lint, template lint,
-# installer idempotency in a clean Ubuntu container, and secret scanning.
+# installer idempotency in a clean Ubuntu container, an offline compose smoke test on
+# recorded venue data (VENUE_MODE=fixtures), and secret scanning.
 
 on:
   pull_request:
@@ -64,6 +65,9 @@ jobs:
       - name: Deploy-script control flow (fake AWS CLI)
         working-directory: .
         run: bash infra/tests/cfn_deploy_test.sh
+      - name: Edge research button only accepts its fixed options
+        working-directory: .
+        run: bash infra/tests/edge_job_test.sh
 
   frontend:
     name: Frontend (vitest, typecheck, build)
@@ -105,10 +109,23 @@ jobs:
           /tmp/lint/bin/cfn-lint infra/aws/ticklock.yaml
       - name: Installer runs twice in a clean Ubuntu 24.04 container (idempotent)
         run: |
+          # Registries rate-limit shared runners ("toomanyrequests"): pull with retries first.
+          for i in 1 2 3 4 5; do docker pull -q public.ecr.aws/lts/ubuntu:24.04 && break; sleep $((i * 15)); done
           docker run --rm -v "$PWD:/src:ro" public.ecr.aws/lts/ubuntu:24.04 bash -c '
             set -e; cp -r /src /opt/repo; cd /opt/repo
             bash infra/install.sh --container-test | tail -3
             bash infra/install.sh --container-test | tail -3'
+
+  compose-smoke:
+    name: Compose smoke (whole stack offline on recorded venue data)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: docker compose up with VENUE_MODE=fixtures on an internal-only network
+        run: bash infra/tests/compose_smoke.sh
 
   secrets:
     name: Secret scan (gitleaks)

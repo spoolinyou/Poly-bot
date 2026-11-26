@@ -30,7 +30,7 @@ from ticklock.research.backfill import run_backfill
 from ticklock.research.dataset import load_markets
 from ticklock.settings import get_settings
 from ticklock.store import current_settings, get_control, set_control
-from ticklock.strategies import CANDIDATES
+from ticklock.strategies import CANDIDATES, specs_for
 
 log = logging.getLogger("ticklock.research")
 
@@ -77,7 +77,7 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
             report["result"] = "not enough settled windows yet (need ≥ 50); nothing can pass its gates"
             await _finish(run_id, "done", report)
             return report
-        res = backtest.run(markets, runtime.thresholds)
+        res = backtest.run(markets, runtime.thresholds, specs_for(runtime))
         report.update({k: res[k] for k in ("n_markets", "n_dev", "n_holdout", "span")})
         # Calibration quality on the untouched holdout (with the map fitted on development data)
         from ticklock.model.calibration import Calibrator

@@ -72,11 +72,55 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 13. Open (honest status)
 - [x] Live E2E run green on the deployed fixes (WebSocket, chat) (run 41667481824, 20/20)
-- [ ] NO-side order convention probe (needs venue keys on the server; preview only, never an order)
+- [ ] NO-side order convention — the 2026-11-03 "YES terms" was not conclusive (withdrawn 2026-11-09); post-only probe deployed, waiting for two matching answers
 - [ ] Any strategy passing its backtest gate (needs ≥ 300 holdout trades; data is still accumulating)
+- [x] Model that starts from the market price (D34): built as the edge research job — see §14 and `docs/edge-research-results.md` for what it found
+- [ ] Watch 1h markets at 50–75% of the window (only cell with EV ≥ 0; n≈100, CI spans zero) once ≥ 300 more are graded
+- [ ] 5m markets are first seen 8% into the window (median): find out whether the venue lists them before the open, then shorten discovery if it does (D32)
+- [ ] Paper fills use the raw book (size is capped by the rested book); `_enter`'s post-jitter re-check sees the same signal — re-evaluate after the sleep (review 2026-11-12)
+- [ ] Called favourite (D33): after ≥ 300 paper trades, compare with break-even; until then no claim
+- [ ] Read the spoof-gate counters after a day of data (`flicker3_markets` vs `blocked_spoof` in the health check) and confirm D30 on live books
 - [ ] Owner account created (needs you: the one-time link in the '2 · Deploy backend' run summary)
-- [ ] Merge to main so the buttons appear under Actions → Run workflow
-- [ ] Compose smoke test on recorded fixtures (`VENUE_MODE=fixtures` is a setting but not built yet)
+- [x] Merge to main so the buttons appear under Actions → Run workflow (PR #2)
+- [x] Compose smoke test on recorded fixtures (`VENUE_MODE=fixtures`, CI job `compose-smoke`)
+- [ ] Engine CPU fix holds over hours (deploys 42561827149, 42563286221; follow-up check scheduled 2026-11-09 10:51 UTC)
+- [ ] PR from `claude/new-session-j7j0a7` to main (waiting for the owner's go-ahead)
+
+## 14. Edge research (D34, D35) — `docs/edge-research.md`
+- [x] Phase 0 reading with sources (`docs/edge-research-notes.md`); fee schedule change of 2026-11-11 recorded
+- [x] Dataset: one row per market per checkpoint (5/10/25/50%), 96 features, look-ahead test, real-data self-check
+- [x] Baselines, one-feature screening beyond the price, models chosen on a middle slice, 600 rules judged once
+- [x] Button `Edge research (read-only)`; nightly re-run in the research container
+- [ ] Re-read the report once ≥ 14 days are recorded (1h windows need ~1,000 markets; today's results are thin there)
+- [ ] Recorder: keep spot bid/ask sizes and 5 levels (needed for spot order-flow imbalance, book imbalance, microprice)
+- [ ] Recorder: Kraken Futures ticker once per second (funding, open interest, mark) if the 1-minute perpetual features show anything
+- [ ] Hour-of-day / day-of-week / US-session effects: UNPROVEN until ≥ 28–56 days are recorded
+- [ ] Find which taker fee tier the account is on from the signed API (UNVERIFIED; research assumes 0.095)
+
+## 15. Reversed calls are losses (D36)
+- [x] Grading rule, ledger final read, history rebuild, migration 0007 (reversible), dashboard wording, tests
+- [ ] Deployed and verified on the live server (backend + frontend), ledger counts before/after recorded
+
+## 16. Live view rolls into the next window (D37)
+- [x] Engine pre-lists the next windows, checks them at the open, never trades before the venue says open
+- [x] Grid: one card per coin and window length with the last window's result; signal feed keeps 40 entries
+- [ ] Deployed and verified on the live server (cards roll over at a boundary; 5% checkpoint coverage rises)
+
+## 17. Calls from several algorithms (D38)
+- [x] Seven algos over indicator groups + stacker, fitted and judged by the edge research job (report section "algos")
+- [x] Engine votes live every 5 s from its own in-memory copy of the recorder rows; parity test with research
+- [x] Live cards show the vote; Calls page grades it; paper strategy `algo_ensemble` (research stage)
+- [x] Deployed and verified (commit 68d0b27; heartbeat `ensemble: ok`, 80 ms; model from run 45701236487)
+- [ ] Re-read the "algos" section after each run; the ensemble moves toward live only through the gates
+
+## 18. Cheaper entries after a call (D39)
+- [x] Research mode `dips`: lowest later price of the called side, right-given-dip, resting-limit EV; tests incl. Postgres
+- [x] Run on the server and write the findings into `docs/edge-research-results.md` (run 45685994482)
+- [ ] 1-hour resting-buy pattern (UNPROVEN, < 300 fills): re-run in 2–3 weeks; paper strategy only if it holds
+
+## 19. Ten algos, weights, flip watch (D41)
+- [x] Higher timeframes, crowd drift, futures algos; pull shares; flip watch; flip check in research
+- [ ] Deployed, model refitted, verified (heartbeat ensemble ok; perp candles fetched; flip check printed)
 
 
 ## Research follow-ups (sweep 2026-11-13, docs/research/)

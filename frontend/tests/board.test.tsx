@@ -61,13 +61,14 @@ describe("board layout", () => {
 });
 
 describe("first-call tick from the Engine", () => {
-  it("places the tick from the recorded first call, in the call's direction", async () => {
+  it("places the tick from the call ledger's first call, by confidence", async () => {
     const { firstCallProgress } = await import("../src/components/Gauges");
+    const read = (type: string, conf: number | null) => ({ first_call: { type, side: "UP" as const, conf, frac: 0.3, price: 0.7 } });
     expect(firstCallProgress({ first_call: null }, DEFAULT_THRESHOLDS)).toBeNull();
-    const up = firstCallProgress({ first_call: { ts: 1, state: "CALLED", side: "UP", confidence: 0.75, z: 0 } }, DEFAULT_THRESHOLDS);
-    expect(up).toBeCloseTo(0.45);
-    const down = firstCallProgress({ first_call: { ts: 1, state: "CALLED", side: "DOWN", confidence: 0.97, z: -3 } }, DEFAULT_THRESHOLDS);
-    expect(down).toBeCloseTo(1);
-    expect(firstCallProgress({ first_call: { ts: 1, state: "LOCKED", side: "UP", confidence: 0.99, z: 4 } }, DEFAULT_THRESHOLDS)).toBe(1);
+    expect(firstCallProgress(read("called", 0.75), DEFAULT_THRESHOLDS)).toBeCloseTo(0.45);
+    expect(firstCallProgress(read("called", 0.97), DEFAULT_THRESHOLDS)).toBeCloseTo(1);
+    expect(firstCallProgress(read("locked", 0.99), DEFAULT_THRESHOLDS)).toBe(1);
+    expect(firstCallProgress(read("lean", 0.6), DEFAULT_THRESHOLDS)).toBeNull();   // a lean isn't a call
+    expect(firstCallProgress(read("called", null), DEFAULT_THRESHOLDS)).toBeNull();
   });
 });

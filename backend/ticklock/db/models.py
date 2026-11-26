@@ -176,6 +176,45 @@ class SignalEvent(Base):
     trace_id: Mapped[str] = mapped_column(String(32), index=True)
 
 
+class CallRecord(Base):
+    """One row per settled market: each type of call (checkpoint reads, first LEAN/CALLED,
+    LOCKED, final), its side, confidence, timing and price, and whether it was right.
+    See ticklock.signals.ledger."""
+
+    __tablename__ = "call_records"
+    slug: Mapped[str] = mapped_column(String(96), primary_key=True)
+    asset: Mapped[str] = mapped_column(String(16), index=True)
+    horizon: Mapped[str] = mapped_column(String(8), index=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    outcome: Mapped[str | None] = mapped_column(String(8))            # UP | DOWN | None (void)
+    result: Mapped[str] = mapped_column(String(8))                    # WIN | LOSS | VOID (final call)
+    final_side: Mapped[str | None] = mapped_column(String(8))
+    final_state: Mapped[str] = mapped_column(String(24))
+    observed_from: Mapped[float | None] = mapped_column(Numeric(6, 4))  # window fraction first seen
+    flips: Mapped[int] = mapped_column(SmallInteger, default=0)
+    reads: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    source: Mapped[str] = mapped_column(String(8), index=True)        # live | history
+    traded_window: Mapped[bool] = mapped_column(Boolean, default=False)  # horizon was in the bot's windows
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
+
+
+class BacktestJob(Base):
+    """A quick backtest asked for from the dashboard; the research container runs it."""
+
+    __tablename__ = "backtest_jobs"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now(), index=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(80), default="")
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)   # settings, days, horizons
+    status: Mapped[str] = mapped_column(String(12), default="queued")     # queued | running | done | failed
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    error: Mapped[str] = mapped_column(Text, default="")
+
+
 class Order(Base):
     __tablename__ = "orders"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)   # local id

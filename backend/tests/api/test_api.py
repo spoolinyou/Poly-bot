@@ -228,3 +228,64 @@ async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) 
                                  headers=ORIGIN_HEADERS) as other:
         await login(other, "boardb@example.com")
         assert (await other.get("/api/me/prefs/board")).json()["value"] is None          # never another user's
+
+
+async def test_call_ledger_summary_and_recent(client: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    now = datetime.now(UTC)
+    async with session_scope() as s:
+        for i, right in enumerate([True, True, True, False]):
+            outcome = "UP" if right else "DOWN"
+            s.add(m.CallRecord(slug=f"ledger-{i}", asset="btc", horizon="15m", window_start=now - timedelta(minutes=30),
+                               window_end=now - timedelta(minutes=15 - i), outcome=outcome,
+                               result="WIN" if right else "LOSS", final_side="UP", final_state="CALLED",
+                               source="live", traded_window=True,
+                               reads={"called": {"side": "UP", "conf": 0.8, "price": 0.6, "fee": 0.017, "frac": 0.3,
+                                                 "right": right}}))
+    await make_user("ledger@example.com")
+    from ticklock.api.state import redis
+    for key in await redis().keys("ticklock:rl:*"):     # the suite shares one IP's sign-in budget
+        await redis().delete(key)
+    await login(client, "ledger@example.com")
+    r = await client.get("/api/calls/summary?days=1&horizon=15m")
+    assert r.status_code == 200, r.text
+    called = next(t for t in r.json()["types"] if t["type"] == "called")
+    assert called["n"] == 4 and called["right"] == 3 and called["ci"] and called["break_even"] > 0.6
+    recent = (await client.get("/api/calls/recent?days=1")).json()["calls"]
+    assert recent[0]["slug"].startswith("ledger-") and recent[0]["first_call"]["conf"] == 0.8
+
+
+async def test_settings_page_gets_help_for_every_setting(client: Any) -> None:
+    from ticklock.api.state import redis
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+    await admin_client(client, "helpadmin@example.com")
+    body = (await client.get("/api/settings")).json()
+    assert body["help"]["thresholds.called"]["what"] and body["bounds"]["thresholds.lean"]["minimum"] == 0.5
+    assert body["defaults"]["thresholds"]["called"] == 0.75 and "strategies" in body["groups"]
+
+
+async def test_backtest_job_is_queued_validated_run_and_read(client: Any) -> None:
+    from ticklock.api.state import redis
+    from ticklock.research.jobs import run_next
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+    await admin_client(client, "btadmin@example.com")
+    cur = (await client.get("/api/settings")).json()["settings"]
+    bad = cur | {"thresholds": cur["thresholds"] | {"lean": 0.95}}
+    r = await client.post("/api/backtests", json={"settings": bad})
+    assert r.status_code == 400 and "lean" in r.json()["detail"]
+    cand = cur | {"strategy_params": cur["strategy_params"] | {"early_edge_min_confidence": 0.8}}
+    r = await client.post("/api/backtests", json={"settings": cand, "days": 3, "label": "stricter early value"})
+    assert r.status_code == 200, r.text
+    job_id = r.json()["id"]
+    assert await run_next() is True                       # what the research container does
+    got = (await client.get(f"/api/backtests/{job_id}")).json()
+    assert got["status"] == "done", got
+    assert got["result"]["changed"] == ["strategy_params.early_edge_min_confidence"]
+    assert got["result"]["n_markets"] == 0 and "current" in got["result"] and "candidate" in got["result"]
+    jobs = (await client.get("/api/backtests")).json()["jobs"]
+    assert jobs[0]["id"] == job_id and jobs[0]["label"] == "stricter early value"

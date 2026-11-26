@@ -28,5 +28,8 @@ export const ago = (iso: string | number | null | undefined) => {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 };
-export const time = (iso: string | number) => new Date(iso).toLocaleString();
+/** Times are shown on a 12-hour clock (3:05:10 PM) in the viewer's own time zone. */
+export const time = (iso: string | number) => new Date(iso).toLocaleString(undefined, { hour12: true });
+export const clock = (t: string | number, seconds = true) =>
+  new Date(t).toLocaleTimeString(undefined, { hour12: true, hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
 export const ci = (c: [number, number] | number[] | null | undefined) => (c ? `${pct(c[0])}–${pct(c[1])}` : "—");

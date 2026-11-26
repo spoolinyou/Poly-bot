@@ -9,8 +9,9 @@ see ticklock.config_schema — so they can be versioned and reverted.
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,7 +35,8 @@ class Settings(BaseSettings):
     venue_api_base: str = Field("https://api.polymarket.us", alias="VENUE_API_BASE")
     venue_gateway_base: str = Field("https://gateway.polymarket.us", alias="VENUE_GATEWAY_BASE")
     # "fixtures" replays recorded responses (tests, offline smoke); "live" talks to the venue.
-    venue_mode: str = Field("live", alias="VENUE_MODE")
+    venue_mode: Literal["live", "fixtures"] = Field("live", alias="VENUE_MODE")
+    venue_fixtures_dir: str = Field("", alias="VENUE_FIXTURES_DIR")   # default: tests/fixtures/venue
     paper_bankroll_usd: float = Field(1000.0, alias="PAPER_BANKROLL_USD")
 
     # Edge / origin protection (see DECISIONS D6)
@@ -63,8 +65,22 @@ class Settings(BaseSettings):
     uploads_dir: str = Field("/var/lib/ticklock/uploads", alias="UPLOADS_DIR")
     data_dir: str = Field("/var/lib/ticklock/data", alias="DATA_DIR")
 
+    @model_validator(mode="after")
+    def _fixtures_never_in_prod(self) -> Settings:
+        # Fixtures mode drops the signer, so the kill switch and dead-man couldn't cancel real orders.
+        if self.venue_mode == "fixtures" and self.environment == "prod":
+            raise ValueError("VENUE_MODE=fixtures is refused with TICKLOCK_ENV=prod")
+        return self
+
+    def secret_values(self) -> list[str]:
+        """Key material to redact from logs, whatever the venue mode."""
+        return [v.get_secret_value() for v in (self.polymarket_key_id, self.polymarket_secret_key)
+                if v is not None and v.get_secret_value()]
+
     @property
     def has_venue_keys(self) -> bool:
+        if self.venue_mode == "fixtures":
+            return False            # fixtures mode never signs anything, even if keys are present
         return bool(self.polymarket_key_id and self.polymarket_secret_key
                     and self.polymarket_key_id.get_secret_value()
                     and self.polymarket_secret_key.get_secret_value())

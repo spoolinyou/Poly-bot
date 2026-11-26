@@ -93,9 +93,9 @@ async def kill(body: KillIn, auth: Auth = Depends(admin), session: AsyncSession 
         s = get_settings()
         if s.has_venue_keys and s.polymarket_key_id and s.polymarket_secret_key:
             from ticklock.venue.auth import VenueSigner
-            from ticklock.venue.client import VenueClient, VenueError
-            client = VenueClient(s.venue_gateway_base, s.venue_api_base,
-                                 VenueSigner(s.polymarket_key_id.get_secret_value(), s.polymarket_secret_key.get_secret_value()))
+            from ticklock.venue.client import VenueError, make_client
+            client = make_client(s, VenueSigner(s.polymarket_key_id.get_secret_value(),
+                                                s.polymarket_secret_key.get_secret_value()))
             try:
                 resp = await client.cancel_all()
                 canceled = len(resp.get("canceledOrderIds") or [])

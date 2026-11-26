@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
+import json
 import logging
 import random
+import time
+import traceback
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -30,11 +35,12 @@ from ticklock.engine.live import (
     KEY_FEEDS,
     KEY_GRID,
     KEY_MARKET,
+    KEY_SIGNALS,
     LiveBus,
 )
 from ticklock.engine.recorder import Recorder
 from ticklock.eventsink import store_and_notify
-from ticklock.execution.brokers import Entry, FillReport, LiveBroker, PaperBroker
+from ticklock.execution.brokers import PROBE_METHOD, Entry, FillReport, LiveBroker, PaperBroker, stored_convention_ok
 from ticklock.execution.patient import RestingOrder, cancel_reason, fast_move, limit_for, paper_fills
 from ticklock.feeds.base import FeedMonitor
 from ticklock.feeds.index import IndexFeed, IndexHistory
@@ -44,6 +50,9 @@ from ticklock.model.calibration import Calibrator
 from ticklock.model.fairvalue import FairValue, FairValueInputs, fair_value
 from ticklock.model.rawindex import RawIndexEstimator, raw_from_a
 from ticklock.model.vol import IndexVol
+from ticklock.research.edge import ensemble as ensemble_mod
+from ticklock.research.edge.livedata import SPAN_S as LIVE_SPAN_S
+from ticklock.research.edge.livedata import LiveStore, seed_rows_from_asset
 from ticklock.risk.engine import (
     BreakerState,
     ClosedTrade,
@@ -58,21 +67,47 @@ from ticklock.risk.engine import (
 )
 from ticklock.risk.sizing import shrink, size_trade
 from ticklock.settings import Settings, get_settings
-from ticklock.signals.engine import LABELS, Conditions, MarketCall, Signal, State, apply, evaluate, resolve
+from ticklock.signals.engine import (
+    CALL_STATES,
+    LABELS,
+    Conditions,
+    MarketCall,
+    Signal,
+    State,
+    apply,
+    evaluate,
+    resolve,
+)
+from ticklock.signals.flipwatch import flip_watch
+from ticklock.signals.ledger import CallLedger, side_price
 from ticklock.store import current_settings, get_control, set_control, upsert_market
-from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
+from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
-from ticklock.venue.client import VenueClient, VenueError
+from ticklock.venue.client import VenueError, make_client
 from ticklock.venue.fees import DEFAULT_TAKER_THETA, MAKER_FEE
 from ticklock.venue.models import Book, IndexPoint, Trade, UpDownMarket
 from ticklock.venue.rules import RuleSpec, RuleStatus, parse_rules
 
 log = logging.getLogger("ticklock.engine")
 
+MARKET_OPEN = "MARKET_STATUS_OPEN"
+UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
+ENSEMBLE_EVERY_S = 5.0
+PERP_EVERY_S = 30.0          # Kraken perpetual candles for the futures algo
+ENSEMBLE_LATE_MS = 10_000    # a checkpoint read may come at most this long after the checkpoint
+SEED_BATCH = 2_000
+EDGE_SLIPPAGE = 0.01         # as in the research (edge config SLIPPAGE)     # how often the algorithm ensemble re-votes on each open market (D38)
+
 
 def trace_for(slug: str) -> str:
     return hashlib.sha256(slug.encode()).hexdigest()[:16]
+
+
+def _brief_read(r: dict[str, Any] | None, kind: str) -> dict[str, Any] | None:
+    if not r:
+        return None
+    return {"type": kind, "side": r.get("side"), "conf": r.get("conf"), "frac": r.get("frac"), "price": r.get("price")}
 
 
 @dataclass
@@ -91,9 +126,18 @@ class MarketCtx:
     recent_trades: deque[Trade] = field(default_factory=lambda: deque(maxlen=40))
     trade_times: deque[int] = field(default_factory=lambda: deque(maxlen=400))
     graded: bool = False
+    result: str | None = None         # WIN | LOSS | VOID once graded (shown as the slot's "last" call)
+    ensemble: dict[str, Any] | None = None   # the algorithm ensemble's latest vote (D38)
+    # one reading a second for the flip watch: (second, P(UP) of the call, z) — D41
+    p_hist: deque[tuple[float, float, float | None]] = field(default_factory=lambda: deque(maxlen=90))
+    e_hist: deque[tuple[float, float]] = field(default_factory=lambda: deque(maxlen=20))   # (s, ensemble P(UP))
+    status_checked_ms: int = 0        # last direct status check while a pre-listed window opens
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
-    first_call: dict[str, Any] | None = None     # the first CALLED/LOCKED of this window (for the gauges)
+    ledger: CallLedger = field(default_factory=CallLedger)
+    announced: tuple[State, str | None] | None = None   # last call seen by _log_signal
+    flicker: int = 0                  # top-of-book levels that appeared and vanished fast in the last minute
+    stable_depth: float | None = None  # contracts near the touch once spoof-like size is ignored
 
     @property
     def slug(self) -> str:
@@ -146,14 +190,13 @@ class Engine:
     def __init__(self, settings: Settings | None = None) -> None:
         self.s = settings or get_settings()
         signer = None
+        events.register_secret_values(*self.s.secret_values())
         if self.s.has_venue_keys:
             assert self.s.polymarket_key_id and self.s.polymarket_secret_key
             signer = VenueSigner(self.s.polymarket_key_id.get_secret_value(),
                                  self.s.polymarket_secret_key.get_secret_value())
-            events.register_secret_values(self.s.polymarket_key_id.get_secret_value(),
-                                          self.s.polymarket_secret_key.get_secret_value())
         self.signer = signer
-        self.client = VenueClient(self.s.venue_gateway_base, self.s.venue_api_base, signer)
+        self.client = make_client(self.s, signer)
         self.history = IndexHistory()
         self.vols: dict[str, IndexVol] = defaultdict(IndexVol.default)
         self.raw: dict[str, RawIndexEstimator] = defaultdict(RawIndexEstimator)
@@ -188,9 +231,22 @@ class Engine:
         self._last_series_sec = 0
         self._probe_at_ms = 0          # last conclusive NO-side probe
         self._probe_tried_ms = 0       # last attempt (at most one per 10 minutes)
+        self._probe_candidate: str | None = None   # first of two matching answers
         self.started_ms = now_ms()
+        self._hb_loop_t: float | None = None
+        self.loop_lag_ms: float | None = None
+        self.loop_lag_max_ms = 0.0
+        self._lag_window_max_ms = 0.0     # worst lag since the last feed-health sample
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
+        self.recent_signals: deque[dict[str, Any]] = deque(maxlen=40)   # the dashboard's signal feed
+        # Algorithm ensemble (D38): live inputs mirror what the recorder writes; the model comes from research.
+        self.live_store = LiveStore()
+        self.recorder.listener = self.live_store.on_rows
+        self.ensemble_model: dict[str, Any] | None = None
+        self.ensemble_model_mtime: float | None = None
+        self.ensemble_status = "waiting for the first research run"
+        self.ensemble_ms: float | None = None
         self._feed_alerted: dict[str, str] = {}
         self._tasks: list[asyncio.Task[Any]] = []
         self._stop = asyncio.Event()
@@ -199,7 +255,8 @@ class Engine:
     # ================================================================== lifecycle
     async def run(self) -> None:
         await self._load_state()
-        exchanges = [e for e in self.runtime.spot_exchanges]
+        # Fixtures mode is offline: no spot-exchange connections.
+        exchanges = [] if self.s.venue_mode == "fixtures" else [e for e in self.runtime.spot_exchanges]
         self.spot = SpotFeeds(exchanges, ["btc", "eth", "sol", "xrp"])
         await events.emit("SYSTEM", "INFO", f"{self.s.engine_name} starting in paper mode"
                           + (" (live switch ON)" if self.live_enabled else ""),
@@ -215,6 +272,9 @@ class Engine:
         coros = [self.index_feed.run(), self.venue_feed.run(), self.spot.run(), self.recorder.run(),
                  self._loop(self._tick, self.TICK_MS / 1000), self._loop(self._publish, 0.5),
                  self._loop(self._discover, 20.0), self._loop(self._heartbeat, 1.0),
+                 self._loop(self._refresh_opening, 1.0), self._loop(self._ensemble, ENSEMBLE_EVERY_S),
+                 self._loop(self._fetch_perp, PERP_EVERY_S),
+                 self._seed_live_store(),
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
                  self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands()]
@@ -236,8 +296,12 @@ class Engine:
                 raise
             except Exception as exc:
                 log.exception("%s failed", fn.__name__)
+                # Where it failed, so a one-off can be diagnosed after the container is gone (redacted on write).
+                frames = [f"{f.filename.rsplit('/ticklock/', 1)[-1]}:{f.lineno} {f.name}"
+                          for f in traceback.extract_tb(exc.__traceback__)[-4:]]
                 await events.emit("SYSTEM", "ERROR", f"Engine task {fn.__name__} failed",
-                                  reason=f"{type(exc).__name__}: {exc}", fix="The task retries automatically.")
+                                  reason=f"{type(exc).__name__}: {exc}", data={"where": frames},
+                                  fix="The task retries automatically.")
             elapsed = asyncio.get_running_loop().time() - started
             await asyncio.sleep(max(0.01, every_s - elapsed))
 
@@ -246,6 +310,7 @@ class Engine:
 
     # ================================================================== state / control
     async def _load_state(self) -> None:
+        discarded_convention = None
         async with session_scope() as s:
             self.runtime, self.settings_version = await current_settings(s)
             ctl = await get_control(s, "live_switch", {"enabled": False})
@@ -296,9 +361,21 @@ class Engine:
             reset = await get_control(s, "breakers_reset", {})
             self._breaker_reset_applied = int(reset.get("at_ms") or 0)
             conv = await get_control(s, "no_side_convention", {})
-            if conv.get("value") in ("yes_terms", "no_terms"):
+            if conv.get("value") == "changed":
+                self.live.no_side_convention = "changed"
+            elif stored_convention_ok(conv):
                 self.live.no_side_convention = conv["value"]
                 self._probe_at_ms = int(conv.get("at_ms") or 0)
+            elif conv.get("value") in ("yes_terms", "no_terms"):
+                # Answer from an older, non-discriminating probe: don't trust it (fail-safe).
+                await set_control(s, "no_side_convention", {"value": "unknown", "at_ms": now_ms(),
+                                                            "detail": {"discarded": conv}}, "bot")
+                discarded_convention = conv.get("value")
+        if discarded_convention:
+            await events.emit("ORDER", "WARN", "Stored NO-side order format discarded: it came from an older probe "
+                              "that could not tell the two readings apart", data={"discarded": discarded_convention},
+                              fault=False, fix="The Engine re-probes with post-only previews; live NO orders stay "
+                                               "blocked until it confirms an answer twice.")
 
     async def _reload_control(self) -> None:
         async with session_scope() as s:
@@ -328,41 +405,60 @@ class Engine:
             self.calibrator = Calibrator.from_points(cal["points"], version=cal.get("version"))
 
     async def _probe_convention(self) -> None:
-        """Learn how the venue reads a NO order's price with an order *preview* (validated by the
-        venue, never placed — LiveBroker.probe_no_side_convention). Live NO orders stay blocked
-        until this is known. Re-checked daily; a changed answer blocks NO orders again."""
-        if self.signer is None:
-            return
+        """Learn how the venue reads a NO order's price with post-only order *previews* (validated
+        by the venue, never placed — LiveBroker.probe_no_side_convention). Live NO orders stay
+        blocked until the same conclusive answer comes back twice in a row (10 minutes apart).
+        Re-checked daily; a changed answer blocks NO orders again."""
+        if self.signer is None or self.live.no_side_convention == "changed":
+            return                           # 'changed' waits for a human to clear the control
         now = now_ms()
         known = self.live.no_side_convention in ("yes_terms", "no_terms")
         if (known and now - self._probe_at_ms < 24 * 3600_000) or now - self._probe_tried_ms < 600_000:
             return
         ctx = next((c for c in self.markets.values()
                     if not c.graded and c.book is not None and c.book.best_bid is not None
-                    and c.book.best_bid >= Decimal("0.25") and c.spec.status == RuleStatus.RECOGNIZED
+                    and c.book.best_ask is not None and now - c.book.local_ms < 2000
+                    and Decimal("0.15") <= c.book.best_bid <= Decimal("0.45")
+                    and c.spec.status == RuleStatus.RECOGNIZED
                     and c.market.window_start_ms <= now < c.market.window_end_ms - 60_000), None)
-        if ctx is None or ctx.book is None or ctx.book.best_bid is None:
+        if ctx is None or ctx.book is None or ctx.book.best_bid is None or ctx.book.best_ask is None:
             return
         self._probe_tried_ms = now
         before = self.live.no_side_convention
-        res = await self.live.probe_no_side_convention(ctx.slug, ctx.book.best_bid)
+        try:
+            res = await self.live.probe_no_side_convention(ctx.slug, ctx.book.best_bid, ctx.book.best_ask)
+        except Exception as exc:             # malformed venue answer: stay blocked, retry later
+            res = {"result": "error", "detail": f"{type(exc).__name__}: {exc}"[:300]}
         result = str(res.get("result"))
         if result not in ("yes_terms", "no_terms"):
+            self._probe_candidate = None
+            if (res.get("control") or [None])[0] == "accepted":
+                # Previews don't evaluate post-only crossing: retrying every 10 min can't help; try daily.
+                self._probe_tried_ms = now + 24 * 3600_000 - 600_000
             await events.emit("ORDER", "WARN", f"NO-side order format probe inconclusive ({result})", data=res,
                               fault=False, fix="Retries every 10 minutes; live NO orders stay blocked meanwhile.")
             return
+        if self._probe_candidate != result:
+            self._probe_candidate = result   # needs the same answer once more before it counts
+            await events.emit("ORDER", "INFO", f"NO-side order format probe says {result}; confirming in 10 min",
+                              data=res, fault=False)
+            return
+        self._probe_candidate = None
         self._probe_at_ms = now
         if known and result != before:
-            # The venue's reading changed: block NO orders until a human looks.
-            self.live.no_side_convention = "unknown"
+            # The venue's reading changed: block NO orders and stop probing until a human looks.
+            self.live.no_side_convention = "changed"
             await events.emit("RISK", "CRITICAL", "NO-side order format changed at the venue: live NO orders blocked",
                               data={"before": before, **res},
                               fix="Check the venue's order docs, then clear control 'no_side_convention'.")
             async with session_scope() as s:
-                await set_control(s, "no_side_convention", {"value": "unknown", "at_ms": now, "detail": res}, "bot")
+                await set_control(s, "no_side_convention", {"value": "changed", "at_ms": now, "detail": res,
+                                                            "before": before}, "bot")
             return
+        self.live.no_side_convention = result
         async with session_scope() as s:
-            await set_control(s, "no_side_convention", {"value": result, "at_ms": now, "detail": res}, "bot")
+            await set_control(s, "no_side_convention", {"value": result, "at_ms": now, "detail": res,
+                                                        "method": PROBE_METHOD}, "bot")
         if not known:
             await events.emit("ORDER", "INFO", f"NO-side order format confirmed by preview: {result}",
                               data=res, fault=False)
@@ -402,6 +498,15 @@ class Engine:
             log.warning("discovery failed: %s", exc)
             return
         self.discovery_ok_ms = now_ms()
+        # The next windows too, a few minutes before they open (D37): the call starts at the open
+        # instead of whenever the next poll happens to see the market. They stay untradeable until
+        # the venue reports them open (_maybe_trade).
+        try:
+            open_slugs = {mk.slug for mk in found}
+            found += [mk for mk in await self.client.list_upcoming_updown(now_ms(), UPCOMING_AHEAD_S)
+                      if mk.slug not in open_slugs]
+        except VenueError as exc:
+            log.warning("upcoming-window discovery failed: %s", exc)
         record = set(self.runtime.record_windows)
         coins = self.runtime.coins
         active: list[str] = []
@@ -416,7 +521,6 @@ class Engine:
                 if ctx is None:
                     ctx = MarketCtx(mk, spec, MarketCall(mk.slug))
                     self.markets[mk.slug] = ctx
-                    ctx.first_call = await self._first_call_from_db(s, mk.slug)
                     if spec.status is not RuleStatus.RECOGNIZED:
                         await events.emit("SYSTEM", "WARN", f"Rules text not recognized for {mk.slug}: NO-TRADE",
                                           reason=spec.reason, trace_id=trace_for(mk.slug),
@@ -424,6 +528,8 @@ class Engine:
                                           fix="Compare the new text with venue/rules.py; update the template "
                                               "only after reading the market's rules in full.")
                 else:
+                    # (the upcoming list only holds windows that have not started, so it can never
+                    # overwrite a window the open-check has already seen open)
                     ctx.market, ctx.spec = mk, spec
                 await upsert_market(s, mk, spec)
                 active.append(mk.slug)
@@ -432,6 +538,200 @@ class Engine:
             self.index_feed.set_assets(assets)
         self.venue_feed.set_markets(active)
         await self._settle_closed()
+
+    async def _refresh_opening(self) -> None:
+        """A pre-listed window that has opened is checked directly (≈ every 2 s) until the venue
+        reports it open, instead of waiting up to 20 s for the next discovery poll."""
+        at = now_ms()
+        due = [c for c in list(self.markets.values())
+               if not c.graded and c.market.status != MARKET_OPEN
+               and c.market.window_start_ms - 3000 <= at < c.market.window_end_ms and at - c.status_checked_ms >= 2000]
+        for ctx in due[:8]:
+            ctx.status_checked_ms = at
+            try:
+                mk = await self.client.get_market(ctx.slug)
+            except VenueError as exc:
+                log.debug("status check %s failed: %s", ctx.slug, exc)
+                continue
+            if mk is not None:
+                ctx.market = mk
+                if mk.status == MARKET_OPEN:
+                    log.info("%s open (%.1f s after its window started)", ctx.slug, (at - mk.window_start_ms) / 1000)
+
+    def _load_ensemble_model(self) -> None:
+        path = Path(self.s.data_dir) / "edge" / "ensemble-model.json"
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            if self.ensemble_model is not None or self.ensemble_model_mtime is not None:
+                log.warning("ensemble model file removed: the algos stop voting")
+            self.ensemble_model, self.ensemble_model_mtime = None, None
+            self.ensemble_status = "waiting for the first research run (no model file)"
+            return
+        model = self.ensemble_model
+        if model is not None and time.time() - float(model.get("trained_through") or 0) > ensemble_mod.MAX_MODEL_AGE_S:
+            self.ensemble_model = None
+            self.ensemble_status = "model is more than 4 days old (the nightly research run has not refreshed it)"
+        if mtime == self.ensemble_model_mtime:
+            return
+        self.ensemble_model_mtime = mtime
+        try:
+            model = ensemble_mod.validate(json.loads(path.read_text()), time.time())
+        except (OSError, ValueError) as exc:
+            # a refused file stops the algos: they never keep voting on a model that has been replaced
+            self.ensemble_model = None
+            self.ensemble_status = f"model file refused: {str(exc)[:120]}"
+            log.warning("ensemble model refused: %s", exc)
+            return
+        self.ensemble_model = model
+        self.ensemble_status = "ok"
+        log.info("ensemble model loaded (trained through %s, %s rows)", model.get("trained_through"), model.get("rows"))
+
+    async def _seed_live_store(self) -> None:
+        """Fill the ensemble's live inputs from the recording, so it doesn't need three hours after a
+        restart before the slow indicators have history. Read-only. The database read and the row
+        building run in a worker thread; the rows are then fed in small batches so the event loop never
+        stalls (a stall would trip the stale-feed halt). Until the store has three hours of data the
+        algos' votes are shown as warming up and are neither graded nor traded."""
+        try:
+            idx, spot, results = await asyncio.to_thread(self._seed_rows_blocking)
+            for kind, rows in (("index", idx), ("spot", spot)):
+                for k in range(0, len(rows), SEED_BATCH):
+                    self.live_store.on_rows(kind, rows[k:k + SEED_BATCH])
+                    await asyncio.sleep(0)
+            for a, hz, tc, outcome in results:
+                self.live_store.result(a, hz, tc, outcome)
+            log.info("ensemble inputs seeded from the recording (%d index, %d spot rows)", len(idx), len(spot))
+        except Exception:
+            log.exception("seeding the ensemble's inputs failed (the algos warm up over three hours)")
+
+    def _seed_rows_blocking(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
+        from ticklock.research.edge import loader as edge_loader
+
+        async def fetch() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
+            now = now_ms() // 1000
+            eng = edge_loader.read_only_engine(self.s.database_url)
+            idx: list[dict[str, Any]] = []
+            spot: list[dict[str, Any]] = []
+            try:
+                async with eng.connect() as conn:
+                    for a in ("btc", "eth", "sol", "xrp"):
+                        i, sp = seed_rows_from_asset(await edge_loader.load_asset(conn, a, now - LIVE_SPAN_S + 60, now - 5))
+                        idx += i
+                        spot += sp
+                    res = [(m["asset"], m["horizon"], int(m["t_close"]), m["outcome"])
+                           for m in await edge_loader.list_markets(conn, now - 6 * 3600, now)]
+            finally:
+                await eng.dispose()
+            return idx, spot, res
+        return asyncio.run(fetch())
+
+    def _sibling_of(self, ctx: MarketCtx) -> tuple[str, str, int] | None:
+        mk = ctx.market
+        best = None
+        for c in list(self.markets.values()):
+            if (c is not ctx and c.market.asset == mk.asset and c.market.window_end_ms == mk.window_end_ms
+                    and c.market.window_s > mk.window_s and (best is None or c.market.window_s < best.market.window_s)):
+                best = c
+        return (best.slug, best.market.horizon, best.market.window_start_ms // 1000) if best else None
+
+    async def _fetch_perp(self) -> None:
+        """Kraken perpetual 1-minute candles for the futures algo (public, no key), the same source and
+        function the research uses. Off the event loop; a failure only leaves that algo without inputs."""
+        if self.ensemble_model is None:
+            return
+        from ticklock.research.edge.loader import fetch_perp
+        now = now_ms() // 1000
+        for a in ("btc", "eth", "sol", "xrp"):
+            t, c, note = await asyncio.to_thread(fetch_perp, a, now - 2 * 3600, now, 10.0)
+            if t.shape[0]:
+                self.live_store.set_perp(a, t, c)
+            elif not note.startswith("ok"):
+                log.info("perpetual candles for %s: %s", a, note)
+
+    def _provisional_results(self, at: int) -> None:
+        """A window's result as the Engine reads it from the settlement index, 2 s after the close: the
+        research counts a result from then on, and the venue's settlement can take much longer. The
+        venue's own result replaces it at grading."""
+        for c in list(self.markets.values()):
+            mk = c.market
+            end = mk.window_end_ms // 1000
+            if (mk.horizon not in ensemble_mod.HORIZONS or mk.price_to_beat is None or at < mk.window_end_ms + 2000
+                    or self.live_store.has_result(mk.asset, mk.horizon, end)):
+                continue
+            a = self.live_store.index_at(mk.asset, end - 1)          # settles on A(T − 1)
+            if a is not None:
+                self.live_store.result(mk.asset, mk.horizon, end, "UP" if a >= float(mk.price_to_beat) else "DOWN")
+
+    def _price_vote(self, ctx: MarketCtx, vote: dict[str, Any], at: int) -> dict[str, Any]:
+        """The price to buy the vote's side now, from the book with young size removed (the same book
+        orders are sized on), and the edge after the fee and 1¢ slippage, as the research counts it."""
+        theta = ctx.market.fee_coefficient or DEFAULT_TAKER_THETA
+        book = self.spoof.aged(ctx.book, at) if ctx.book is not None else None
+        price = side_price(book, vote["side"]) if book is not None else None
+        edge = None
+        if price is not None:
+            paid = min(float(price) + EDGE_SLIPPAGE, 1.0)
+            edge = round(vote["conf"] - paid - float(theta) * paid * (1 - paid), 4)
+        return {**vote, "price": float(price) if price is not None else None, "edge": edge}
+
+    async def _ensemble(self) -> None:
+        self._load_ensemble_model()
+        model = self.ensemble_model
+        if model is None:
+            return
+        at = now_ms()
+        t = at // 1000
+        self._provisional_results(at)
+        live = [c for c in list(self.markets.values())
+                if not c.graded and c.market.window_start_ms <= at < c.market.window_end_ms
+                and c.market.horizon in ensemble_mod.HORIZONS]
+        if not live:
+            return
+        mds = [self.live_store.market_data(c.slug, c.market.asset, c.market.horizon, c.market.window_start_ms // 1000,
+                                           c.market.window_end_ms // 1000, self._sibling_of(c)) for c in live]
+        store = self.live_store
+        assets = {c.market.asset for c in live} | {"btc"}
+
+        def compute() -> tuple[dict[str, dict[str, float]], dict[str, float]]:
+            return store.features_for(mds, t), {a: store.coverage(a, t) for a in assets}
+
+        started = time.perf_counter()
+        # The features are heavy (3 h of indicators per coin): computed off the event loop.
+        feats, cov = await asyncio.to_thread(compute)
+        self.ensemble_ms = round((time.perf_counter() - started) * 1000, 1)
+        model_id = f"{model.get('code', '')[:8]}@{model.get('trained_through')}"
+        for ctx in live:
+            f = feats.get(ctx.slug)
+            if f is None:
+                continue
+            try:
+                vote = ensemble_mod.apply(model, f, ctx.market.horizon)
+            except ensemble_mod.InvalidModel as exc:
+                self.ensemble_model, self.ensemble_status = None, f"model refused while voting: {exc}"
+                log.warning("ensemble model refused while voting: %s", exc)
+                return
+            warm = min(cov.get(ctx.market.asset, 0.0), cov.get("btc", 0.0))
+            if warm < ensemble_mod.MIN_COVERAGE:
+                vote["usable"] = False
+                vote["why_not"] = f"warming up: {warm:.0%} of the last 3 h of spot data held"
+            elif not vote["usable"]:
+                vote["why_not"] = f"only {vote['voting']} of {len(ensemble_mod.ALGOS)} algos have enough inputs"
+            ctx.e_hist.append((at / 1000, vote["p_up"]))
+            then = next((h for h in ctx.e_hist if at / 1000 - h[0] >= 25), None)
+            if then is not None:
+                d = vote["p_up"] - then[1]
+                vote["trend_30s"] = round(d if vote["side"] == "UP" else -d, 4)
+            vote = self._price_vote(ctx, {**vote, "at": at, "trained_through": model.get("trained_through"),
+                                          "model": model_id}, at)
+            ctx.ensemble = vote
+            if not vote["usable"]:
+                continue                     # shown on the card with the reason; never graded or traded
+            w = max(1, ctx.market.window_end_ms - ctx.market.window_start_ms)
+            ctx.ledger.observe_ensemble(vote, (at - ctx.market.window_start_ms) / w, ctx.book,
+                                        ctx.market.fee_coefficient or DEFAULT_TAKER_THETA,
+                                        self.runtime.thresholds.called, self.runtime.thresholds.lean,
+                                        late=ENSEMBLE_LATE_MS / w)
 
     async def _settle_closed(self) -> None:
         """Pick up official settlements for markets we tracked, then grade calls and close trades."""
@@ -458,7 +758,12 @@ class Engine:
 
     async def _grade(self, ctx: MarketCtx, outcome: str | None) -> None:
         ctx.graded = True
+        final_state = ctx.call.call_state.value        # the call, also when trading was blocked at the end
+        final_conf = ctx.signal.confidence if ctx.signal is not None else None
         side, result = resolve(ctx.call, outcome, now_ms())
+        ctx.result = result
+        if outcome is not None:
+            self.live_store.result(ctx.market.asset, ctx.market.horizon, ctx.market.window_end_ms // 1000, outcome)
         # Self-check of the settlement convention against our own index recording.
         mk = ctx.market
         conv = "n/a"
@@ -474,12 +779,27 @@ class Engine:
         ctx.convention = conv
         async with session_scope() as s:
             await upsert_market(s, mk, ctx.spec, convention_check=conv)
+            first = ctx.call.first_side
+            note = f"; the call reversed from {first} and never came back" if ctx.call.reversed_call else ""
             s.add(m.SignalEvent(slug=mk.slug, state=State.RESOLVED.value, prev_state=None, side=side,
-                                reason=f"{result} (outcome {outcome or 'none'})",
-                                inputs={"outcome": outcome, "result": result, "history": ctx.call.history[-30:]},
+                                reason=f"{result} (outcome {outcome or 'none'}{note})",
+                                inputs={"outcome": outcome, "result": result, "first_side": first,
+                                        "history": ctx.call.history[-30:]},
                                 trace_id=trace_for(mk.slug)))
+            row = ctx.ledger.row(outcome=outcome, result=result, final_side=side, final_state=final_state,
+                                 final_conf=final_conf, first_side=first)
+            await s.merge(m.CallRecord(slug=mk.slug, asset=mk.asset, horizon=mk.horizon,
+                                       window_start=from_ms(mk.window_start_ms), window_end=from_ms(mk.window_end_ms),
+                                       source="live", traded_window=mk.horizon in self.runtime.windows, **row))
         if side and mk.horizon in self.runtime.windows:
+            await self._feed_signal({"slug": mk.slug, "state": State.RESOLVED.value, "label": LABELS[State.RESOLVED],
+                                     "side": side, "confidence": None, "asset": mk.asset, "horizon": mk.horizon,
+                                     "reason": f"outcome {outcome or 'void'}", "blocked": None, "result": result,
+                                     "outcome": outcome, "reversed": ctx.call.reversed_call})
             await events.emit("SIGNAL", "INFO", f"{mk.slug}: call {side} → {result}", actor="bot",
+                              reason=(f"The call reversed from {ctx.call.first_side} to {side} and never came back: "
+                                      "graded a loss whatever the outcome."
+                                      if ctx.call.reversed_call and result == "LOSS" else ""),
                               trace_id=trace_for(mk.slug), data={"outcome": outcome})
         await self._close_positions(ctx, outcome)
 
@@ -544,6 +864,14 @@ class Engine:
             depth = ctx.book.depth("bid", 5) + ctx.book.depth("ask", 5)
             if depth < th.min_book_depth:
                 cond.risk_reasons.append(f"thin book ({depth:.0f} contracts)")
+            else:
+                # Hard rule: spoof-like size (appears and vanishes fast) is ignored. Trading is blocked
+                # when what is left is too thin to trade against — not merely because levels flicker,
+                # which a normally re-quoted book does most of the time (DECISIONS D30).
+                stable = self.spoof.stable_depth(ctx.book, at)
+                ctx.stable_depth = float(stable)
+                if stable < th.min_book_depth:
+                    cond.risk_reasons.append(f"spoof-like liquidity (only {stable:.0f} stable contracts)")
         else:
             cond.risk_reasons.append("no order book yet")
         recent = sum(1 for t in ctx.crossings if at - t <= 300_000)
@@ -559,8 +887,7 @@ class Engine:
                 continue
             if t - ev.before_min * 60_000 <= at <= t + ev.after_min * 60_000:
                 cond.risk_reasons.append(f"macro event: {ev.name}")
-        if self.spoof.recently_spoofed(mk.slug) >= 3:
-            cond.risk_reasons.append("spoof-like liquidity")
+        ctx.flicker = self.spoof.recently_spoofed(mk.slug, at)
         return cond
 
     def _fair(self, ctx: MarketCtx, at: int, use_spot: bool = True) -> FairValue | None:
@@ -589,13 +916,34 @@ class Engine:
                               raw_now=raw_now, raw_past=raw_past, sigma=sigma, est_error=err)
         return fair_value(inp)
 
+    def _gate_counts(self) -> dict[str, int]:
+        """How many open markets each trade gate is holding right now (for the health check)."""
+        at = now_ms()
+        live = [c for c in list(self.markets.values())
+                if not c.graded and c.market.window_start_ms <= at <= c.market.window_end_ms]
+        sigs = [c.signal for c in live if c.signal is not None]
+        return {"open_markets": len(live),
+                "blocked_markets": sum(1 for s in sigs if s.blocked),
+                "blocked_spoof": sum(1 for s in sigs if s.blocked and "spoof-like" in s.reason),
+                "blocked_calls": sum(1 for s in sigs if s.blocked and s.call in CALL_STATES),
+                "flicker3_markets": sum(1 for c in live if c.flicker >= 3)}   # what the old rule blocked
+
+    def _forget_market(self, slug: str) -> None:
+        """Drop all per-market state once a graded market's window ended over an hour ago, so memory
+        and per-message work stay bounded however long the Engine runs."""
+        self.markets.pop(slug, None)
+        self.spoof.forget(slug)
+        self.recorder.forget(slug)
+        self.live_store.forget(slug)
+        self.last_halt_logged.pop(slug, None)
+
     async def _tick(self) -> None:
         at = now_ms()
         for ctx in list(self.markets.values()):
             mk = ctx.market
             if ctx.graded:
                 if at - mk.window_end_ms > 3600_000:
-                    self.markets.pop(ctx.slug, None)
+                    self._forget_market(ctx.slug)
                 continue
             if at < mk.window_start_ms - 120_000 or at > mk.window_end_ms + 1000:
                 continue
@@ -610,50 +958,59 @@ class Engine:
             ctx.p_index_only = fv_idx.p_up if fv_idx else None
             ctx.p_spot = fv.p_up if fv else None
             p_cal = self.calibrator.apply(fv.p_up, mk.horizon) if fv else None
+            if p_cal is not None and fv is not None and at >= mk.window_start_ms and (
+                    not ctx.p_hist or at // 1000 > ctx.p_hist[-1][0]):
+                ctx.p_hist.append((float(at // 1000), float(p_cal), fv.z))
             theta = mk.fee_coefficient or DEFAULT_TAKER_THETA
             cond = self._conditions(ctx, at)
             sig = evaluate(ctx.call, now_ms=at, fv=fv, p_cal_up=p_cal, book=ctx.book, theta=theta,
                            cond=cond, th=self.runtime.thresholds)
-            prev = ctx.call.state
+            prev, prev_call = ctx.call.state, ctx.call.call_state
             changed = apply(ctx.call, sig, at)
             ctx.signal = sig
+            if at >= mk.window_start_ms:
+                ctx.ledger.observe(sig, (at - mk.window_start_ms) / max(1, mk.window_end_ms - mk.window_start_ms),
+                                   ctx.book, theta)
             if changed:
-                await self._log_signal(ctx, sig, prev)
-            if ctx.first_call is None and sig.state in (State.CALLED, State.LOCKED) and sig.side:
-                ctx.first_call = {"ts": at, "state": sig.state.value, "side": sig.side,
-                                  "confidence": sig.confidence, "z": fv.z if fv else None}
+                await self._log_signal(ctx, sig, prev, prev_call)
             if any(k[1] == ctx.slug for k in self.resting):
                 await self._manage_resting(ctx, cond, at)
             if mk.horizon in self.runtime.windows:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
 
-    @staticmethod
-    async def _first_call_from_db(s: Any, slug: str) -> dict[str, Any] | None:
-        """After a restart, recover the window's first call from the signal log."""
-        row = (await s.execute(select(m.SignalEvent).where(
-            m.SignalEvent.slug == slug, m.SignalEvent.state.in_(["CALLED", "LOCKED"]))
-            .order_by(m.SignalEvent.ts).limit(1))).scalar_one_or_none()
-        if row is None:
-            return None
-        return {"ts": int(row.ts.timestamp() * 1000), "state": row.state, "side": row.side,
-                "confidence": float(row.confidence) if row.confidence is not None else None,
-                "z": (row.inputs or {}).get("z")}
-
-    async def _log_signal(self, ctx: MarketCtx, sig: Signal, prev: State) -> None:
+    async def _log_signal(self, ctx: MarketCtx, sig: Signal, prev: State, prev_call: State | None = None) -> None:
         async with session_scope() as s:
             s.add(m.SignalEvent(slug=ctx.slug, state=sig.state.value, prev_state=prev.value, side=sig.side,
                                 confidence=sig.confidence, edge=sig.edge, fair_up=sig.p_up,
                                 market_price=float(sig.price) if sig.price is not None else None,
-                                reason=sig.reason[:2000], inputs=sig.inputs, trace_id=trace_for(ctx.slug)))
-        if sig.state in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and ctx.market.horizon in self.runtime.windows:
-            await events.emit("SIGNAL", "INFO", f"{ctx.slug}: {LABELS[sig.state]} {sig.side or ''} "
-                              f"({(sig.confidence or 0):.1%})", actor="bot", reason=sig.reason,
-                              trace_id=trace_for(ctx.slug), data={"edge": sig.edge})
-            await self.bus.publish("signal", {"slug": ctx.slug, "state": sig.state.value, "label": LABELS[sig.state],
-                                              "side": sig.side, "confidence": sig.confidence,
-                                              "asset": ctx.market.asset, "horizon": ctx.market.horizon,
-                                              "reason": sig.reason})
+                                reason=sig.reason[:2000],
+                                inputs={**sig.inputs, "call": sig.call.value} if sig.blocked else sig.inputs,
+                                trace_id=trace_for(ctx.slug)))
+        # Announce a call when the call itself changes — also while a risk filter pauses trading —
+        # and not again each time a filter switches on or off under a call that stands.
+        call = sig.call
+        if call in CALL_STATES or call == State.LEAN:
+            was, ctx.announced = ctx.announced, (call, sig.side)   # survives HALT blips and filter toggles
+        else:
+            was = ctx.announced
+        in_bot = ctx.market.horizon in self.runtime.windows
+        why = f"{sig.call_reason} (trading paused: {sig.reason})" if sig.blocked else sig.reason
+        if call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) and (call, sig.side) != was and in_bot:
+            paused = " — trading paused" if sig.blocked else ""
+            await events.emit("SIGNAL", "INFO", f"{ctx.slug}: {LABELS[call]} {sig.side or ''} "
+                              f"({(sig.confidence or 0):.1%}){paused}", actor="bot", reason=why,
+                              trace_id=trace_for(ctx.slug), data={"edge": sig.edge, "blocked": sig.blocked})
+        # The dashboard's feed also gets each market's calls as they are made (first CALLED, a side
+        # change), so a new window's call rolls in by itself (D37).
+        feed = call in (State.LOCKED, State.FLIPPED, State.LOCKED_AT_RISK) or (
+            call in (State.CALLED, State.NO_TRADE_NO_EDGE) and (was is None or was[0] not in CALL_STATES
+                                                              or was[1] != sig.side))
+        if feed and (call, sig.side) != was and in_bot:
+            await self._feed_signal({"slug": ctx.slug, "state": call.value, "label": LABELS[call],
+                                     "side": sig.side, "confidence": sig.confidence,
+                                     "asset": ctx.market.asset, "horizon": ctx.market.horizon,
+                                     "reason": why, "blocked": sig.blocked})
         if sig.state == State.HALTED and self.last_halt_logged.get(ctx.slug) != sig.reason \
                 and now_ms() - self.started_ms > 30_000:
             self.last_halt_logged[ctx.slug] = sig.reason
@@ -715,20 +1072,28 @@ class Engine:
         return "paper", stage
 
     async def _maybe_trade(self, ctx: MarketCtx, sig: Signal, at: int) -> None:
-        if sig.state not in (State.CALLED, State.LOCKED) or sig.side is None or ctx.book is None or ctx.fv is None:
+        if not may_enter(sig) or sig.side is None or ctx.book is None or ctx.fv is None:
             return
+        if ctx.market.status != MARKET_OPEN:
+            return                        # pre-listed window the venue has not opened yet (D37)
         th = self.runtime.thresholds
         mk = ctx.market
         theta = mk.fee_coefficient or DEFAULT_TAKER_THETA
-        for spec in CANDIDATES:
+        for spec in specs_for(self.runtime):
             key = (spec.id, mk.slug)
             ectx = EntryContext(sig, mk.horizon, ctx.fv.seconds_left, mk.window_s, key in self.positions,
                                 ctx.p_spot, ctx.p_index_only,
                                 float(at - ctx.book_changed_ms) if ctx.book_changed_ms else None,
-                                self._cross_window_gap(ctx, sig.side))
+                                self._cross_window_gap(ctx, sig.side),
+                                self._price_vote(ctx, ctx.ensemble, at) if ctx.ensemble else None, at)
             intent = decide(spec, ectx, th.called_size_fraction)
             if intent is None:
                 continue
+            # A strategy trading on its own probability (the algorithm ensemble) sizes and enters on that
+            # probability and side; every other strategy on the model's signal.
+            s_use = sig if intent.p_up is None else dataclasses.replace(
+                sig, side=intent.side, p_up=intent.p_up, confidence=intent.confidence, edge=intent.edge,
+                price=Decimal(str(intent.price)) if intent.price is not None else sig.price, state=State.CALLED)
             mode, stage = self._mode_for(spec)
             equity, buying_power, br = self._account(mode, spec.id)
             if mode == "live" and br.drawdown_latched:
@@ -739,14 +1104,14 @@ class Engine:
             await self._save_latches()
             if block:
                 continue
-            p_market = float(sig.price) if sig.price is not None else None
+            p_market = float(s_use.price) if s_use.price is not None else None
             p_side_market = p_market
-            p_up_shrunk = shrink(sig.p_up or 0.5,
-                                 (p_side_market if sig.side == "UP" else (1 - p_side_market))
+            p_up_shrunk = shrink(s_use.p_up or 0.5,
+                                 (p_side_market if s_use.side == "UP" else (1 - p_side_market))
                                  if p_side_market is not None else None, th.calibration_shrink)
             sz = self.runtime.sizing
-            aged = self.spoof.aged(ctx.book, at)
-            decision = size_trade(side=sig.side, book=aged if (aged.asks or aged.bids) else ctx.book,
+            aged = self.spoof.aged(ctx.book, at)     # hard rule: only size that has rested counts
+            decision = size_trade(side=s_use.side or "UP", book=aged,
                                   balance=equity, p_cal=p_up_shrunk, theta=theta,
                                   risk_fraction=sz.risk_fraction(), kelly_fraction=sz.kelly_fraction(),
                                   size_multiplier=br.size_multiplier * Decimal(str(intent.size_scale)),
@@ -765,7 +1130,7 @@ class Engine:
                 rl = self.rate.check(mk.slug, at)
                 if rl:
                     continue
-            await self._enter(ctx, spec, stage, mode, intent.reason, decision, sig, theta)
+            await self._enter(ctx, spec, stage, mode, intent.reason, decision, s_use, theta)
 
     def _cross_window_gap(self, ctx: MarketCtx, side: str) -> float | None:
         """Price gap vs sibling windows that end at the same instant (same close value)."""
@@ -800,8 +1165,22 @@ class Engine:
                                            self.runtime.config_hash(), spec.version)
         await asyncio.sleep(random.uniform(*hard_rules.ENTRY_JITTER_MS) / 1000)
         book = ctx.book
-        if book is None or ctx.signal is None or ctx.signal.state not in (State.CALLED, State.LOCKED) \
-                or ctx.signal.side != sig.side:
+        if spec.id == "algo_ensemble":
+            # re-check after the jitter: the whole decision again, on the vote and book as they are now
+            again = None
+            if ctx.signal is not None and ctx.fv is not None and ctx.ensemble is not None:
+                t2 = now_ms()
+                again = decide(spec, EntryContext(ctx.signal, mk.horizon, ctx.fv.seconds_left, mk.window_s, False,
+                                                  None, None, None, None, self._price_vote(ctx, ctx.ensemble, t2), t2),
+                               self.runtime.thresholds.called_size_fraction)
+            still_ok = ctx.signal is not None and may_enter(ctx.signal) and again is not None
+            same_side = again is not None and again.side == sig.side
+        else:
+            still_ok = ctx.signal is not None and (
+                may_enter(ctx.signal) if spec.id.startswith("early_edge")
+                else ctx.signal.state in (State.CALLED, State.LOCKED))
+            same_side = ctx.signal is not None and ctx.signal.side == sig.side
+        if book is None or ctx.signal is None or not still_ok or not same_side:
             self.positions.pop(key, None)
             return
         limit = decision.limit
@@ -1019,6 +1398,8 @@ class Engine:
         for key, pos in list(self.positions.items()):
             if pos.slug != ctx.slug or pos.qty <= 0 or pos.mode != "paper":
                 continue    # live exits are left to resolution until exit fills are verified live
+            if pos.strategy_id == "algo_ensemble":
+                continue    # judged on the model's view it would be sold against its own; held to settlement
             hold = p_up if pos.side == "UP" else 1 - p_up
             bid = ctx.book.best_bid if pos.side == "UP" else (Decimal(1) - ctx.book.best_ask
                                                                if ctx.book.best_ask is not None else None)
@@ -1097,6 +1478,8 @@ class Engine:
         monitors = list(self.index_feed.monitors.values()) + [self.venue_feed.monitor] + \
             (list(self.spot.monitors.values()) if self.spot else [])
         self.recorder.feed_health(monitors, at)
+        self.recorder.engine_health(self._lag_window_max_ms, at)
+        self._lag_window_max_ms = 0.0
         if at - self.started_ms < 30_000:
             return   # startup grace: feeds are still connecting
         for mon in monitors:
@@ -1114,10 +1497,24 @@ class Engine:
                     await events.emit("FEED", "WARN", f"Optional feed {mon.name} is {st}", data=mon.snapshot(at))
 
     async def _heartbeat(self) -> None:
+        # Event-loop lag: how late this 1 s task runs. A starved loop delays feeds and cancels,
+        # so it is published with the heartbeat and read by '5 · Health check'.
+        loop_t = asyncio.get_running_loop().time()
+        if self._hb_loop_t is not None:
+            lag = max(0.0, (loop_t - self._hb_loop_t - 1.0) * 1000)
+            self.loop_lag_ms = lag if self.loop_lag_ms is None else 0.9 * self.loop_lag_ms + 0.1 * lag
+            self.loop_lag_max_ms = max(self.loop_lag_max_ms, lag)
+            self._lag_window_max_ms = max(self._lag_window_max_ms, lag)
+        self._hb_loop_t = loop_t
         await self.bus.heartbeat(now_ms(), {"mode": "live" if self.live_enabled else "paper",
                                             "kill": self.health.kill_switch, "markets": len(self.markets),
                                             "recorder_rows": self.recorder.rows_written,
                                             "recorder_errors": self.recorder.write_errors,
+                                            "loop_lag_ms": round(self.loop_lag_ms or 0.0, 1),
+                                            "loop_lag_max_ms": round(self.loop_lag_max_ms, 1),
+                                            "spoof_state": self.spoof.size(),
+                                            "ensemble": self.ensemble_status, "ensemble_ms": self.ensemble_ms,
+                                            **self._gate_counts(),
                                             "started_ms": self.started_ms, "commit": self.s.git_commit})
 
     # ================================================================== publishing
@@ -1138,6 +1535,10 @@ class Engine:
                            min_edge=self.runtime.thresholds.min_edge, preset_name=sz.preset, min_qty=mk.min_qty)
             if d:
                 size_hint = {"usd": str(d.usd), "contracts": str(d.contracts), "why": d.explanation}
+        live = self.raw[mk.asset].latest() if mk.asset in self.raw else None
+        live_now = (str(round(live[1], mk.price_decimals if mk.price_decimals is not None else 2))
+                    if live is not None and live[1] > 0 else None)
+        live_age = (at - (live[0] + 1) * 1000) if live is not None else None
         return {
             "slug": mk.slug, "asset": mk.asset, "horizon": mk.horizon, "index": mk.index_symbol,
             "window_start_ms": mk.window_start_ms, "window_end_ms": mk.window_end_ms,
@@ -1145,29 +1546,87 @@ class Engine:
             "price_to_beat": str(mk.price_to_beat) if mk.price_to_beat is not None else
             (str(fv.open_value) if fv and fv.open_value is not None else None),
             "ptb_source": fv.open_source if fv else None,
+            # the venue's 1 s value: the rolling 60 s average that settles the market (lags in a move)
             "index_value": str(last.value) if last else None,
             "index_age_ms": (at - (last.second + 1) * 1000) if last else None,
+            # the live index price, estimated from the constituent exchanges (model/rawindex.py)
+            "live_value": live_now,
+            "live_age_ms": live_age,
+            # how likely the call is to be behind before the close, and which way it is heading (D41)
+            "flip": flip_watch(list(ctx.p_hist), sig.side if sig and sig.side else None,
+                               max(0.0, (mk.window_end_ms - at) / 1000))
+            if ctx.p_hist and at < mk.window_end_ms else None,
             "state": sig.state.value if sig else State.WATCHING.value,
             "label": LABELS[sig.state] if sig else "WATCHING",
+            # the model's call while a risk filter blocks trading (same as state otherwise)
+            "call_state": sig.call.value if sig else State.WATCHING.value,
+            "call_label": LABELS[sig.call] if sig else "WATCHING",
+            "blocked": sig.reason if sig and sig.blocked else None,
             "side": sig.side if sig else None, "confidence": sig.confidence if sig else None,
             "p_up": sig.p_up if sig else None, "edge": sig.edge if sig else None,
             "reason": sig.reason if sig else "", "z": fv.z if fv else None,
             "bid": str(ctx.book.best_bid) if ctx.book and ctx.book.best_bid is not None else None,
             "ask": str(ctx.book.best_ask) if ctx.book and ctx.book.best_ask is not None else None,
             "size": size_hint, "traded": mk.horizon in self.runtime.windows,
-            "rule": ctx.spec.status.value, "settled": ctx.graded, "first_call": ctx.first_call,
+            "rule": ctx.spec.status.value, "settled": ctx.graded,
+            # when the bot first committed, and its early read (call ledger)
+            "first_call": _brief_read(ctx.ledger.reads.get("locked") or ctx.ledger.reads.get("called")
+                                      or ctx.ledger.reads.get("lean"),
+                                      "locked" if "locked" in ctx.ledger.reads else
+                                      "called" if "called" in ctx.ledger.reads else "lean"),
+            "early_read": _brief_read(ctx.ledger.reads.get("cp25") or ctx.ledger.reads.get("cp10"), "early"),
+            # the algorithm ensemble's vote, if it is fresh (D38)
+            "ensemble": ctx.ensemble if ctx.ensemble and at - ctx.ensemble["at"] <= 3 * ENSEMBLE_EVERY_S * 1000
+            and mk.window_start_ms <= at < mk.window_end_ms else None,
+            "ensemble_status": self.ensemble_status,
         }
+
+    async def _feed_signal(self, item: dict[str, Any]) -> None:
+        """One entry of the dashboard's signal feed: pushed live and kept (newest 40) for a page load."""
+        item = {**item, "at": now_ms()}
+        self.recent_signals.appendleft(item)
+        await self.bus.publish("signal", item)
+        await self.bus.publish("signals", list(self.recent_signals), key=KEY_SIGNALS, ttl_s=6 * 3600)
+
+    def _slot_rows(self, at: int) -> list[dict[str, Any]]:
+        """One row per coin and window length (D37). It shows the window that is open now; between
+        windows the next one ("opens in …"), or the one that just ended while its successor is not
+        known yet. `previous` is how the last finished window of the slot ended."""
+        slots: dict[tuple[str, str], list[MarketCtx]] = defaultdict(list)
+        for c in list(self.markets.values()):
+            slots[(c.market.asset, c.market.horizon)].append(c)
+        rows = []
+        for group in slots.values():
+            group.sort(key=lambda c: c.market.window_start_ms)
+            cur = next((c for c in group if c.market.window_start_ms <= at < c.market.window_end_ms), None)
+            if cur is None:
+                cur = next((c for c in group if c.market.window_start_ms > at), None)
+            if cur is None:
+                cur = next((c for c in reversed(group)
+                            if c.market.window_end_ms <= at < c.market.window_end_ms + 60_000), None)
+            if cur is None:
+                continue
+            row = self._market_row(cur, at)
+            prev = next((c for c in reversed(group)
+                         if c is not cur and c.market.window_end_ms <= min(at, cur.market.window_start_ms)), None)
+            row["previous"] = None if prev is None else {
+                "slug": prev.slug, "window_end_ms": prev.market.window_end_ms,
+                "side": prev.call.side if prev.graded else (prev.call.locked_side or prev.call.called_side),
+                "call": prev.call.call_state.value, "result": prev.result if prev.graded else None,
+                "outcome": prev.market.outcome() if prev.graded else None, "reversed": prev.call.reversed_call}
+            rows.append(row)
+        return rows
 
     async def _publish(self) -> None:
         at = now_ms()
-        rows = [self._market_row(c, at) for c in self.markets.values()
-                if not c.graded and c.market.window_start_ms - 120_000 <= at <= c.market.window_end_ms + 5000]
+        rows = self._slot_rows(at)
         rows.sort(key=lambda r: (r["asset"] != "btc", r["asset"], r["window_end_ms"] - r["window_start_ms"]))
         th = self.runtime.thresholds
         gauge = {"lean": th.lean, "called": th.called, "locked_confidence": th.locked_confidence,
                  "locked_sigma": th.locked_sigma}
         await self.bus.publish("grid", {"ts": at, "markets": rows, "thresholds": gauge}, key=KEY_GRID)
-        for c in self.markets.values():
+        # Snapshot: discovery can add markets while this loop awaits the bus.
+        for c in list(self.markets.values()):
             if c.graded or c.book is None:
                 continue
             detail = {"slug": c.slug, "ts": at,
@@ -1191,7 +1650,7 @@ class Engine:
         if sec != self._last_series_sec:
             self._last_series_sec = sec
             pts: dict[str, list[Any]] = {}
-            for c in self.markets.values():
+            for c in list(self.markets.values()):
                 if c.graded or c.fv is None or c.fv.p_up is None:
                     continue
                 bid = c.book.best_bid if c.book else None
@@ -1204,14 +1663,14 @@ class Engine:
         now = datetime.now(UTC)
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         books = {}
-        for sid, b in self.paper_books.items():
+        for sid, b in list(self.paper_books.items()):
             _, _, br = self._account("paper", sid)
             books[sid] = {"equity": str(b.equity), "realized": str(b.realized),
                           "today": str(sum((t.pnl for t in b.closed if t.closed_at >= day_start), Decimal(0))),
                           "breakers": br.reasons, "size_multiplier": str(br.size_multiplier),
                           "stage": self.strategy_stage.get(sid, "research")}
         exposure: dict[str, dict[str, str]] = {"paper": {}, "live": {}}
-        for p in self.positions.values():
+        for p in list(self.positions.values()):
             bucket: dict[str, str] = exposure[p.mode]
             bucket[p.asset] = str(Decimal(bucket.get(p.asset, "0")) + p.cost)
         live_st = None
@@ -1223,10 +1682,10 @@ class Engine:
             "venue_keys": self.signer is not None, "paper_books": books, "live": live_st,
             "positions": [{"id": p.id, "strategy": p.strategy_id, "stage": p.stage, "mode": p.mode, "slug": p.slug,
                            "side": p.side, "qty": str(p.qty), "cost": str(p.cost), "avg": str(p.avg_price),
-                           "opened_ms": p.opened_ms} for p in self.positions.values() if p.qty > 0],
+                           "opened_ms": p.opened_ms} for p in list(self.positions.values()) if p.qty > 0],
             "resting": [{"id": o.id, "strategy": o.strategy_id, "mode": o.mode, "slug": o.slug, "side": o.side,
                          "limit": str(o.limit), "ask_at_call": str(o.quote_at_call), "contracts": str(o.contracts),
-                         "placed_ms": o.placed_ms, "expires_ms": o.expires_ms} for o in self.resting.values()],
+                         "placed_ms": o.placed_ms, "expires_ms": o.expires_ms} for o in list(self.resting.values())],
             "exposure": exposure, "settings_version": self.settings_version,
             "config_hash": self.runtime.config_hash(), "no_side_convention": self.live.no_side_convention,
         }

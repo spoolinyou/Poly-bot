@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ticklock import events, hard_rules
+from ticklock import events, hard_rules, settings_help
 from ticklock.api.deps import Auth, csrf, db, require_role
 from ticklock.api.guards import Confirmed, require_fresh_code
 from ticklock.api.state import poke_engine
@@ -63,7 +63,9 @@ async def get_settings_(auth: Auth = Depends(admin), session: AsyncSession = Dep
     s, ver = await current_settings(session)
     return {"version": ver, "config_hash": s.config_hash(), "settings": s.model_dump(mode="json"),
             "hard_limits": hard_limits(),
-            "presets": {k: {"risk": str(v["risk"]), "kelly": str(v["kelly"])} for k, v in PRESETS.items()}}
+            "presets": {k: {"risk": str(v["risk"]), "kelly": str(v["kelly"])} for k, v in PRESETS.items()},
+            "help": settings_help.HELP, "groups": settings_help.GROUPS, "bounds": settings_help.bounds(),
+            "defaults": RuntimeSettings().model_dump(mode="json")}
 
 
 @router.put("", dependencies=[Depends(csrf)])

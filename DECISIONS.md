@@ -173,19 +173,462 @@ All are on the README to-do list.
 - The request transaction rolls back on errors; the failure counter and lockout are
   committed first (found by the lockout test — docs/failures.md).
 
-## D24 — Click feedback is global CSS + one listener
+## D24 — Offline venue mode (`VENUE_MODE=fixtures`)
+- Recorded public responses (`backend/tests/fixtures/venue/`) are served through an httpx
+  mock transport; the image doesn't ship them — `infra/docker-compose.fixtures.yml` mounts
+  them read-only. Only the public gateway is answered; the signed host gets 403, writes 405.
+- In fixtures mode `has_venue_keys` is false and `make_client` drops any signer, so nothing
+  can be signed even if keys are present (hard-rule test). Spot-exchange feeds are off.
+- Recorded settlements are never copied to other markets (only the recorded slug settles).
+- The smoke test runs on a compose network with `internal: true`, so "offline" is proved
+  (the test also checks the venue is unreachable from inside). Recorded index prices are old,
+  so the stale-feed rule halts those markets — the smoke test asserts that halt.
+- Alternative considered: shifting recorded timestamps to "now" so paper trading runs. Rejected
+  for now: it fabricates live-looking data and would exercise strategy paths on fake prices.
+- All services build their venue client through `venue.client.make_client` (one switch).
+
+## D25 — Health check reads engine state read-only
+- `5 · Health check` runs read-only `psql` queries over SSM: the NO-side probe result, its
+  last events (with the venue's error text) and the latest ERROR/CRITICAL events, so a build
+  session can verify the live Engine without a dashboard login. Events are redacted when
+  written (`redact.py`), so the run log carries no secrets.
+
+## D26 — Spoof flags expire; degraded recordings don't feed backtests
+- A flagged level counts as spoof-like for `SPOOF_RECENT_MS` = 60 s (hard_rules, not a dashboard
+  setting). Within that window the size is ignored for sizing and ≥ 3 flags mean NO_TRADE_RISK, as
+  before. Alternatives: keep flags for the market's life (blocked 20% of markets for good) or drop
+  the NO_TRADE_RISK check (the hard rule only requires ignoring the size) — the 60 s window keeps
+  the conservative pause while it means "recent".
+- Research uses our own recording of a market only if every `feed_health` sample of `index:<asset>`
+  and `venue:markets` during its window was ok; otherwise the venue's backfill (or nothing).
+  Reason: while the Engine was CPU-starved (≈ 2026-11-04 → 2026-11-09 04:27 UTC) book snapshots
+  were stamped seconds late against a correctly-timed index — a fake, tradable-looking lag.
+- Paper trades from that period (all research-stage, 1,443) count toward no gate (gates only count
+  trades since a strategy's `paper_since`, and none has passed the backtest gate). They stay in
+  the database and on the performance page; this note is their caveat.
+
+## D27 — Review fixes before the second PR
+- NO-side probe: post-only previews with a resting and a crossing control (method
+  `postonly-control-v2`), book bid in [0.15, 0.45] and < 2 s old, X = bid − 10¢. Same conclusive
+  answer twice (≥ 10 min apart) before it counts; older stored answers discarded; a changed answer
+  stores `changed` and stops probing until a human clears `no_side_convention`. Alternative:
+  trust the docs' "price refers to the YES side" — rejected, docs aren't behaviour (CLAUDE.md rule 2).
+- `VENUE_MODE=fixtures` is refused with `TICKLOCK_ENV=prod` (it drops the signer, so cancels
+  couldn't reach the venue). Key values are registered for redaction in every mode.
+- The Engine writes an `engine:loop` feed-health sample every 10 s (stale if the loop ran ≥ 500 ms
+  late). Research trusts our recording only if every minute from 40 min before a window to its end
+  has an `engine:loop` sample and all required samples are ok. Recordings from before this sample
+  existed fall back to the venue backfill.
+- The health check keeps its output under ~100 lines (bounded queries, one-line text, the result
+  marker repeated last) so `HEALTH_OK` always reaches the 150-line SSM tail.
+- Preview doesn't evaluate post-only crossing (live, 2026-11-09 10:18 UTC: resting, crossing and NO
+  previews all accepted), so previews can't settle the NO-side format; the probe then retries daily
+  instead of every 10 min. Live NO entries stay blocked until another method is approved (e.g. a
+  1-contract live post-only order — a live action, so the owner's call, not a build step).
+- Engine task failures record the last 4 stack frames in the event (`data.where`): a one-off
+  `_publish` RuntimeError (2026-11-09 10:05 UTC, after the 11-03 fix) left no traceback once the
+  container was replaced. All loops over shared state in `_publish`/`_bot_snapshot` now iterate a
+  snapshot; the root cause is not yet proven.
+
+## D28 — Call ledger, explained settings, quick backtests, Early value (2026-11-10)
+- **Call ledger** (`call_records`): one row per settled market with each type of call — the model's
+  read at 10/25/50/75/90% of the window, first LEAN, first CALLED, LOCKED and the final call — its
+  side, confidence, window fraction, the side's cost and fee, and right/wrong. "Break-even" = cost +
+  fee; a call paid only if accuracy beat it (slippage isn't in the ledger; backtests/paper include
+  it). Markets graded before 2026-11-10 are rebuilt from `signal_events` (source "history", no
+  checkpoint reads). Alternative: query `signal_events` live per request — rejected (no checkpoint
+  reads, slow over 380k rows).
+- **Settings help** lives in `settings_help.py`; a test fails if a setting has none. Settings that
+  have no effect yet say so.
+- **Quick backtests** run in the research container (queue `backtest_jobs`, ≤ 2 active, one at a
+  time) on the newest ≤ 2,500 settled markets, with the production calibration and no refit, so both
+  columns differ only by settings. Sizing, loss limits and exits aren't simulated and are listed.
+- **Early value** (`early_edge`, research stage, paper only): buys the model's side in the first
+  part of the window when its own confidence and edge bars are met, from UNDECIDED/LEAN/CALLED/
+  NO-EDGE/LOCKED states; risk and halt states still block. Existing strategies keep requiring
+  CALLED/LOCKED. Strategy knobs moved to `strategy_params` (bounded, explained, backtestable).
+- **Sweep**: 18 Early-value settings, chosen on the older 70% of markets and judged on the newer 30%
+  with BH-FDR q=0.10 and deflated Sharpe ≥ 0.95 and ≥ 50 holdout trades. A pass is still only a
+  backtest: it goes through paper before live, like everything else.
+
+## D29 — A risk filter blocks trading, not the call (2026-11-12)
+
+Live ledger, 2026-11-10 01:06 → 11-12 08:23 UTC (Research snapshot runs 43149151862, 43182396022):
+2,843 of 3,764 settled markets (75.5%) ended **"no call"** — 5m 2,075/2,652, 15m 664/884, 1h 104/220.
+Those markets spent 99.6–99.8% of their window in NO-TRADE: RISK; the model was confident and right
+(read at 90% of the window in no-call markets: 5m 1,844/1,895 right = 97.3%, 95% CI 96.5–97.9%; 15m
+559/602 = 92.9%, CI 90.5–94.7%; 1h 85/96 = 88.5%, CI 80.6–93.5%). The state machine put NO-TRADE: RISK
+ahead of the model states, so the call was never recorded.
+
+- **Chosen:** the signal keeps `state = NO_TRADE_RISK` while a filter is on (every trade gate is
+  unchanged: no strategy may enter), and carries the model's call in `call_state`. The call sets the
+  called / locked side, is logged, shown ("CALLED ▲ UP 84% · trading paused: wide spread") and graded.
+  Ledger reads made while paused carry `blocked` so the two groups can be compared.
+- A LOCKED call made earlier no longer overrides the filters: while a filter is on it is not
+  tradeable either (before, LOCKED ignored risk filters for the rest of the window).
+- A call is announced when the call changes, not each time a filter toggles under it.
+- Alternative (rejected for now): drop the NO-TRADE: RISK state and gate trades on a separate flag —
+  cleaner, but every trade gate would have to learn the new flag; a missed one would let paper trade
+  in blocked conditions.
+- Rows recorded before this deploy stay "no call"; they can't be regraded (only checkpoints were kept).
+
+## D30 — Spoof gate: block on what is left, not on flicker (2026-11-12)
+
+"Spoof-like liquidity" (≥ 3 top-5 levels that appeared and vanished within 1.5 s in the last 60 s)
+was on for ~68% of all window time and named in the block reason of 2,780 markets. Two causes:
+(1) a level pushed from 5th to 6th place by a better quote counted as "vanished", was re-aged and
+often flagged — a normally re-quoted book looked spoofed; (2) the count says nothing about whether
+tradeable size remains.
+
+- **Chosen:** (a) a level still within the best 10 has not vanished and keeps its age; (b) the hard
+  rule is unchanged — a price level younger than 1.5 s, or flagged in the last 60 s, is never counted
+  for sizing (age is per price level, not per order: size added to an old level counts at once);
+  (c) trading is blocked as spoof-like when the size that *is* counted (the best 5 rested levels per
+  side) is below `thresholds.min_book_depth`; (d) sizing no longer falls back to the raw book when
+  nothing has rested — then there is simply no trade.
+- UNVERIFIED how often the new gate fires on live books: the heartbeat now reports open markets,
+  blocked, blocked by spoof, calls made while blocked, and how many the old rule would have blocked
+  (`flicker3_markets`) — read it in `5 · Health check`.
+- Known gaps (clean-review 2026-11-12, not changed here): paper fills are simulated against the raw
+  book although the size is capped by the rested book; the post-jitter re-check in `_enter` sees the
+  same signal because ticks are sequential (TODO).
+- Alternatives: keep the count and make it a setting (still blind to tradeable size); outsized-level
+  detection (needs a size threshold we can't calibrate without level data).
+
+## D31 — Paper holds to settlement, like live (2026-11-12)
+
+Paper sold early when the bid (after fee) beat the model's value of holding by 2¢ (`exit_if_better`);
+live never did, and backtests never simulated it — so paper measured something neither of the others
+does. Paper trades opened 2026-11-10 01:10 → 11-12 08:23 UTC (research stage, fees and paper slippage
+included): 177 of 265 closed trades were sold early after 100 s on average, realized −$324.17; held to
+settlement the same 177 would have made +$26.26, and 114 of them (64.4%, CI 57.1–71.1%) would have won.
+All 88 trades that were held won — the exit rule sold every position whose model value dipped, and the
+model's confidence moves more than the price does. By strategy the difference is concentrated:
+late_window 10 exits −$45.49 vs +$137.81 held, locked_only 5 exits (5 s after entry) +$2.90 vs +$170.47;
+for feed_lag, early_edge, called_edge, cross_window (162 exits) it is a wash (−$281.58 vs −$282.00).
+
+- **Chosen:** default `exit_policy = hold`; migration 0006 saves a new settings version (by
+  `system:D31`) when the newest saved one still says `exit_if_better`. The owner can switch it back on
+  the Settings page; the old version stays in the history.
+- This is not evidence that any strategy is profitable: 15 trades carry the whole difference.
+
+## D32 — What the live reads say about "the best confidence bar and call time" (2026-11-12)
+
+Live ledger reads with a quote, 2026-11-10 → 11-12 (not a backtest; price + taker fee, no slippage):
+
+- **Being right** improves with time and confidence. Buying nothing, just grading the model's side:
+  5m 65.0% right at 10% of the window (n=1,370) → 70.1% at 25% (2,643) → 79.6% at 50% (2,574) → 83.8%
+  at 75% (1,689); 15m 60.8% → 68.2% → 76.8% → 82.5%; 1h 61.6% → 66.4% → 83.1% → 86.2%. "Call at the
+  first checkpoint with confidence ≥ 75%": 5m 1,895/2,327 = 81.4% (CI 79.8–83.0%), 15m 605/770 = 78.6%
+  (CI 75.5–81.3%). The CALLED bar of 75% is about calibrated; below it early reads are overconfident.
+- **Making money** is a different question, and the answer is no at every bar and time measured: the
+  price already equals the accuracy. Expected value of buying the model's side per $1 contract:
+  5m −3.8¢ at 10% (CI −6.2…−1.3), −3.8¢ at 25%, −3.3¢ at 50%, −3.6¢ at 75%; 15m −6.6¢, −6.1¢, −4.3¢,
+  −2.7¢ (every CI below zero); 1h −9.0¢, −10.1¢, +1.2¢ (CI −3.5…+5.8), −1.4¢.
+- **When the model disagrees with the price, the price is right.** Reads where the model claimed
+  ≥ 4¢ of edge: 5m n=2,223 (several checkpoints per market), model 77.8% sure, price 67.3¢, right
+  65.3% (CI 63.3–67.2%), EV −3.9¢ (CI −5.8…−2.0); same sign in both halves of the period. 15m n=393:
+  67.4% right vs 78.1% claimed, EV −4.1¢ (CI −8.6…+0.5). 1h n=347: 73.2% vs 83.4%, EV −1.5¢ (CI −5.9…+2.9).
+- **So:** leave `called` at 0.75 and `locked_confidence` at 0.97. No confidence bar or call time is set
+  "for profit" — none is supported. The one cell worth watching is 1h at 50–75% of the window
+  (n≈100, CI spans zero). The model's "edge" is its own error, not a mispricing: the next research step
+  is a model that starts from the market price, not more threshold tuning.
+- The Engine first sees a 5m market 8% into its window at the median (15% at p90): half of them
+  first appear in our discovery at or after their open (median +5 s, p90 +38 s; discovery polls every
+  20 s). UNVERIFIED whether the venue lists them earlier and our list call misses them — check before
+  changing the poll (TODO).
+
+## D33 — Signals by the price paid; "Called favourite" added as a paper candidate (2026-11-12)
+
+Research snapshot run 43294465915 (live ledger 2026-11-10 01:10 → 11-12 19:50 UTC, 4,544 markets;
+price + taker fee, no slippage; reads at several checkpoints of one market are not independent).
+
+- **Signals bought under 65¢ were right about half the time and lost money.** Checkpoint reads:
+  5m 1,352 of 2,573 right (52.5%, 95% CI 50.6–54.5%) at an average 55.5¢; 15m 658 of 1,183 (55.6%,
+  CI 52.8–58.4%) at 57.8¢; 1h 128 of 248 (51.6%, CI 45.4–57.8%) at 57.2¢. First LEAN under 65¢: 5m
+  496/884 (56.1%). First CALLED under 65¢: 5m 36/63, 1h 11/23, 15m 6/6. Expected value −2¢ to −8¢ per
+  $1 contract in nearly every cell and in both halves of the period; no coin, confidence band or
+  paused/tradeable split is positive in a sample large enough to count. A cheap price with a confident
+  model is the model being wrong, not a bargain.
+- **The only positive region is expensive calls.** Paper trades at 85¢+ (2026-11-09 04:27 → 11-12,
+  research stage, fees in, each valued as if held to settlement): 162 of 169 won (95.9%, CI 91.7–98.0%),
+  average cost 91.9¢, +3.3¢ per contract (CI +0.3…+6.3). At 65–85¢: 219/298, −2.4¢. Under 65¢: 25/53,
+  −10.6¢. Caveats: found by looking at bands after the fact (the interval is too narrow for that);
+  paper fills use the raw book; the first 22 late_window + 33 cross_window trades held after D31 are
+  −$71.83 together; one loss at 92¢ cancels about eleven wins.
+- **Chosen:** add `favorite` ("Called favourite", research stage, paper only): CALLED/LOCKED and the
+  side costs ≥ `strategy_params.favorite_min_price` (default 85¢). It collects a clean, pre-declared
+  sample; it passes nothing until the usual gates (≥ 300 holdout trades, FDR, deflated Sharpe).
+- Alternatives: restrict the existing strategies by price (would change what they measure mid-sample).
+
+## D34 — Edge research: a model that starts from the market price, judged once on the newest data (2026-11-12)
+
+The owner asked which early-window information predicts UP/DOWN better than the price, and for a
+call rule that is right as often as possible while the side is cheap. Design (`ticklock.research.edge`,
+method in `docs/edge-research.md`, reading in `docs/edge-research-notes.md`):
+
+- **Where it runs.** On the server, in a throwaway container (`infra/docker-compose.edge.yml`) started
+  by the `Edge research (read-only)` button. The 1-second recordings are several gigabytes, so they
+  can't be pulled through a workflow log; the code goes to the data. The container gets the database
+  address only (no `app.env`, no venue keys), one CPU and 1.4 GB; its session sets
+  `default_transaction_read_only = on` and the job refuses to start otherwise. It runs the research
+  code of the pushed commit mounted over the image, so studying new research code needs no deploy
+  and never restarts the Engine. Outputs are files on the data volume (dataset per day, `report.md`,
+  `report.json`), never database rows. Alternatives: SQL-only through the snapshot button (cannot fit
+  models or keep a final slice untouched); export to an Actions artifact (market data would leave
+  the server); run inside the long-lived research container (needs a deploy for every change).
+- **No look-ahead by construction.** Features only receive *views* cut at the decision second
+  (index ticks by arrival time, books and trades by local receive time, a perpetual candle only once
+  it has closed, an earlier window's result 2 s after its close). `test_no_feature_can_see_the_future`
+  rewrites everything after that second and flips the label; the job repeats the check on real
+  markets every run. The quote one second later and the result live in `x1_`/`y_` columns.
+- **The price is the baseline, not a feature to beat by accident.** Each feature is tested after a
+  price-only fit (logit of the mid, its cube, checkpoint and window terms); ranking is by
+  out-of-fold log-loss gain over that fit. State features (spread, volatility, time) are tested as
+  "does the favourite win more or less often than priced when …".
+- **One look at the newest 30%.** Oldest 55% train, next 15% choose settings, an hour's gap between
+  slices; screening, model choice and calibration use the first 70% only. A more complex model is
+  kept only if its walk-forward improvement on the first 70% has a 95% interval above zero (the
+  15% middle slice alone holds too few independent hours to decide; it sets the settings). All 600 rules (300 on the
+  model, 300 using the price itself as the model) are judged on the final slice with false-discovery
+  control and deflated Sharpe across all of them. Selecting the "best" rule from that table is itself
+  a choice made on the final slice, so a best rule is a candidate for paper, not a result.
+- **Error bars assume rows move together.** Everything ending in the same clock hour — the four
+  coins, a market's checkpoints, the 5- and 15-minute windows inside the hour — is one cluster for
+  every interval and test. (The first run used quarter-hours; slow inputs such as a 50-minute moving
+  average are identical across several windows, which made them look more certain than they are.)
+- **Costs.** Taker fee at Θ = 0.095 (see D35), 1¢ slippage, bought at the ask (UP) or 1 − bid (DOWN)
+  at the decision second; a second column fills at the quote one second later.
+- **Checkpoints** 5/10/25/50% of the window. Half of all 5-minute markets are first seen ~8% into
+  their window (D32), so the 5% row is missing for many of them — reported, not imputed.
+- **Not built:** spot order-book features (the recorder keeps no sizes), macro-release calendar,
+  funding/open interest/liquidations (not recorded), a hidden-Markov regime. Listed in every report.
+- **Re-run:** the research container re-runs the job after each nightly job (finished days are
+  cached, ~minutes); the button's daily schedule does the same once the workflow is on `main`.
+
+## D35 — Fee schedule changed on 2026-11-11; fall back to the highest tier (2026-11-12)
+
+Found while re-checking the docs for D34: taker Θ is now tiered by trailing-30-day taker volume
+(0.095 below $10k … 0.0695 from $250k; 0.0695 for an account's first 7 days), and the market list
+reports `feeCoefficient: 0.095` on Up/Down markets. The Engine already reads the coefficient per
+market, so markets listed since the change are priced at 0.095 in paper and in the call ledger;
+earlier rows carry 0.0695 and were right at the time.
+
+- **Chosen:** `DEFAULT_TAKER_THETA` (used only when a market has no coefficient) is now 0.095, the
+  highest tier — a missing value can only make a trade look worse. Edge research prices every call
+  at 0.095 whatever the market carried, and shows 0.0695 beside it.
+- **Consequence for earlier findings (D32, D33):** their expected values used 0.0695. At 0.095 every
+  one is lower by 0.0255 × p × (1 − p): 0.6¢ at 50¢, 0.4¢ at 80¢, 0.2¢ at 92¢. The "85¢+" region of
+  D33 (+3.3¢, CI +0.3…+6.3) keeps its sign but its lower bound moves to about +0.1¢.
+- UNVERIFIED: which tier this account is on, and whether the signed API reports the account's own
+  coefficient. Check `GET /v1/account/...` fee fields with the key before any live decision.
+
+## D36 — A call that reverses and never comes back is a loss (2026-11-12, owner's request)
+
+Until now the last called side was graded: CALLED UP → FLIPPED DOWN → settles DOWN counted as a
+WIN. Live ledger 2026-11-10 → 11-12 (Research snapshot run 43297466994): 319 markets had a flip and
+318 of them were graded "right" — the grading rewarded switching to the winner after the first
+call had already failed.
+
+- **Chosen:** the market's result is LOSS when the side graded at settlement (the locked side, else
+  the last called side) is not the side of the **first** call (first CALLED, NO-EDGE or LOCKED) —
+  whatever the outcome. A call that flips and flips back is graded on its side as before. A market
+  with no call stays "no call".
+- This covers the owner's case (one flip that sticks) and two neighbours of it, decided the same way
+  for the same reason: a call that goes straight from CALLED on one side to LOCKED on the other
+  (no FLIPPED state is ever shown), and three flips that end on the other side.
+- Each read is still judged on its own side (the first CALLED read and the LOCKED read keep their own
+  right/wrong), so "how often is LOCKED right" does not change. Only the market's result and its
+  final read do; the final read carries `flipped_from`.
+- **Past rows are regraded** by migration 0007 so the Calls page is on one rule: reversed rows marked
+  WIN become LOSS, with `regraded: "D36"` and the old value kept in `right_before`; the migration's
+  downgrade restores them exactly. Signal events (the raw log) are not rewritten; history rebuilt from
+  them applies the same rule. Alternative: grade only new markets (the page would show the same
+  pattern as "right" above a date and "wrong" below it).
+- **Not affected:** paper and live P&L (positions settle on the outcome, not on the grade), strategy
+  gates, the trade gate, and the edge research.
+- If the Engine restarts mid-window the first call made before the restart is forgotten, so a
+  reversal across a restart is not caught (rare; a deploy restarts it).
+
+## D34 addendum — review fixes to the edge research (2026-11-13)
+
+An independent review of the research code (60 findings) led to these changes; the rest are listed
+in `docs/edge-research-results.md` §8 as known limits.
+
+- **Timing.** A spot sample is stamped with the second it was taken in, so it only counts once that
+  second is over. Features read a window's open value from the index tick that had arrived, never the
+  venue's later stamp; before the open they are empty. A futures candle counts 2 s after it closes.
+  The look-ahead self-check on real data now covers the 5% checkpoint and features 60 s old.
+- **Who the job is on the server.** The research container signs in as `ticklock_research`, a role
+  that can only read, with a password made for each run and locked afterwards. Its container
+  definition comes from the deployed checkout, never from the commit being studied, and each commit's
+  code sits in its own folder so a running job's code is never swapped. It uses its own fetch token.
+  The nightly re-run inside the research container uses that container's (deployed, reviewed) code.
+- **Runs and caches.** One run at a time (a lock in the output folder, shared by the button and the
+  nightly re-run). Files are written atomically. A cached day is reused only if the exact feature code
+  built it, it covers the period asked for, and the futures candles were fetched. A run that could not
+  finish never replaces the last complete report, and says EDGE_RUN_INCOMPLETE rather than OK.
+- **Statistics.** Intervals on hit rates, fifths and calibration bands allow for rows that share an
+  outcome; coefficient tests use t with the number of clock hours; under three hours no interval is
+  claimed. Price + slippage may reach $1. Duplicate indicators count once. A feature with fewer than
+  1,000 rows can't "survive". Every share in the report carries an interval, and "best" rules carry a
+  warning that they were picked by looking at the final slice.
+- **Known, not changed:** the walk-forward model choice reuses settings picked on the middle slice
+  (so it leans optimistic; the final slice still judges); a quiet book's last snapshot is treated as
+  current; earlier results count as known 2 s after their window closes.
+
+## D37 — The live view rolls into the next window without a gap (2026-11-13, owner's request)
+
+Owner: "the live signal disappears after each market closes and doesn't reappear until 20–45 seconds
+into the next market; the next call should roll into the screen automatically". Cause: the Engine
+only learned about a window from the open-markets list, polled every 20 s, and the grid dropped a
+card 5 s after its close. Edge research shows the cost too: only 604 of 3,346 five-minute markets had
+a quote at 5% of the window.
+
+- **Chosen (owner picked the options):** the Engine also lists the windows that open in the next
+  3 minutes (the venue lists them hours ahead as `MARKET_STATUS_CLOSED`; live check 2026-11-13) and
+  starts their books and calls at the open. A pre-listed window is checked directly every ~2 s once
+  its start passes until the venue reports it open, and **nothing is traded until the venue says
+  open**. The grid shows one card per coin and window length that switches to the new window at the
+  open, with a line saying how the last window ended ("▲ UP · right", "settling…"). The signal-changes
+  feed now also shows each new call and each result, and the Engine keeps its newest 40 entries so
+  the feed is full after a reload.
+- Alternatives offered: hold the last call until the new window has a read; show an "up next" card a
+  minute early. Not chosen.
+- Not changed: the single-market page (its URL is one market; owner did not pick it).
+
+## D38 — Calls from several algorithms over many indicators (2026-11-25, owner's request)
+
+Owner: "signal calls should be made from algos and indicator data, multiple different indicators,
+open to custom indicators, and use multiple custom algos to determine up or down". Flagged once:
+on 15.3 days (10,908 markets) none of the 92 indicators added anything beyond the market price, so an
+ensemble built on them is not expected to beat the price yet. Built anyway, in a way that can be
+measured and can't lose money until it proves itself.
+
+- **Chosen:** seven algorithms, each a ridge-regularised logistic model over one group of indicators
+  (no market price among the inputs, so the vote can be compared with the price): trend (EMA,
+  MACD, ROC, DI, VWAP, OBV, efficiency ratio), oscillators (RSI, stochastic, CCI, Bollinger, Keltner,
+  Donchian, MFI), position in the window, order flow (Polymarket book and trades, spot taker flow),
+  momentum and lead-lag (spot vs the settlement index, BTC leading, short returns, jumps), the custom
+  scores (price lag, pressure, cross-venue agreement, exhaustion, sibling gap, boundary flow) and
+  streaks. A stacker weights them per window length from forward-chained out-of-sample predictions
+  (equal weights when there is too little data). Adding an indicator = add a feature to
+  `features.py` and name it in an algo in `ensemble.py`; the parity test then proves it is computed
+  live exactly as in research.
+- **Fitted by the edge research job** on all trusted history and written to
+  `/data/edge/ensemble-model.json`; the report's new "algos" section judges every algo and the
+  ensemble on the untouched newest 30% (share right with 95% CI, log-loss gain vs the price, EV
+  after fee and slippage, and rules "≥ 60…80% sure by half-way").
+- **Live:** the Engine keeps the last ~4 hours of recorder rows in memory (`livedata.py`), votes
+  every 5 s on every open window, shows the vote on each live card (side, %, how many algos agree,
+  one bar per algo, edge after fees) and grades it on the Calls page beside the model (`e_cp10…`,
+  `e_lean`, `e_called`). A model file that fails validation is refused and the last good one kept;
+  no file means no vote and the card says why.
+- **Trading:** a research-stage paper strategy `algo_ensemble` buys the ensemble's side when it is
+  ≥ 75% sure, ≥ 2¢ edge after fees, ≥ 5 algos agree, the vote is < 15 s old and less than half the
+  window has gone. Every risk block, halt, pause and flip check still applies first. It does **not**
+  replace the model's call or the live strategy; that needs backtest → paper → live gates (≥ 300
+  holdout trades, FDR, deflated Sharpe).
+- **Cost:** one vote round for 12 markets takes ~60 ms (spot composite cached per second; it was
+  225 ms uncached). Reported on the heartbeat as `ensemble_ms`.
+- Alternatives offered: replace the model's call with the ensemble now (refused: the gate rule);
+  a single boosted-tree model over all indicators (already in the research as M2; not readable as
+  "which algos agree").
+- **Addendum (independent review, 2026-11-25).** Fixed before deploy:
+  - A model file applies only if it was fitted by byte-identical feature/vote code (`code` hash of
+    features, series, dataset, livedata, ensemble, config) and the same feature version, and only
+    while it is under 4 days old; a removed, refused or aged-out file stops the votes (no stale model
+    keeps voting). Each vote carries the model id. Sizes and coefficients outside sane bounds are
+    refused, and a non-finite vote is refused at apply time and by the strategy.
+  - An algo votes only with at least half of its inputs; a vote counts (graded, tradeable) only with
+    at least 5 such algos and 90% of the last 3 h of spot data held. Otherwise the card says why.
+  - Streak inputs: the Engine reads the last window's result from the settlement index 2 s after the
+    close (as research counts it); the venue's settlement replaces it. If the last window is still
+    unknown the streak algo has no view rather than a view shifted by one window.
+  - Start-up seeding runs off the event loop and feeds rows in batches of 2,000.
+  - The composite cache can no longer keep a value for a second that changed while a vote computed
+    (lock + per-second version). The first index tick of a second wins, as in the database.
+  - The strategy is priced on the spoof-aged book at entry with the fee and 1¢ slippage; after the
+    entry jitter the whole decision is re-run; `exit_if_better` never sells an ensemble position on
+    the model's view (held to settlement, as researched); checkpoint reads may be at most 10 s late.
+  - The research job keeps its report if fitting the ensemble fails; the algos are fitted once, not 7×.
+  - Listed, not changed: positions record `state_at_entry = CALLED` for ensemble entries; a row the
+    database failed to write exists only live; research loads 15 min of extra spot history before
+    each day (early-day composites differ slightly); spot feeds are not in the halting feed set (the
+    coverage rule above stops the votes instead).
+- **Correction:** an earlier draft of this entry said each algo is offset by the market price. It is
+  not: the algos see indicators only, and the report compares them with the price.
+
+## D39 — Do called sides get cheaper before the close? (2026-11-25, owner's request)
+
+Owner: take calls that are right ≥ 75% of the time (e.g. "UP at 50% of the window") and measure how
+often the called side's price later moves against the call — a cheaper entry — while it still
+settles as called, how cheap it gets, and how often it reaches levels like 50¢.
+
+- **Chosen:** a read-only research mode `dips` (button `Edge research (read-only)`, mode `dips`). For
+  every trusted settled market and every call it read (the model's checkpoint reads, first LEAN /
+  CALLED, LOCKED, the algorithm ensemble's reads, and "follow the price" at 25/50/75/90% as the
+  baseline) it follows the called side's buy price (UP = lowest ask, DOWN = 1 − highest bid in each
+  second; crossed books ignored) from the second after the call to 3 s before the close.
+- Reported per window × call type × confidence ≥ 75/80/90%: right % (95% CI, clock-hour clusters),
+  average entry, EV buying at the call; how often the price later fell ≥ 5/10/20/30¢ — for all calls,
+  for right calls, for wrong calls — and **how often the call was right given that it fell**; how
+  often it reached 50/60/70¢; the median lowest price and when; and a resting buy 5/10/20¢ under the
+  entry: fill rate (touch and 1¢-through), right when filled, EV per fill (maker fee 0, UNVERIFIED;
+  taker-fee figure beside it), EV per call, older vs newer half.
+- Why the conditional number leads: a resting order fills more often on calls going wrong, so
+  "winners dip X% of the time" overstates what a limit order earns.
+- Limits: no queue position (fills optimistic); groups were not chosen in advance, so anything that
+  looks good goes to a fresh slice and paper before it can become a strategy.
+
+## D40 — Show the live price beside the 60-second average (2026-11-26, owner's report)
+
+The card's distance used the venue's 1 s value, which is the 60 s average that settles, and called it
+"Index now"; in a move it trails the live price by ~30 s (owner saw $13 on the card vs > $26 live).
+Chosen: show both, each with its distance from the price to beat — "Price now (live)", the Engine's
+estimate of the live index from the constituent exchanges, and "60 s avg (settles)" with the model's
+σ. Alternative: show only the live price (rejected: the average is what decides the outcome, and the
+gap between the two is useful). The live value is an estimate (tracking error reported on Health).
+
+## D41 — Ten algos, readable vote weights, and a flip watch (2026-11-26, owner's request)
+
+Owner: add more algos; show when a call is about to flip; make the vote weights visible ("3 votes could
+mean 15% and an opposing one 30% while the card still says 4/7 agree").
+
+- **Three more algos (10):** *Higher timeframes* (spot return over 5 min, 15 min, 1 h, 2 h — new),
+  *Crowd drift* (Polymarket mid since the open, its place in the window's range, gap to its 2-minute
+  average — new; the live store keeps best bid/ask since the open for these), *Futures* (Kraken
+  perpetual premium vs its last hour and its lead over spot — researched before but never live; the
+  Engine now fetches the candles every 30 s with the research's own function). Parity tests cover
+  all of them. FEATURE_VERSION 5, model version 3: the next research run refits; until then the
+  algos say the model file was refused.
+- **Weights:** each algo's pull = its combiner weight × its own log-odds; the card shows the share of
+  the total pull on each side ("▲ UP 15% of the weight · 3 algos | 2 algos · ▼ DOWN 85%") and the
+  biggest pulls; the market page lists every algo with its share. The head count stays in the data,
+  not on the card. The paper strategy (v2) now needs ≥ 65% of the pull and ≥ 6 algos on its side.
+- **Flip watch:** on every card, chance the call's side is behind the price to beat at some point
+  before the close ≈ 2 × (1 − confidence) (reflection principle for a driftless walk), the trend over
+  30 s, and seconds to the line at the current pace. Badges: FLIP RISK (≥ 35%, or the line within
+  60 s), WATCH (≥ 20% or heading to the line), BEHIND NOW. The edge research `dips` mode prints a
+  "flip check" of the estimate against how often the side's price really fell to 50¢ or less.
+  Spot check from the 2026-11-25 dips run (5-minute, ≥ 75% sure): model at 25% right 78% → estimate
+  ~44%, really reached 50¢ 40%; at 50%, 86% → ~28% vs 25%; at 75%, 93% → ~14% vs 11%.
+- Alternatives: a fitted flip model from the signal history (later, once the flip check shows the
+  estimate is off); adding hour-of-day as an algo (UNPROVEN until weeks of data).
+
+## D42 — Click feedback is global CSS + one listener
 - Every `button`, link, tab, switch, `summary` and `select` gets a pointer cursor, hover
   lift, press-down and a keyboard focus ring from `index.css`; `lib/clickFx.ts` adds a short
   pulse ring after a click or Enter/Space. Respects `prefers-reduced-motion`.
 - Alternative: a `<Clickable>` wrapper on each element — rejected, easy to miss new buttons.
 
-## D25 — Live gauges and My board
+## D43 — Live gauges and My board
 - Confidence dial runs 50% → 100% with the CALLED and LOCKED marks; the call-to-lock track
   is piecewise (0–15% to LEAN, 15–45% to CALLED, 45–100% to LOCKED) and the last leg moves
   by the weaker of confidence and σ distance, because LOCKED needs both. The Engine now
   publishes its thresholds with the grid so gauges never drift from the bot's settings.
-- "First call" tick is what this browser saw first (no server history of the first call
-  yet). Alternative: store first-call per market in the Engine — later, if wanted.
+- The first-call tick comes from the Engine's call ledger (`first_call`, D28), placed by its
+  confidence; the browser's own memory is only a fallback when no ledger read exists yet.
 - My board layout is saved to the account (`user_prefs` table, `GET/PUT /api/me/prefs/board`,
   strict schema, whitelisted keys only) so it follows the user to every signed-in device. A
   per-account local copy paints instantly and covers outages; the account copy wins, saves are
@@ -193,7 +636,7 @@ All are on the README to-do list.
   the browser already had.
 - Detail level follows tile size: ≤3 across and ≤2 down → full, ≤4/≤3 → compact, else mini.
 
-## D26 — Threshold sweep is research only
+## D44 — Threshold sweep is research only
 - `ticklock.research.sweep` grid-searches `called`, `min_edge`, `max_spread` and the late
   window fraction on walk-forward development data, picks per strategy the config with the
   best *lower* 95% bound on pooled return per $ staked (≥30 trades, fees + slippage in),
@@ -202,7 +645,7 @@ All are on the README to-do list.
   backtest → paper → live gates (CLAUDE.md).
 - Data is the venue's 1-minute backfill (no depth): lower fidelity than our own recording.
 
-## D27 — Patient entries (resting limit buy after a call)
+## D45 — Patient entries (resting limit buy after a call)
 - After a strategy decides to enter, `entry.mode = patient` rests a limit buy at
   min(ask at the call − discount, price cap, the sizing gate's limit) instead of buying at
   the ask. If the ask is already at or below that price, it buys at once (IOC), no higher.

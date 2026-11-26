@@ -8,6 +8,7 @@ only after its paper gate + the Live switch. Stages are stored on each trade.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +35,8 @@ class EntryContext:
     index_p_up: float | None      # fair value using the venue index alone
     book_age_ms: float | None     # time since the book last changed
     cross_window_gap: float | None  # mispricing vs windows sharing this end time (side-terms, + = cheap)
+    ensemble: dict[str, Any] | None = None   # the algorithm ensemble's latest vote (D38), or None
+    now_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -41,18 +44,50 @@ class Intent:
     side: str
     size_scale: float            # 1.0 = LOCKED size, CALLED uses thresholds.called_size_fraction
     reason: str
+    # Set when the strategy trades on a probability other than the model's (the algorithm ensemble):
+    # sizing and the edge check then use this P(UP) and these numbers, not the model's.
+    p_up: float | None = None
+    confidence: float | None = None
+    edge: float | None = None
+    price: float | None = None
 
 
 def _state_scale(sig: Signal, called_fraction: float) -> float:
     return 1.0 if sig.state == State.LOCKED else called_fraction
 
 
+# States in which no strategy may enter (system/risk problems, flips, settled).
+NO_ENTRY = {State.HALTED, State.NO_TRADE_RISK, State.WATCHING, State.FLIPPED, State.LOCKED_AT_RISK, State.RESOLVED}
+# States the early-value strategy may enter from (it uses its own confidence and edge bars).
+EARLY_STATES = {State.UNDECIDED, State.LEAN, State.CALLED, State.NO_TRADE_NO_EDGE, State.LOCKED}
+
+
+def may_enter(sig: Signal) -> bool:
+    return sig.side is not None and sig.state not in NO_ENTRY
+
+
 def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Intent | None:
     sig = ctx.signal
-    if sig.side is None or ctx.has_position or sig.state not in (State.CALLED, State.LOCKED):
+    if sig.side is None or ctx.has_position or not may_enter(sig):
         return None
     frac_left = ctx.seconds_left / max(ctx.window_s, 1)
     p = spec.params
+    if spec.id == "algo_ensemble":
+        return _ensemble_intent(ctx, p, called_fraction)
+    if spec.id.startswith("early_edge"):
+        elapsed = 1 - frac_left
+        conf, edge = sig.confidence or 0.0, sig.edge
+        if (sig.state in EARLY_STATES and elapsed <= p.get("max_frac_elapsed", 0.5)
+                and conf >= p.get("min_confidence", 0.65) and edge is not None and edge >= float(p.get("min_edge", 0.04))):
+            return Intent(sig.side, _state_scale(sig, called_fraction),
+                          f"early value: {conf:.0%} sure at {elapsed:.0%} of the window, edge {edge * 100:.1f}¢")
+        return None
+    if sig.state not in (State.CALLED, State.LOCKED):
+        return None
+    if spec.id == "favorite":
+        if sig.price is not None and float(sig.price) >= float(p.get("min_price", 0.85)):
+            return Intent(sig.side, _state_scale(sig, called_fraction), f"called favourite at {float(sig.price) * 100:.0f}¢")
+        return None
     if spec.id == "late_window":
         if frac_left <= p.get("max_frac_left", 0.33):
             return Intent(sig.side, _state_scale(sig, called_fraction), f"late window ({frac_left:.0%} left)")
@@ -79,6 +114,26 @@ def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Int
     return None
 
 
+def _ensemble_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: float) -> Intent | None:
+    """Buy the algorithm ensemble's side (D38). Its own bars; every risk block that stops the other
+    strategies (halts, paused trading, flips) still applies, because `decide` checked them first."""
+    e = ctx.ensemble
+    if not e or not e.get("usable", False) or e.get("edge") is None or e.get("price") is None:
+        return None
+    if not all(math.isfinite(float(e[k])) for k in ("p_up", "conf", "edge", "price")):
+        return None                                   # a broken number is no vote
+    if ctx.now_ms is not None and ctx.now_ms - int(e.get("at", 0)) > p.get("max_age_ms", 15_000):
+        return None                                   # a stale vote is no vote
+    elapsed = 1 - ctx.seconds_left / max(ctx.window_s, 1)
+    if (elapsed > p.get("max_frac_elapsed", 0.5) or float(e["conf"]) < p.get("min_confidence", 0.75)
+            or float(e["edge"]) < float(p.get("min_edge", 0.02)) or int(e.get("agree", 0)) < p.get("min_agree", 6)
+            or float(e.get("weight_side", 0.0)) < p.get("min_weight", 0.65)):
+        return None
+    return Intent(e["side"], called_fraction,
+                  f"algos {e['agree']}/{e['voting']} agree, {float(e['conf']):.0%} sure, edge {float(e['edge']) * 100:.1f}¢",
+                  p_up=float(e["p_up"]), confidence=float(e["conf"]), edge=float(e["edge"]), price=float(e["price"]))
+
+
 CANDIDATES: list[StrategySpec] = [
     StrategySpec("called_edge", "Edge at the call", 1,
                  "Buy the called side whenever the signal is CALLED or LOCKED and the edge after fees "
@@ -94,11 +149,43 @@ CANDIDATES: list[StrategySpec] = [
     StrategySpec("cross_window", "Cross-window consistency", 1,
                  "Windows ending at the same time share the same close value; buy the side that is "
                  "cheap relative to its sibling windows.", {"min_gap": 0.03}),
+    StrategySpec("early_edge", "Early value", 1,
+                 "Buy the model's side early in the window (before the market has priced the move in) when "
+                 "its confidence and the edge after fees both clear their own bars — not waiting for CALLED.",
+                 {"max_frac_elapsed": 0.5, "min_confidence": 0.65, "min_edge": 0.04}),
+    StrategySpec("favorite", "Called favourite", 1,
+                 "Buy the called side only when it already costs at least the minimum price (default 85¢). "
+                 "Paper trades 2026-11-09 → 11-12 at 85¢+ won 162 of 169 had they been held; one loss costs "
+                 "about ten wins, so it needs a large sample before it means anything.", {"min_price": 0.85}),
+    StrategySpec("algo_ensemble", "Algorithm ensemble", 2,
+                 "Ten algorithms (trend, oscillators, position, order flow, momentum, custom indicators, streaks, "
+                 "higher timeframes, crowd drift, futures) each vote UP or DOWN from their own indicators; a "
+                 "combiner fitted on the recording weighs them. Buys the ensemble's side by half-way when at "
+                 "least 65% of the combined pull and 6 algos point that way, it is at least 75% sure and the edge "
+                 "after fees and slippage is at least 2¢. Research shows these indicators add nothing beyond the "
+                 "market price so far (D38): this collects the paper record that settles it.",
+                 {"min_confidence": 0.75, "min_edge": 0.02, "max_frac_elapsed": 0.5, "min_agree": 6,
+                  "min_weight": 0.65, "max_age_ms": 15_000}),
 ]
 
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),
 # complete-set gaps can't exist on a one-book venue (DECISIONS D16), Kalshi cross-venue is off.
 RESEARCH_ONLY = ["maker_quotes", "complete_set", "kalshi_cross_venue"]
+
+
+def specs_for(runtime: Any) -> list[StrategySpec]:
+    """The candidates with the tunable parameters from the runtime settings applied."""
+    sp = runtime.strategy_params
+    over = {
+        "late_window": {"max_frac_left": sp.late_window_max_frac_left},
+        "feed_lag": {"min_lead": sp.feed_lag_min_lead, "min_book_age_ms": sp.feed_lag_min_book_age_ms},
+        "cross_window": {"min_gap": sp.cross_window_min_gap},
+        "favorite": {"min_price": float(sp.favorite_min_price)},
+        "early_edge": {"max_frac_elapsed": sp.early_edge_max_frac_elapsed,
+                       "min_confidence": sp.early_edge_min_confidence, "min_edge": float(sp.early_edge_min_edge)},
+    }
+    return [StrategySpec(c.id, c.name, c.version, c.description, {**c.params, **over.get(c.id, {})})
+            for c in CANDIDATES]
 
 
 def by_id(sid: str) -> StrategySpec | None:

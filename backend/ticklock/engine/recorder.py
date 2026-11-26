@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from ticklock import hard_rules
 from ticklock.db import models as m
 from ticklock.db.session import session_scope
 from ticklock.feeds.base import FeedMonitor
@@ -42,11 +44,23 @@ class Recorder:
         self.write_errors = 0
         self.last_flush_ms: int | None = None
         self._stop = asyncio.Event()
+        # Also handed every row as it is queued (the live inputs of the algorithm ensemble, D38), so live
+        # features are built from exactly what research reads back from the database.
+        self.listener: Callable[[str, list[dict[str, Any]]], None] | None = None
+
+    def _tell(self, kind: str, rows: list[dict[str, Any]]) -> None:
+        if self.listener is not None and rows:
+            try:
+                self.listener(kind, rows)
+            except Exception:                       # the recorder must never stop for a listener
+                log.exception("recorder listener failed on %s rows", kind)
 
     # ------------------------------------------------------------ enqueue
     def index(self, p: IndexPoint, received_ms: int) -> None:
-        self._index.append({"asset": p.asset, "ts": from_ms(p.second * 1000), "value": p.value,
-                            "tick_count": p.tick_count, "received_ms": received_ms})
+        row = {"asset": p.asset, "ts": from_ms(p.second * 1000), "value": p.value,
+               "tick_count": p.tick_count, "received_ms": received_ms}
+        self._index.append(row)
+        self._tell("index", [row])
 
     def book(self, b: Book) -> None:
         sig = (tuple((lv.price, lv.qty) for lv in b.bids[:10]), tuple((lv.price, lv.qty) for lv in b.asks[:10]), b.state)
@@ -54,25 +68,42 @@ class Recorder:
         if last and (last[1] == sig or b.local_ms - last[0] < self.book_min_interval_ms):
             return
         self._last_book[b.slug] = (b.local_ms, sig)
-        self._books.append({
+        row = {
             "slug": b.slug, "ts": from_ms(b.local_ms), "exchange_ms": b.exchange_ms,
             "best_bid": b.best_bid, "best_ask": b.best_ask, "bid_depth": b.depth("bid"), "ask_depth": b.depth("ask"),
             "bids": _levels(b.bids), "asks": _levels(b.asks), "state": b.state or None,
-        })
+        }
+        self._books.append(row)
+        self._tell("book", [row])
+
+    def forget(self, slug: str) -> None:
+        self._last_book.pop(slug, None)
 
     def trade(self, t: Trade) -> None:
-        self._trades.append({"ts": from_ms(t.local_ms), "slug": t.slug, "exchange_ms": t.exchange_ms,
-                             "price": t.price, "qty": t.qty, "taker_side": t.taker_side or None})
+        row = {"ts": from_ms(t.local_ms), "slug": t.slug, "exchange_ms": t.exchange_ms,
+               "price": t.price, "qty": t.qty, "taker_side": t.taker_side or None}
+        self._trades.append(row)
+        self._tell("trade", [row])
 
     def spot_second(self, state: SpotState, second_ms: int) -> None:
         flow = state.take_flow()
+        rows = []
         for (ex, asset), q in state.quotes.items():
             if second_ms - q.local_ms > 5000:
                 continue
             f = flow.get((ex, asset), [Decimal(0), Decimal(0)])
-            self._spot.append({"exchange": ex, "symbol": asset, "ts": from_ms(second_ms), "bid": q.bid, "ask": q.ask,
-                               "last": q.last, "buy_vol": f[0], "sell_vol": f[1], "exchange_ms": None,
-                               "received_ms": q.local_ms})
+            rows.append({"exchange": ex, "symbol": asset, "ts": from_ms(second_ms), "bid": q.bid, "ask": q.ask,
+                         "last": q.last, "buy_vol": f[0], "sell_vol": f[1], "exchange_ms": None,
+                         "received_ms": q.local_ms})
+        self._spot.extend(rows)
+        self._tell("spot", rows)
+
+    def engine_health(self, lag_max_ms: float, at_ms: int) -> None:
+        """'engine:loop' sample: stale if the event loop ran ≥ FEED_STALE_SLACK_MS late in the last
+        interval. Research trusts our recording of a market only where these samples are all ok."""
+        self._health.append({"feed": "engine:loop", "ts": from_ms(at_ms), "latency_ms": round(lag_max_ms, 1),
+                             "age_ms": None, "msgs": 0, "gaps": 0,
+                             "status": "ok" if lag_max_ms < hard_rules.FEED_STALE_SLACK_MS else "stale"})
 
     def feed_health(self, monitors: list[FeedMonitor], at_ms: int) -> None:
         ts = from_ms(at_ms)
