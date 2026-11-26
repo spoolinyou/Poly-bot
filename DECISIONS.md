@@ -201,3 +201,21 @@ All are on the README to-do list.
 - It never changes live or paper config by itself. A winner goes through the normal
   backtest → paper → live gates (CLAUDE.md).
 - Data is the venue's 1-minute backfill (no depth): lower fidelity than our own recording.
+
+## D27 — Patient entries (resting limit buy after a call)
+- After a strategy decides to enter, `entry.mode = patient` rests a limit buy at
+  min(ask at the call − discount, price cap, the sizing gate's limit) instead of buying at
+  the ask. If the ask is already at or below that price, it buys at once (IOC), no higher.
+- Cancelled when the call drops below CALLED or flips, a risk or halt condition appears, the
+  index moves > 2σ in 5 s (hard rule FAST_MOVE_CANCEL_SIGMA, now enforced), the wait limit
+  passes (hard cap 15 min), or the window is within `min_seconds_left` (hard floor 10 s).
+- Live orders are GOOD_TILL_DATE (they expire on the venue even if the Engine dies) and
+  post-only (they can never take liquidity). Any order left open from a previous run is
+  canceled at startup; the kill switch and dead-man switch cancel all as before.
+- Paper fills need the ask to trade *through* the limit by ≥ 1¢ (queue-position haircut) and
+  fill at the limit, never better. Fees are charged at the taker rate because the maker fee at
+  our tier is UNVERIFIED (docs say "no rebate" for Tier 1, not "no fee").
+- Ships as `take` (unchanged). The backtest reports missed calls and their win rate, because
+  waiting for a dip selects for calls that are going wrong (adverse selection).
+- Alternatives: chase the price (re-price the order upward) — rejected, it turns into paying
+  the ask late; ladder several limits — later, if the single-limit study shows promise.

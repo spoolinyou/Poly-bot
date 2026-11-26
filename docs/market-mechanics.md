@@ -115,3 +115,11 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 | US resolution: BRTI 60-obs average vs Chainlink (conflicting) | BRTI family, 60-sample last-minute average, ties Up. Chainlink is international/metals only |
 | US taker Θ = 0.06, maker −0.0125 | Θ = 0.0695 since 2026-10-19; maker rebate 0 at our volume tier |
 | International rules (Chainlink, Binance candle) | Reference only; not traded |
+
+
+## Resting (maker) orders — added 2026-11-26
+- Time in force GOOD_TILL_DATE with `goodTillTime`, and post-only (`participateDontInitiate`),
+  per the order docs (table above). Used by patient entries (DECISIONS D27).
+- **UNVERIFIED:** whether a maker fill pays a fee at Tier 1 (< $10M prior-month maker volume).
+  The fee page lists no maker *rebate* at Tier 1; it doesn't say maker fills are free. The
+  Engine and backtester charge the taker formula on maker fills until a live fill settles it.
