@@ -350,3 +350,25 @@ FIX:            cards and the market page show "Price now (live)" with its dista
                 Tests `frontend/tests/distance.test.ts`, `test_the_card_gets_the_live_index_price_beside_the_60s_average`.
 GENERALIZES TO: label a number by what it is (an average that settles), not by what people will
                 assume it is (the price now); when both matter, show both.
+
+## 2026-11-26 — Performance → signal accuracy returned 500 on production data
+- **Symptom:** the live E2E member test (desktop) saw `GET /api/performance/signals?days=30` → 500.
+- **Cause:** the endpoint sent every settled slug of the period as one `IN (...)` parameter list.
+  Thirty days of 5m–1d windows for four coins plus backfilled history passed asyncpg's limit of
+  32,767 query arguments ("the number of query arguments cannot exceed 32767"). Data growth, not
+  a recent change: the query dated from the first version.
+- **Fix:** a single join on `markets`, with calls after the close filtered in SQL. Regression test
+  `tests/api/test_signal_accuracy_scale.py` inserts 33,000 settled markets.
+- **Checked elsewhere:** other slug lists are chunked (`calls_backfill`) or capped below the limit
+  (`research/dataset.load_markets`, 20,000).
+
+## 2026-11-26 — A deploy from a stale branch replaced newer UI, and its backend deploy failed
+- **What happened:** this session's branch was 77 commits behind the deployed code (D28–D41 from
+  another session). Its frontend deploy published the older UI; its backend deploy failed its
+  health check and auto-rolled back (migration revision `0005` existed twice and the server's
+  database was already at `0007`).
+- **Fix:** merged the deployed code and the other branch's newer commits, renumbered the
+  `user_prefs` migration to `0008`, re-tested (305 backend, 58 frontend) and redeployed both.
+- **Prevention:** before pressing a deploy button, check the branch contains the commit the server
+  runs (`git merge-base --is-ancestor <deployed sha> HEAD`) and every newer commit on main and the
+  other active `claude/*` branches.
