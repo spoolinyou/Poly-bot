@@ -120,11 +120,11 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 19. Ten algos, weights, flip watch (D41)
 - [x] Higher timeframes, crowd drift, futures algos; pull shares; flip watch; flip check in research
-- [ ] Deployed, model refitted, verified (heartbeat ensemble ok; perp candles fetched; flip check printed)
+- [x] Deployed, model refitted (run 45901622693: 10 algos, none beats the price), heartbeat ensemble ok; [ ] flip check run
 
 ## 20. Today's tally (D42)
 - [x] API, Live and Calls pages, feed marks, tests
-- [ ] Deployed and verified on the live site
+- [x] Deployed (ff8e9ab, HEALTH_OK)
 
 ## Research follow-ups (sweep 2026-11-13, docs/research/)
 - [ ] Re-run `ticklock.research.sweep` weekly; target ≥300 holdout trades per strategy.
@@ -133,5 +133,5 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 21. Mobile, charts, board graphs, merge (D47)
 - [x] Merged the other session's branch; fixed card heights; chart chips; stacked tables; board graphs
-- [ ] Deployed and verified (algos back on the site; board graphs; phone layout)
+- [x] Deployed (ff8e9ab: HEALTH_OK, Engine ensemble ok, migration 0008 applied); [ ] owner checks the site on a phone
 - [ ] Ask the owner to stop deploying from `claude/wizardly-lamport-fls0fj` (it would replace the site again)
