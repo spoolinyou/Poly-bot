@@ -11,6 +11,7 @@ type Snap = {
   ts: number; live_enabled: boolean; kill_switch: boolean; venue_keys: boolean;
   paper_books: Record<string, Book>;
   live: { balance: Record<string, string>; breakers: string[] } | null;
+  resting?: { id: string; strategy: string; mode: string; slug: string; side: string; limit: string; ask_at_call: string; contracts: string; placed_ms: number; expires_ms: number }[];
   positions: { id: string; strategy: string; stage: string; mode: string; slug: string; side: string; qty: string; cost: string; avg: string; opened_ms: number }[];
   exposure: { paper: Record<string, string>; live: Record<string, string> };
   settings_version: number; config_hash: string; no_side_convention: string;
@@ -110,6 +111,22 @@ export default function BotPage() {
         <Stat label="Open positions" value={snap?.positions.length ?? 0} sub={Object.entries(snap?.exposure.paper ?? {}).map(([a, v]) => `${a.toUpperCase()} ${usd(v)}`).join(" · ") || "no paper exposure"} />
         <Stat label="NO-side order convention" value={snap?.no_side_convention ?? "unknown"} sub="Checked with an order preview (never a real order) before live trading" tone={snap?.no_side_convention === "unknown" ? "warn" : undefined} />
       </div>
+
+      {snap?.resting && snap.resting.length > 0 && (
+        <Card title="Waiting to buy (limit orders resting)">
+          <div className="overflow-x-auto"><table className="w-full min-w-[640px]">
+            <thead><tr>{["Market", "Mode", "Strategy", "Side", "Limit", "Ask at call", "Contracts", "Expires"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+            <tbody>{snap.resting.map((o) => (
+              <tr key={o.id} className="border-t border-line">
+                <td className="td text-xs"><Link className="text-info" to={`/market/${o.slug}`}>{o.slug}</Link></td><td className="td"><ModeTag mode={o.mode} /></td>
+                <td className="td text-xs">{o.strategy}</td><td className={clsx("td", o.side === "UP" ? "text-up" : "text-down")}>{o.side}</td>
+                <td className="td num">≤ {o.limit}</td><td className="td num text-muted">{o.ask_at_call}</td><td className="td num">{num(o.contracts, 0)}</td>
+                <td className="td num text-xs">{new Date(o.expires_ms).toLocaleTimeString()}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </Card>
+      )}
 
       <Card title="Open positions">
         {!snap || snap.positions.length === 0 ? <Empty>No open positions.</Empty> : (

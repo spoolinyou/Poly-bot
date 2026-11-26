@@ -34,6 +34,8 @@ class Entry:
     contracts: Decimal
     limit: Decimal            # side's own terms
     tif: str = "TIME_IN_FORCE_IMMEDIATE_OR_CANCEL"
+    post_only: bool = False
+    good_till_ms: int | None = None
 
 
 @dataclass
@@ -87,12 +89,56 @@ class LiveBroker:
 
     def venue_request(self, entry: Entry) -> OrderRequest | None:
         if entry.side == "UP":
-            return OrderRequest(entry.slug, "ORDER_INTENT_BUY_LONG", entry.limit, entry.contracts, entry.tif)
+            return OrderRequest(entry.slug, "ORDER_INTENT_BUY_LONG", entry.limit, entry.contracts, entry.tif,
+                                post_only=entry.post_only, good_till_ms=entry.good_till_ms)
         if self.no_side_convention == "yes_terms":
-            return OrderRequest(entry.slug, "ORDER_INTENT_BUY_SHORT", Decimal(1) - entry.limit, entry.contracts, entry.tif)
+            return OrderRequest(entry.slug, "ORDER_INTENT_BUY_SHORT", Decimal(1) - entry.limit, entry.contracts,
+                                entry.tif, post_only=entry.post_only, good_till_ms=entry.good_till_ms)
         if self.no_side_convention == "no_terms":
-            return OrderRequest(entry.slug, "ORDER_INTENT_BUY_SHORT", entry.limit, entry.contracts, entry.tif)
+            return OrderRequest(entry.slug, "ORDER_INTENT_BUY_SHORT", entry.limit, entry.contracts, entry.tif,
+                                post_only=entry.post_only, good_till_ms=entry.good_till_ms)
         return None
+
+    async def place_resting(self, entry: Entry, min_qty: Decimal) -> FillReport:
+        """Place a GOOD_TILL_DATE, post-only limit buy and return at once (status OPEN).
+        It expires on its own at `good_till_ms` even if the Engine dies; the Engine polls it."""
+        if entry.tif != "TIME_IN_FORCE_GOOD_TILL_DATE" or not entry.post_only or not entry.good_till_ms:
+            return FillReport(Decimal(0), None, Decimal(0), status="REJECTED",
+                              detail="resting entries must be good-till-date and post-only")
+        req = self.venue_request(entry)
+        if req is None:
+            return FillReport(Decimal(0), None, Decimal(0), status="REJECTED",
+                              detail="NO-side price convention not yet confirmed by the preview probe")
+        try:
+            resp = await self.client.create_order(req, min_qty)
+        except VenueError as exc:
+            return FillReport(Decimal(0), None, Decimal(0), status="REJECTED", detail=str(exc)[:300])
+        return FillReport(Decimal(0), None, Decimal(0), status="OPEN", venue_order_id=str(resp.get("id") or ""))
+
+    async def poll(self, entry_side: str, venue_order_id: str) -> FillReport:
+        """Current fill state of a venue order (side terms)."""
+        try:
+            order = (await self.client.get_order(venue_order_id)).get("order", {})
+        except VenueError as exc:
+            return FillReport(Decimal(0), None, Decimal(0), status="UNKNOWN", venue_order_id=venue_order_id,
+                              detail=str(exc)[:300])
+        qty = Decimal(str(order.get("cumQuantity") or 0))
+        avg = (order.get("avgPx") or {}).get("value")
+        fee = Decimal(str((order.get("commissionNotionalTotalCollected") or {}).get("value") or 0))
+        avg_yes = Decimal(str(avg)) if avg is not None else None
+        avg_side = avg_yes if entry_side == "UP" or avg_yes is None else Decimal(1) - avg_yes
+        state = str(order.get("state", ""))
+        done = state in ("ORDER_STATE_FILLED", "ORDER_STATE_CANCELED", "ORDER_STATE_REJECTED", "ORDER_STATE_EXPIRED")
+        return FillReport(qty, avg_side, fee, [(avg_side, qty)] if avg_side is not None and qty > 0 else [],
+                          state if done else "OPEN", venue_order_id, state)
+
+    async def cancel(self, venue_order_id: str, slug: str) -> bool:
+        try:
+            await self.client.cancel_order(venue_order_id, slug)
+            return True
+        except VenueError as exc:
+            log.error("cancel %s failed: %s", venue_order_id, exc)
+            return False
 
     async def submit(self, entry: Entry, book: Book, theta: Decimal, min_qty: Decimal) -> FillReport:
         req = self.venue_request(entry)

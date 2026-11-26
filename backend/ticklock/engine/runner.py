@@ -34,7 +34,8 @@ from ticklock.engine.live import (
 )
 from ticklock.engine.recorder import Recorder
 from ticklock.eventsink import store_and_notify
-from ticklock.execution.brokers import Entry, LiveBroker, PaperBroker
+from ticklock.execution.brokers import Entry, FillReport, LiveBroker, PaperBroker
+from ticklock.execution.patient import RestingOrder, cancel_reason, fast_move, limit_for, paper_fills
 from ticklock.feeds.base import FeedMonitor
 from ticklock.feeds.index import IndexFeed, IndexHistory
 from ticklock.feeds.spot import SpotFeeds
@@ -63,7 +64,7 @@ from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.client import VenueClient, VenueError
-from ticklock.venue.fees import DEFAULT_TAKER_THETA
+from ticklock.venue.fees import DEFAULT_TAKER_THETA, order_fee_bound
 from ticklock.venue.models import Book, IndexPoint, Trade, UpDownMarket
 from ticklock.venue.rules import RuleSpec, RuleStatus, parse_rules
 
@@ -171,6 +172,7 @@ class Engine:
         self.spoof = SpoofFilter()
         self.calibrator = Calibrator.identity()
         self.positions: dict[tuple[str, str], OpenPosition] = {}
+        self.resting: dict[tuple[str, str], RestingOrder] = {}     # patient entries waiting to fill
         self.paper_books: dict[str, PaperBook] = {}
         self.strategy_stage: dict[str, str] = {c.id: "research" for c in CANDIDATES}
         self.live_enabled = False
@@ -202,6 +204,12 @@ class Engine:
                           + (" (live switch ON)" if self.live_enabled else ""),
                           reason=f"commit {self.s.git_commit}; venue keys {'present' if self.signer else 'absent'}",
                           data={"settings_version": self.settings_version})
+        if self.signer is not None:
+            # Entries only ever buy; anything still open from a previous run is unknown to us now.
+            leftover = await self.live.cancel_all()
+            if leftover:
+                await events.emit("ORDER", "WARN", f"Canceled {leftover} open order(s) left from a previous run",
+                                  reason="the Engine restarted while resting entries were open")
         await self._discover()
         coros = [self.index_feed.run(), self.venue_feed.run(), self.spot.run(), self.recorder.run(),
                  self._loop(self._tick, self.TICK_MS / 1000), self._loop(self._publish, 0.5),
@@ -361,6 +369,8 @@ class Engine:
     async def _kill(self, by: str, reason: str) -> None:
         self.client.enable_trading(False)
         canceled = await self.live.cancel_all() if self.signer else 0
+        for key, o in list(self.resting.items()):
+            await self._end_resting(key, o, "CANCELED", "kill switch")
         await events.emit("RISK", "CRITICAL", "Kill switch: all trading stopped and open orders canceled",
                           actor=by, reason=reason or "kill switch turned on",
                           data={"canceled_orders": canceled},
@@ -607,6 +617,8 @@ class Engine:
             ctx.signal = sig
             if changed:
                 await self._log_signal(ctx, sig, prev)
+            if any(k[1] == ctx.slug for k in self.resting):
+                await self._manage_resting(ctx, cond, at)
             if mk.horizon in self.runtime.windows:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
@@ -775,11 +787,23 @@ class Engine:
                 or ctx.signal.side != sig.side:
             self.positions.pop(key, None)
             return
+        limit = decision.limit
+        cfg = self.runtime.entry
+        if cfg.mode == "patient":
+            quote = self._side_ask(book, sig.side or "UP")
+            target = limit_for(quote, decision.limit, cfg)   # side terms (max_price is YES terms)
+            if target is None or quote is None:
+                self.positions.pop(key, None)
+                return
+            if quote > target:      # not at our price yet: rest a limit order and wait for the market
+                await self._place_resting(ctx, spec, stage, mode, why, decision, sig, key, oid, trace, quote, target)
+                return
+            limit = min(limit, target)   # already at or below the target: buy now, no higher than it
         broker = self.live if mode == "live" else self.paper
         if mode == "live":
             self.client.enable_trading(True)
             self.rate.record(mk.slug, now_ms())
-        entry = Entry(mk.slug, sig.side or "UP", decision.contracts, decision.limit)
+        entry = Entry(mk.slug, sig.side or "UP", decision.contracts, limit)
         report = await broker.submit(entry, book, theta, mk.min_qty)
         if mode == "live":
             self.client.enable_trading(False)
@@ -821,6 +845,158 @@ class Engine:
                           trace_id=trace, data={"strategy": spec.id, "stage": stage, "edge": sig.edge,
                                                 "confidence": sig.confidence, "fee": str(report.fee)})
 
+    # ================================================================== patient entries
+    @staticmethod
+    def _side_ask(book: Book | None, side: str) -> Decimal | None:
+        if book is None:
+            return None
+        if side == "UP":
+            return book.best_ask
+        return (Decimal(1) - book.best_bid) if book.best_bid is not None else None
+
+    async def _place_resting(self, ctx: MarketCtx, spec: StrategySpec, stage: str, mode: str, why: str, decision: Any,
+                             sig: Signal, key: tuple[str, str], oid: str, trace: str, quote: Decimal,
+                             target: Decimal) -> None:
+        mk = ctx.market
+        cfg = self.runtime.entry
+        now = now_ms()
+        expires = min(now + cfg.max_wait_s * 1000, mk.window_end_ms - cfg.min_seconds_left * 1000)
+        if expires <= now:
+            self.positions.pop(key, None)
+            return
+        o = RestingOrder(oid, spec.id, stage, mode, mk.slug, sig.side or "UP", target, decision.contracts, now,
+                         expires, trace, why, sig.state.value, sig.confidence or 0.0, sig.edge or 0.0, quote)
+        o.extra = {"explanation": decision.explanation, "name": spec.name, "version": spec.version,
+                   "theta": str(mk.fee_coefficient or DEFAULT_TAKER_THETA)}
+        status = "OPEN"
+        detail = ""
+        if mode == "live":
+            entry = Entry(mk.slug, o.side, o.contracts, target, tif="TIME_IN_FORCE_GOOD_TILL_DATE", post_only=True,
+                          good_till_ms=expires)
+            self.client.enable_trading(True)
+            self.rate.record(mk.slug, now)
+            try:
+                rep = await self.live.place_resting(entry, mk.min_qty)
+            finally:
+                self.client.enable_trading(False)
+            status, detail, o.venue_order_id = rep.status, rep.detail, rep.venue_order_id
+        async with session_scope() as s:
+            s.add(m.Order(id=oid, mode=mode, slug=mk.slug, side=o.side,
+                          intent="ORDER_INTENT_BUY_LONG" if o.side == "UP" else "ORDER_INTENT_BUY_SHORT",
+                          limit_price=target if o.side == "UP" else Decimal(1) - target,   # YES terms, like IOC rows
+                          qty=o.contracts, filled_qty=Decimal(0), avg_price=None, fee=Decimal(0),
+                          tif="TIME_IN_FORCE_GOOD_TILL_DATE", status=status, venue_order_id=o.venue_order_id,
+                          strategy_id=spec.id, strategy_version=spec.version, config_hash=self.runtime.config_hash(),
+                          trace_id=trace, reason=f"{why}; resting at {target} (ask {quote}); {detail}"[:1000]))
+        if status != "OPEN":
+            self.positions.pop(key, None)
+            await events.emit("ORDER", "WARN", f"{mode.upper()} resting order rejected on {mk.slug}",
+                              reason=detail, trace_id=trace)
+            return
+        self.resting[key] = o
+        await events.emit("ORDER", "INFO",
+                          f"{mode.upper()} [{stage}] {spec.name}: waiting to buy {o.side} on {mk.slug} at ≤ {target:.2f} "
+                          f"(ask {quote:.2f}) until {datetime.fromtimestamp(expires / 1000, UTC):%H:%M:%S} UTC",
+                          actor="bot", reason=why, trace_id=trace,
+                          data={"strategy": spec.id, "limit": str(target), "ask": str(quote)})
+
+    async def _manage_resting(self, ctx: MarketCtx, cond: Conditions, at: int) -> None:
+        cfg = self.runtime.entry
+        sig = ctx.signal
+        mk = ctx.market
+        last = self.history.last(mk.asset)
+        fast = False
+        if last is not None:
+            series = {p.second: float(p.value) for p in self.history.series(mk.asset, last.second - 6)}
+            fast = fast_move(series, last.second, self.vols[mk.asset].sigma(float(last.value)))
+        for key, o in list(self.resting.items()):
+            if o.slug != ctx.slug:
+                continue
+            why = cancel_reason(o, now_ms=at, window_end_ms=mk.window_end_ms,
+                                state=sig.state.value if sig else None, side=sig.side if sig else None,
+                                risk=bool(cond.risk_reasons), halted=bool(cond.halt_reasons) or self.health.kill_switch,
+                                fast=fast, cfg=cfg)
+            if o.mode == "paper":
+                if why is not None:
+                    await self._end_resting(key, o, "CANCELED", why)
+                elif paper_fills(o, self._side_ask(ctx.book, o.side), cfg.paper_through_ticks):
+                    theta = Decimal(o.extra.get("theta", str(DEFAULT_TAKER_THETA)))
+                    # Maker fee at our tier is UNVERIFIED (market-mechanics): charge the taker bound.
+                    fee = order_fee_bound([(o.limit, o.contracts)], theta)
+                    await self._fill_resting(key, o, FillReport(o.contracts, o.limit, fee, [(o.limit, o.contracts)]))
+                continue
+            # live
+            if o.venue_order_id is None:
+                await self._end_resting(key, o, "CANCELED", "no venue order id")
+                continue
+            if why is not None:
+                await self.live.cancel(o.venue_order_id, o.slug)
+                rep = await self.live.poll(o.side, o.venue_order_id)
+                if rep.filled_qty > 0:
+                    await self._fill_resting(key, o, rep, ended=f"partly filled, then canceled: {why}")
+                else:
+                    await self._end_resting(key, o, "CANCELED", why)
+                continue
+            if at - o.last_poll_ms < 1000:
+                continue
+            o.last_poll_ms = at
+            rep = await self.live.poll(o.side, o.venue_order_id)
+            if rep.status == "OPEN" and rep.filled_qty < o.contracts:
+                continue
+            if rep.filled_qty > 0:
+                await self._fill_resting(key, o, rep)
+            elif rep.status != "UNKNOWN":
+                await self._end_resting(key, o, rep.status.replace("ORDER_STATE_", ""), "venue closed the order")
+
+    async def _end_resting(self, key: tuple[str, str], o: RestingOrder, status: str, why: str) -> None:
+        self.resting.pop(key, None)
+        pos = self.positions.get(key)
+        if pos is not None and pos.qty <= 0:
+            self.positions.pop(key, None)
+        async with session_scope() as s:
+            row = await s.get(m.Order, o.id)
+            if row is not None:
+                row.status = status
+                row.reason = f"{row.reason or ''}; {status.lower()}: {why}"[:1000]
+        await events.emit("ORDER", "INFO", f"{o.mode.upper()} resting {o.side} on {o.slug} at {o.limit:.2f}: {why}",
+                          actor="bot", reason=why, trace_id=o.trace_id, data={"strategy": o.strategy_id})
+
+    async def _fill_resting(self, key: tuple[str, str], o: RestingOrder, rep: FillReport, ended: str = "") -> None:
+        self.resting.pop(key, None)
+        qty = rep.filled_qty
+        avg = rep.avg_price or o.limit
+        cost = avg * qty + rep.fee
+        async with session_scope() as s:
+            row = await s.get(m.Order, o.id)
+            if row is not None:
+                row.status = "FILLED" if qty >= o.contracts else "PARTIAL"
+                row.filled_qty, row.avg_price, row.fee = qty, avg, rep.fee
+                if ended:
+                    row.reason = f"{row.reason or ''}; {ended}"[:1000]
+            for px, q in rep.fills or [(avg, qty)]:
+                s.add(m.Fill(order_id=o.id, mode=o.mode, price=px, qty=q,
+                             fee=(rep.fee * q / qty).quantize(Decimal("0.0001")) if qty else Decimal(0),
+                             liquidity="maker"))
+            s.add(m.BotTrade(id=o.id, mode=o.mode, slug=o.slug, asset=self.markets[o.slug].market.asset
+                             if o.slug in self.markets else "", horizon=self.markets[o.slug].market.horizon
+                             if o.slug in self.markets else "", side=o.side, qty=qty, avg_cost=avg, fees=rep.fee,
+                             slippage=(avg - o.quote_at_call) * qty, state_at_entry=o.state_at_call,
+                             confidence_at_entry=o.conf_at_call, edge_at_entry=o.edge_at_call,
+                             opened_at=datetime.now(UTC), strategy_id=o.strategy_id,
+                             strategy_version=int(o.extra.get("version", 1)), config_hash=self.runtime.config_hash(),
+                             trace_id=o.trace_id, hour_utc=datetime.now(UTC).hour))
+        pos = self.positions.get(key)
+        if pos is not None:
+            pos.qty, pos.cost, pos.avg_price, pos.fees = qty, cost, avg, rep.fee
+        saved = (o.quote_at_call - avg) * qty
+        await events.emit("TRADE", "INFO",
+                          f"{o.mode.upper()} [{o.stage}] {o.extra.get('name', o.strategy_id)}: bought {qty} {o.side} on "
+                          f"{o.slug} @ {avg:.2f} (${cost:.2f}) — waited for the price; "
+                          f"{'saved' if saved >= 0 else 'paid'} ${abs(saved):.2f} vs the ask at the call",
+                          actor="bot", reason=f"{o.why}. {o.extra.get('explanation', '')}", trace_id=o.trace_id,
+                          data={"strategy": o.strategy_id, "stage": o.stage, "limit": str(o.limit), "fee": str(rep.fee),
+                                "ask_at_call": str(o.quote_at_call)})
+
     async def _maybe_exit(self, ctx: MarketCtx, at: int) -> None:
         if self.runtime.exit_policy != "exit_if_better" or ctx.book is None or ctx.fv is None:
             return
@@ -843,8 +1019,14 @@ class Engine:
                 self.positions.pop(key, None)
 
     async def _close_positions(self, ctx: MarketCtx, outcome: str | None) -> None:
+        for key, o in list(self.resting.items()):
+            if o.slug == ctx.slug:
+                await self._end_resting(key, o, "EXPIRED", "window settled")
         for key, pos in list(self.positions.items()):
             if pos.slug != ctx.slug:
+                continue
+            if pos.qty <= 0:            # a slot reserved for an entry that never filled
+                self.positions.pop(key, None)
                 continue
             if outcome is None:
                 await self._close(pos, "RESOLVED", "VOID", Decimal(0), "market voided / no settlement")
@@ -1027,6 +1209,9 @@ class Engine:
             "positions": [{"id": p.id, "strategy": p.strategy_id, "stage": p.stage, "mode": p.mode, "slug": p.slug,
                            "side": p.side, "qty": str(p.qty), "cost": str(p.cost), "avg": str(p.avg_price),
                            "opened_ms": p.opened_ms} for p in self.positions.values() if p.qty > 0],
+            "resting": [{"id": o.id, "strategy": o.strategy_id, "mode": o.mode, "slug": o.slug, "side": o.side,
+                         "limit": str(o.limit), "ask_at_call": str(o.quote_at_call), "contracts": str(o.contracts),
+                         "placed_ms": o.placed_ms, "expires_ms": o.expires_ms} for o in self.resting.values()],
             "exposure": exposure, "settings_version": self.settings_version,
             "config_hash": self.runtime.config_hash(), "no_side_convention": self.live.no_side_convention,
         }

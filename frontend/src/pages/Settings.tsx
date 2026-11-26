@@ -129,6 +129,32 @@ export default function SettingsPage() {
             <Num s={s} set={set} path="thresholds.called_size_fraction" label="CALLED size vs LOCKED" min={0} max={1} step={0.05} />
           </div>
         </Card>
+        <Card title="Entry: buy now or wait for a better price">
+          <div className="space-y-3">
+            <div>
+              <label className="label" htmlFor="entry_mode">When a strategy wants in</label>
+              <select id="entry_mode" className="input" value={getPath(s, "entry.mode") ?? "take"} onChange={(e) => set("entry.mode", e.target.value)}>
+                <option value="take">Buy now at the ask (original)</option>
+                <option value="patient">Place a limit order and wait for the price to come down</option>
+              </select>
+              <p className="mt-0.5 text-[11px] text-muted">
+                Waiting buys cheaper when the price dips, but misses calls that run away, and those are often the winners. Check the latest entry study (docs/research) before switching, and paper-test it first.
+              </p>
+            </div>
+            {getPath(s, "entry.mode") === "patient" && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <Num s={s} set={set} path="entry.discount" label="Wait for (¢ below the ask)" min={0} max={0.2} step={0.01} help="0.03 = 3¢ below the ask when the call was made" />
+                <Num s={s} set={set} path="entry.price_cap" label="Never pay more than" min={0.05} max={0.99} step={0.01} help="Also buys at once if the price is already at or under this" />
+                <Num s={s} set={set} path="entry.max_wait_s" label="Give up after (s)" min={10} max={Number(H.resting_max_wait_s ?? 900)} step={10} help={`Hard limit ${H.resting_max_wait_s ?? 900} s`} />
+                <Num s={s} set={set} path="entry.min_seconds_left" label="Cancel when this many s are left" min={Number(H.resting_min_seconds_left ?? 10)} max={3600} step={5} />
+                <Num s={s} set={set} path="entry.paper_through_ticks" label="Paper fill: ask must go this many ¢ through" min={1} max={5} step={1} help="Stays pessimistic: others may be ahead of us in the queue" />
+              </div>
+            )}
+            <p className="text-[11px] text-muted">
+              Always cancelled when the call weakens or flips, on any risk condition, on a fast index move (&gt; 2σ in 5 s), or near the close. Live orders expire on their own and never buy at the ask (post-only).
+            </p>
+          </div>
+        </Card>
         <Card title="Markets and exits">
           <div className="space-y-3">
             <Checks s={s} set={set} path="windows" options={WINDOWS} label="Windows the bot trades" />

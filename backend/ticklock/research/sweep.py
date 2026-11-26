@@ -32,7 +32,7 @@ from typing import Any
 from ticklock.config_schema import Thresholds
 from ticklock.model.calibration import Calibrator
 from ticklock.research import backtest
-from ticklock.research.backtest import MarketData, SimTrade, Snapshot
+from ticklock.research.backtest import EntryPolicy, MarketData, MissedCall, SimTrade, Snapshot
 from ticklock.research.stats import wilson
 from ticklock.strategies import CANDIDATES, StrategySpec
 from ticklock.venue.fees import DEFAULT_TAKER_THETA
@@ -196,6 +196,101 @@ def sweep(markets: list[MarketData], base: Thresholds | None = None, workers: in
     return out
 
 
+# ── entry study: buy now vs. wait for a better price ───────────────────────
+def entry_policies() -> list[EntryPolicy]:
+    out = [EntryPolicy()]
+    for d in (Decimal("0.01"), Decimal("0.02"), Decimal("0.03"), Decimal("0.05"), Decimal("0.08")):
+        for w in (60, 180, 600):
+            out.append(EntryPolicy("patient", d, Decimal("0.99"), w))
+    for cap in (Decimal("0.75"), Decimal("0.80"), Decimal("0.85"), Decimal("0.90")):
+        out.append(EntryPolicy("patient", Decimal("0"), cap, 600))
+    return out
+
+
+def _run_policy(pol: EntryPolicy) -> tuple[EntryPolicy, dict[str, list[SimTrade]], list[MissedCall]]:
+    th = _W["base"]
+    per: dict[str, list[SimTrade]] = defaultdict(list)
+    missed: list[MissedCall] = []
+    specs = [s for s in CANDIDATES if s.id in TRADED]
+    for md in _W["markets"]:
+        for t in backtest.simulate_market(md, th, _W["cal"], specs, entry=pol, missed=missed):
+            t.lead_s = md.close_s - t.t  # type: ignore[attr-defined]
+            per[t.strategy].append(t)
+    return pol, dict(per), missed
+
+
+def _entry_summary(trades: list[SimTrade], missed: list[MissedCall]) -> dict[str, Any]:
+    s = summarize(trades)
+    calls = len(trades) + len(missed)
+    mw = sum(1 for m in missed if m.win)
+    reasons: dict[str, int] = defaultdict(int)
+    for m in missed:
+        reasons[m.reason] += 1
+    return {**s, "calls": calls, "fill_rate": len(trades) / calls if calls else None,
+            "missed": len(missed), "missed_would_have_won": mw,
+            "missed_win_rate": mw / len(missed) if missed else None, "missed_reasons": dict(reasons)}
+
+
+def entry_study(markets: list[MarketData], base: Thresholds | None = None, workers: int = 4,
+                policies: list[EntryPolicy] | None = None) -> dict[str, Any]:
+    """Per strategy: pick the entry policy with the best lower 95% bound on development data,
+    then score it and 'take' once each on the untouched holdout."""
+    base = base or Thresholds()
+    policies = policies or entry_policies()
+    folds, hold = backtest.purged_walk_forward(markets)
+    dev = [m for f in folds for m in f]
+    preds: list[tuple[float, int, str]] = []
+    for md in dev:
+        backtest.simulate_market(md, base, Calibrator.identity(), [], None, preds)
+    try:
+        knots = backtest.fit_isotonic(preds)
+    except ImportError:
+        knots = {}
+
+    def run_all(ms: list[MarketData], pols: list[EntryPolicy]) -> list[tuple[EntryPolicy, dict[str, list[SimTrade]], list[MissedCall]]]:
+        if workers <= 1:
+            _init(ms, knots, base)
+            return [_run_policy(p) for p in pols]
+        with ProcessPoolExecutor(workers, initializer=_init, initargs=(ms, knots, base)) as ex:
+            return list(ex.map(_run_policy, pols))
+
+    table: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    best: dict[str, EntryPolicy] = {}
+    best_key: dict[str, tuple[float, float]] = {}
+    for pol, per, missed in run_all(dev, policies):
+        for sid in TRADED:
+            row = _entry_summary(per.get(sid, []), [m for m in missed if m.strategy == sid])
+            table[sid].append({"policy": pol.label(), **row})
+            if row["n"] < MIN_TRADES:
+                continue
+            key = (row["return_ci95"][0], row["return_per_dollar"])
+            if sid not in best_key or key > best_key[sid]:
+                best[sid], best_key[sid] = pol, key
+    to_hold = sorted({EntryPolicy()} | set(best.values()), key=lambda p: p.label())
+    held = {pol: (per, missed) for pol, per, missed in run_all(hold, to_hold)} if hold else {}
+    out: dict[str, Any] = {
+        "kind": "backtest", "study": "entry", "fidelity": sorted({m.fidelity for m in markets}),
+        "generated": datetime.now(UTC).isoformat(timespec="seconds"), "n_markets": len(markets),
+        "n_dev": len(dev), "n_holdout": len(hold), "policies_tried": len(policies), "min_trades": MIN_TRADES,
+        "thresholds": {"called": base.called, "min_edge": str(base.min_edge), "max_spread": str(base.max_spread)},
+        "span": [datetime.fromtimestamp(min(m.open_s for m in markets), UTC).isoformat() if markets else None,
+                 datetime.fromtimestamp(max(m.close_s for m in markets), UTC).isoformat() if markets else None],
+        "strategies": {}, "dev_table": table,
+    }
+    for sid in TRADED:
+        def h(pol: EntryPolicy, sid: str = sid) -> dict[str, Any]:
+            per, missed = held.get(pol, ({}, []))
+            return _entry_summary(per.get(sid, []), [m for m in missed if m.strategy == sid])
+        entry: dict[str, Any] = {"take_holdout": h(EntryPolicy())}
+        if sid in best:
+            bh = h(best[sid])
+            entry.update({"best_policy": best[sid].label(), "best_holdout": bh,
+                          "beats_take_on_holdout": bh["n"] >= MIN_TRADES and
+                          bh["return_ci95"][0] > entry["take_holdout"]["return_per_dollar"]})
+        out["strategies"][sid] = entry
+    return out
+
+
 # ── loading straight from the public API ────────────────────────────────────
 async def load_from_api(days: int, horizons: tuple[str, ...] = ("5m", "15m", "1h"),
                         assets: tuple[str, ...] = ("btc", "eth", "sol", "xrp"),
@@ -267,6 +362,22 @@ async def load_from_api(days: int, horizons: tuple[str, ...] = ("5m", "15m", "1h
         await client.close()
 
 
+def save_cache(path: str, markets: list[MarketData]) -> None:
+    import pickle
+    with open(path, "wb") as f:
+        pickle.dump(markets, f)
+
+
+def load_cache(path: str) -> list[MarketData] | None:
+    """Our own cache file only (written by save_cache): pickle must never read untrusted files."""
+    import os
+    import pickle
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as f:
+        return list(pickle.load(f))  # noqa: S301 - local cache we wrote
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--days", type=int, default=5)
@@ -274,9 +385,26 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--max-markets", type=int, default=4000)
     ap.add_argument("--out", default="sweep.json")
+    ap.add_argument("--cache", default="", help="pickle file: load markets from it if present, else save them to it")
+    ap.add_argument("--fetch-only", action="store_true")
+    ap.add_argument("--entry-study", action="store_true", help="compare buying now with resting limit entries")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    markets = asyncio.run(load_from_api(a.days, tuple(a.horizons.split(",")), max_markets=a.max_markets))
+    markets = load_cache(a.cache) if a.cache else None
+    if markets is None:
+        markets = asyncio.run(load_from_api(a.days, tuple(a.horizons.split(",")), max_markets=a.max_markets))
+        if a.cache:
+            save_cache(a.cache, markets)
+    if a.fetch_only:
+        print(f"cached {len(markets)} markets")
+        return
+    if a.entry_study:
+        res = entry_study(markets, workers=a.workers)
+        with open(a.out, "w") as f:
+            json.dump(res, f, indent=1, default=str)
+        for sid, v in res["strategies"].items():
+            print(sid, json.dumps({k: v[k] for k in v if k != "dev_table"}, default=str)[:900])
+        return
     res = sweep(markets, workers=a.workers)
     with open(a.out, "w") as f:
         json.dump(res, f, indent=1, default=str)

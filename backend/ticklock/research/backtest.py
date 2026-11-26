@@ -76,6 +76,60 @@ class SimTrade:
     fidelity: str
 
 
+@dataclass(frozen=True)
+class EntryPolicy:
+    """How an entry is placed after a call.
+
+    take    — buy now at the ask (IOC), the original behaviour.
+    patient — rest a limit buy at min(ask at the call − discount, price_cap) and wait up to
+              max_wait_s for the market to come down to it. Cancelled if the call drops below
+              CALLED or flips, a risk condition appears, or fewer than min_seconds_left remain.
+    A resting buy fills only when the ask trades *through* the limit by `through_ticks`
+    (queue-position haircut) and fills at the limit price, never better.
+    """
+    mode: str = "take"
+    discount: Decimal = Decimal("0")
+    price_cap: Decimal = Decimal("0.99")
+    max_wait_s: int = 180
+    min_seconds_left: int = 30
+    through_ticks: int = 1
+
+    def label(self) -> str:
+        if self.mode == "take":
+            return "take"
+        return (f"patient d={self.discount} cap={self.price_cap} wait={self.max_wait_s}s "
+                f"min_left={self.min_seconds_left}s")
+
+
+TAKE = EntryPolicy()
+
+
+@dataclass
+class Pending:
+    spec_id: str
+    t0: int
+    side: str
+    state: str
+    p_entry: float
+    limit: Decimal
+    usd: Decimal
+
+
+@dataclass
+class MissedCall:
+    strategy: str
+    slug: str
+    side: str
+    win: bool              # would the call have won?
+    reason: str            # timeout | downgraded | flipped | risk | too_late | window_end
+
+
+def _side_ask(snap: Snapshot, side: str) -> Decimal | None:
+    if side == "UP":
+        return snap.yes_ask
+    return (1 - snap.yes_bid) if snap.yes_bid is not None else None
+
+
 def sigma_from_hist(a_hist: dict[int, float], t: int, fidelity: str) -> float | None:
     """Per-second σ of the raw index from A history before t."""
     if fidelity == "recorded":
@@ -145,9 +199,11 @@ def _fill(md: MarketData, side: str, i: int, contracts_usd: Decimal) -> tuple[De
 
 def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list[StrategySpec],
                     siblings: dict[tuple[str, int], dict[int, tuple[float, float]]] | None = None,
-                    sample_preds: list[tuple[float, int, str]] | None = None) -> list[SimTrade]:
+                    sample_preds: list[tuple[float, int, str]] | None = None,
+                    entry: EntryPolicy = TAKE, missed: list[MissedCall] | None = None) -> list[SimTrade]:
     """Run every strategy over one settled market; return its simulated trades."""
     trades: list[SimTrade] = []
+    pending: dict[str, Pending] = {}
     call = MarketCall(md.slug)
     taken: set[str] = set()
     outcome_up = 1 if md.outcome == "UP" else 0
@@ -175,6 +231,32 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
         sig = evaluate(call, now_ms=snap.t * 1000, fv=fv, p_cal_up=p_cal, book=book, theta=md.theta,
                        cond=cond, th=th)
         apply(call, sig, snap.t * 1000)
+        for sid, po in list(pending.items()):
+            why = None
+            if sig.side != po.side and sig.side is not None and sig.state in (State.CALLED, State.LOCKED):
+                why = "flipped"
+            elif sig.state not in (State.CALLED, State.LOCKED) or sig.side != po.side:
+                why = "downgraded"
+            elif cond.risk_reasons:
+                why = "risk"
+            elif snap.t - po.t0 > entry.max_wait_s:
+                why = "timeout"
+            elif md.close_s - snap.t < entry.min_seconds_left:
+                why = "too_late"
+            if why is None:
+                ask = _side_ask(snap, po.side)
+                if ask is not None and ask <= po.limit - entry.through_ticks * TICK:
+                    qty = (po.usd / (po.limit + exact_fee(Decimal(1), po.limit, md.theta))).quantize(Decimal("0.01"))
+                    fee = round_fee(exact_fee(qty, po.limit, md.theta))
+                    win = po.side == md.outcome
+                    pnl = (qty if win else Decimal(0)) - po.limit * qty - fee
+                    trades.append(SimTrade(sid, md.slug, md.asset, md.horizon, snap.t, po.side, po.state, po.p_entry,
+                                           po.limit, qty, fee, Decimal(0), pnl, win, md.fidelity))
+                    del pending[sid]
+                continue
+            if missed is not None:
+                missed.append(MissedCall(sid, md.slug, po.side, po.side == md.outcome, why))
+            del pending[sid]
         if sig.state not in (State.CALLED, State.LOCKED) or sig.side is None:
             continue
         gap = None
@@ -193,6 +275,17 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
             intent = decide(spec, ectx, th.called_size_fraction)
             if intent is None:
                 continue
+            if entry.mode == "patient":
+                quote = _side_ask(snap, sig.side)
+                if quote is None:
+                    continue
+                limit = min(quote - entry.discount, entry.price_cap).quantize(TICK)
+                if limit < TICK or md.close_s - snap.t < entry.min_seconds_left:
+                    continue
+                pending[spec.id] = Pending(spec.id, snap.t, sig.side, sig.state.value, sig.confidence or 0.0, limit,
+                                           STAKE * Decimal(str(intent.size_scale)))
+                taken.add(spec.id)      # one order per strategy per market, filled or not
+                continue
             filled = _fill(md, sig.side, i, STAKE * Decimal(str(intent.size_scale)))
             if filled is None:
                 continue
@@ -202,6 +295,8 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
             trades.append(SimTrade(spec.id, md.slug, md.asset, md.horizon, snap.t, sig.side, sig.state.value,
                                    sig.confidence or 0.0, avg, qty, fee, slip, pnl, win, md.fidelity))
             taken.add(spec.id)
+    if missed is not None:
+        missed.extend(MissedCall(sid, md.slug, po.side, po.side == md.outcome, "window_end") for sid, po in pending.items())
     return trades
 
 

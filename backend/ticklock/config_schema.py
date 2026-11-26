@@ -70,6 +70,30 @@ class Limits(BaseModel):
     total: Decimal = Field(hard_rules.MAX_EXPOSURE_TOTAL, gt=0, le=hard_rules.MAX_EXPOSURE_TOTAL)
 
 
+class EntryCfg(BaseModel):
+    """How the bot buys once a strategy wants in.
+
+    take    — buy now at the ask with an immediate-or-cancel limit (original behaviour).
+    patient — rest a limit buy at min(ask at the call − discount, price_cap, the edge-gated max
+              price) and wait for the market to come to it; cancelled on a weaker or flipped call,
+              a risk condition, a fast index move, timeout, or near the window's close.
+    """
+    mode: Literal["take", "patient"] = "take"
+    discount: Decimal = Field(Decimal("0.03"), ge=Decimal("0"), le=Decimal("0.20"))
+    price_cap: Decimal = Field(Decimal("0.99"), ge=Decimal("0.05"), le=Decimal("0.99"))
+    max_wait_s: int = Field(180, ge=10, le=hard_rules.RESTING_MAX_WAIT_S)
+    min_seconds_left: int = Field(30, ge=hard_rules.RESTING_MIN_SECONDS_LEFT, le=3600)
+    paper_through_ticks: int = Field(1, ge=hard_rules.RESTING_MIN_THROUGH_TICKS, le=5)
+
+    @model_validator(mode="after")
+    def _grid(self) -> EntryCfg:
+        for name in ("discount", "price_cap"):
+            v = getattr(self, name)
+            if v != v.quantize(Decimal("0.01")):
+                raise ValueError(f"{name} must be in whole cents")
+        return self
+
+
 class MacroEvent(BaseModel):
     name: str
     at_utc: str                      # ISO time, e.g. "2026-12-09T19:00:00Z"
@@ -85,6 +109,7 @@ class RuntimeSettings(BaseModel):
     sizing: Sizing = Field(default_factory=Sizing)
     limits: Limits = Field(default_factory=Limits)
     auto_promote: bool = False
+    entry: EntryCfg = Field(default_factory=EntryCfg)
     exit_policy: Literal["hold", "exit_if_better"] = "exit_if_better"
     exit_margin: Decimal = Field(Decimal("0.02"), ge=Decimal("0.005"), le=Decimal("0.2"))
     settlement_convention: Literal["[T-60,T)", "(T-60,T]"] = "[T-60,T)"
