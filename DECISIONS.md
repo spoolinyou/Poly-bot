@@ -615,3 +615,20 @@ mean 15% and an opposing one 30% while the card still says 4/7 agree").
   ~44%, really reached 50¢ 40%; at 50%, 86% → ~28% vs 25%; at 75%, 93% → ~14% vs 11%.
 - Alternatives: a fitted flip model from the signal history (later, once the flip check shows the
   estimate is off); adding hour-of-day as an algo (UNPROVEN until weeks of data).
+
+## D42 — Today's tally of signal calls (2026-11-26, owner's request)
+
+Owner: a daily tally of how many signal calls were right, resetting at 12 am, shown as X/Y and %;
+graded from the first called signal; a call that flips is not a win even if it changed to the winner.
+
+- **Chosen:** `GET /api/calls/today` counts settled windows whose window ended since 12:00 am in the
+  viewer's own time zone (the browser sends it; default America/Indiana/Indianapolis). A window
+  counts when it had a CALLED signal (a LOCKED call counts if it came first); it is right only if that
+  first side won and the call never flipped (any FLIPPED state, a reversal, or a final side different
+  from the first). LEAN-only and void windows are not counted. Live records only.
+- Shown at the top of the Live page and the Calls page: X/Y, the % in a pill (green ≥ 75%, amber ≥ 60%,
+  red below; neutral under 10 calls), the 95% range, per-window chips, a right/wrong/flipped bar, one
+  mark per call (✓ / ✕ / ↺, oldest first, details on hover) and how many calls are still open. The
+  Signal changes feed marks each result the same way (✓ right, ✕ wrong, ↺ flipped) with a coloured edge.
+- **Differs from D36** on purpose: D36 (the Calls page statistics) grades a flip that flips back on its
+  side; this tally counts any flip as wrong, as asked. The two numbers can differ on such windows.
