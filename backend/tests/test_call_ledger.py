@@ -137,6 +137,7 @@ async def test_engine_ticks_feed_the_ledger_and_grading_writes_the_record(monkey
         fed.append(item)
     monkeypatch.setattr(eng, "_feed_signal", feed)
     ctx.ledger.flips = 1                                  # it flipped once on the way (and came back)
+    eng.runtime = eng.runtime.model_copy(update={"windows": [mk.horizon]})   # a window the bot calls
     await eng._grade(ctx, "UP")
     rec = next(o for o in added if isinstance(o, m.CallRecord))
     assert rec.source == "live" and rec.result == "WIN" and rec.final_side == "UP"
