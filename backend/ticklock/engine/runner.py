@@ -138,6 +138,7 @@ class MarketCtx:
     announced: tuple[State, str | None] | None = None   # last call seen by _log_signal
     flicker: int = 0                  # top-of-book levels that appeared and vanished fast in the last minute
     stable_depth: float | None = None  # contracts near the touch once spoof-like size is ignored
+    gauge_call: dict[str, Any] | None = None     # the first CALLED/LOCKED of this window (for the gauges)
 
     @property
     def slug(self) -> str:
@@ -521,6 +522,7 @@ class Engine:
                 if ctx is None:
                     ctx = MarketCtx(mk, spec, MarketCall(mk.slug))
                     self.markets[mk.slug] = ctx
+                    ctx.gauge_call = await self._recover_gauge_call(mk.slug)
                     if spec.status is not RuleStatus.RECOGNIZED:
                         await events.emit("SYSTEM", "WARN", f"Rules text not recognized for {mk.slug}: NO-TRADE",
                                           reason=spec.reason, trace_id=trace_for(mk.slug),
@@ -976,11 +978,36 @@ class Engine:
                                    ctx.book, theta)
             if changed:
                 await self._log_signal(ctx, sig, prev, prev_call)
+            if ctx.gauge_call is None and sig.state in (State.CALLED, State.LOCKED) and sig.side:
+                ctx.gauge_call = {"ts": at, "state": sig.state.value, "side": sig.side,
+                                  "confidence": sig.confidence, "z": fv.z if fv else None}
             if any(k[1] == ctx.slug for k in self.resting):
                 await self._manage_resting(ctx, cond, at)
             if mk.horizon in self.runtime.windows:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
+
+    async def _recover_gauge_call(self, slug: str) -> dict[str, Any] | None:
+        """The gauge's first call after a restart, in its own session: a failed read must neither stop
+        discovery nor abort the discovery transaction."""
+        try:
+            async with session_scope() as s:
+                return await self._gauge_call_from_db(s, slug)
+        except Exception as exc:
+            log.debug("first call for %s not recovered: %s", slug, exc)
+            return None
+
+    @staticmethod
+    async def _gauge_call_from_db(s: Any, slug: str) -> dict[str, Any] | None:
+        """After a restart, recover the window's first call from the signal log."""
+        row = (await s.execute(select(m.SignalEvent).where(
+            m.SignalEvent.slug == slug, m.SignalEvent.state.in_(["CALLED", "LOCKED"]))
+            .order_by(m.SignalEvent.ts).limit(1))).scalar_one_or_none()
+        if row is None:
+            return None
+        return {"ts": int(row.ts.timestamp() * 1000), "state": row.state, "side": row.side,
+                "confidence": float(row.confidence) if row.confidence is not None else None,
+                "z": (row.inputs or {}).get("z")}
 
     async def _log_signal(self, ctx: MarketCtx, sig: Signal, prev: State, prev_call: State | None = None) -> None:
         async with session_scope() as s:
@@ -1582,6 +1609,7 @@ class Engine:
             "ensemble": ctx.ensemble if ctx.ensemble and at - ctx.ensemble["at"] <= 3 * ENSEMBLE_EVERY_S * 1000
             and mk.window_start_ms <= at < mk.window_end_ms else None,
             "ensemble_status": self.ensemble_status,
+            "gauge_call": ctx.gauge_call,
         }
 
     async def _feed_signal(self, item: dict[str, Any]) -> None:

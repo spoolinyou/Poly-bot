@@ -77,6 +77,21 @@ class SimTrade:
     fidelity: str
 
 
+def sigma_from_hist(a_hist: dict[int, float], t: int, fidelity: str) -> float | None:
+    """Per-second σ of the raw index from A history before t."""
+    if fidelity == "recorded":
+        secs = [s for s in range(t - 1800, t + 1) if s in a_hist]
+        diffs = [a_hist[s] - a_hist[s - 1] for s in secs if s - 1 in a_hist]
+        if len(diffs) < 120:
+            return None
+        return math.sqrt(60.0 * sum(d * d for d in diffs) / len(diffs))
+    mins = sorted(s for s in a_hist if t - 7200 <= s <= t)
+    diffs = [a_hist[b] - a_hist[a] for a, b in itertools.pairwise(mins) if b - a == 60]
+    if len(diffs) < 20:
+        return None
+    return math.sqrt(sum(d * d for d in diffs) / len(diffs) / 40.0)   # Var(ΔA over 60 s) = 40σ²
+
+
 @dataclass(frozen=True)
 class EntryPolicy:
     """How an entry is placed after a call.
@@ -129,21 +144,6 @@ def _side_ask(snap: Snapshot, side: str) -> Decimal | None:
     if side == "UP":
         return snap.yes_ask
     return (1 - snap.yes_bid) if snap.yes_bid is not None else None
-
-
-def sigma_from_hist(a_hist: dict[int, float], t: int, fidelity: str) -> float | None:
-    """Per-second σ of the raw index from A history before t."""
-    if fidelity == "recorded":
-        secs = [s for s in range(t - 1800, t + 1) if s in a_hist]
-        diffs = [a_hist[s] - a_hist[s - 1] for s in secs if s - 1 in a_hist]
-        if len(diffs) < 120:
-            return None
-        return math.sqrt(60.0 * sum(d * d for d in diffs) / len(diffs))
-    mins = sorted(s for s in a_hist if t - 7200 <= s <= t)
-    diffs = [a_hist[b] - a_hist[a] for a, b in itertools.pairwise(mins) if b - a == 60]
-    if len(diffs) < 20:
-        return None
-    return math.sqrt(sum(d * d for d in diffs) / len(diffs) / 40.0)   # Var(ΔA over 60 s) = 40σ²
 
 
 def _book_for(snap: Snapshot) -> Book:
@@ -204,13 +204,12 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
                     ledger_out: list[dict[str, Any]] | None = None,
                     entry: EntryPolicy = TAKE, missed: list[MissedCall] | None = None) -> list[SimTrade]:
     """Run every strategy over one settled market; return its simulated trades. With ledger_out,
-    also append the market's call-ledger row (same call types as the live ledger). With a patient
-    entry policy, unfilled orders are appended to `missed`."""
+    also append the market's call-ledger row (same call types as the live ledger)."""
     trades: list[SimTrade] = []
-    pending: dict[str, Pending] = {}
     call = MarketCall(md.slug)
     ledger = CallLedger() if ledger_out is not None else None
     taken: set[str] = set()
+    pending: dict[str, Pending] = {}
     outcome_up = 1 if md.outcome == "UP" else 0
     for i, snap in enumerate(md.snapshots):
         if snap.t < md.open_s or snap.t >= md.close_s - 1:

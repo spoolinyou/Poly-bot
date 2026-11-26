@@ -114,13 +114,12 @@ export function LockTrack({ progress, callAt, state, conf, sigma, th = DEFAULT_T
   );
 }
 
-/** Where on the lock track the window's first call sat, from the Engine's call ledger (D28).
- *  The ledger keeps confidence, not σ distance, so the tick is placed by confidence alone. */
-export function firstCallProgress(r: Pick<GridRow, "first_call">, th: GaugeThresholds): number | null {
-  const fc = r.first_call;
-  if (!fc || fc.conf == null || fc.type === "lean") return null;
-  if (fc.type === "locked") return 1;
-  return Math.min(lockProgress(fc.conf, th.locked_sigma, "CALLED", th), 1);
+/** Where on the lock track the window's first CALL sat, from the Engine's record (survives reloads). */
+export function firstCallProgress(r: Pick<GridRow, "gauge_call">, th: GaugeThresholds): number | null {
+  const fc = r.gauge_call;
+  if (!fc) return null;
+  const sigma = fc.z == null ? null : fc.side === "DOWN" ? -fc.z : fc.z;
+  return Math.min(lockProgress(fc.confidence, sigma, fc.state === "LOCKED" ? "LOCKED" : "CALLED", th), 1);
 }
 
 /** Fallback when the Engine hasn't sent a first call: what this browser saw first. */

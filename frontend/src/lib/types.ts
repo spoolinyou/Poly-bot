@@ -44,6 +44,8 @@ export type GridRow = {
   ensemble?: EnsembleVote | null;
   ensemble_status?: string;
   flip?: FlipWatch | null;
+  /** The window's first CALLED/LOCKED as the Engine saw it, for the lock-track gauge (D44). */
+  gauge_call?: { ts: number; state: string; side: "UP" | "DOWN" | null; confidence: number | null; z: number | null } | null;
 };
 
 export type AlgoVote = { name: string; label: string; p_up: number; inputs: number; of: number; votes?: boolean;
@@ -69,6 +71,7 @@ export type FlipWatch = {
 
 /** One read of the call ledger: side, confidence, and when in the window (0–1). */
 export type CallRead = { type: string; side: "UP" | "DOWN" | null; conf: number | null; frac: number | null; price: number | null };
+
 
 export type GaugeThresholds = { lean: number; called: number; locked_confidence: number; locked_sigma: number };
 

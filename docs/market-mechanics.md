@@ -153,3 +153,13 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 - ✅ **Taker fee (API):** all API taker trades use Θ = 0.0695 (the app/web tiers 0.11 → 0.0695 don't
   apply to API orders). A 70% API taker *rebate* runs 2026-11-21 → 2026-12-31; the Engine and
   backtests ignore it (conservative) and keep charging the full fee.
+
+## Taker fee for API orders (checked 2026-11-26, docs.polymarket.us/fees, effective 2026-11-25 21:45 ET)
+- "A flat taker fee coefficient of 0.0695 applies to all API taker trades, with no minimum volume
+  requirement." App/web tiers by trailing-30-day taker volume: 0.11 / 0.10 / 0.09 / 0.0695.
+- 70% of API taker fees on straight trades rebated, 2026-11-21 → 2026-12-31 (may be extended).
+- Standard maker fills: no fee; maker rebate Tier 1 (< $10M) 0%.
+- TickLock reads each market's `feeCoefficient` at runtime; research prices at 0.095 (overstates cost
+  for API orders by ~0.6¢ at 50¢, never understates). ✅ docs; the live market list's coefficient after
+  this change is to be re-read by the next health check.
+

@@ -114,7 +114,7 @@ export default function BotPage() {
 
       {snap?.resting && snap.resting.length > 0 && (
         <Card title="Waiting to buy (limit orders resting)">
-          <div className="overflow-x-auto"><table className="w-full min-w-[640px]">
+          <div className="overflow-x-auto"><table className="rt w-full min-w-[640px]">
             <thead><tr>{["Market", "Mode", "Strategy", "Side", "Limit", "Ask at call", "Contracts", "Expires"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
             <tbody>{snap.resting.map((o) => (
               <tr key={o.id} className="border-t border-line">
@@ -130,7 +130,7 @@ export default function BotPage() {
 
       <Card title="Open positions">
         {!snap || snap.positions.length === 0 ? <Empty>No open positions.</Empty> : (
-          <div className="overflow-x-auto"><table className="w-full min-w-[640px]">
+          <div className="overflow-x-auto"><table className="rt w-full min-w-[640px]">
             <thead><tr>{["Market", "Mode", "Strategy", "Side", "Contracts", "Avg", "Cost", "Opened"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
             <tbody>{snap.positions.map((p) => (
               <tr key={p.id} className="border-t border-line">
@@ -149,7 +149,7 @@ export default function BotPage() {
       </>}>
         {tab === "trades" ? (
           !trades.data ? <Spinner /> : trades.data.trades.length === 0 ? <Empty>No {mode} trades yet.</Empty> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[760px]">
+            <div className="overflow-x-auto"><table className="rt w-full min-w-[760px]">
               <thead><tr>{["Opened", "Market", "Strategy", "Entry state", "Side", "Contracts", "Avg cost", "Fees", "Exit", "Result", "P&L"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
               <tbody>{trades.data.trades.map((t) => (
                 <tr key={t.id} className="border-t border-line">
@@ -165,7 +165,7 @@ export default function BotPage() {
           )
         ) : (
           !orders.data ? <Spinner /> : orders.data.orders.length === 0 ? <Empty>No {mode} orders yet.</Empty> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[760px]">
+            <div className="overflow-x-auto"><table className="rt w-full min-w-[760px]">
               <thead><tr>{["Created", "Market", "Strategy", "Intent", "Side", "Limit (Up terms)", "Qty", "Filled", "Status"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
               <tbody>{orders.data.orders.map((o) => (
                 <tr key={o.id} className="border-t border-line" title={o.reason}>

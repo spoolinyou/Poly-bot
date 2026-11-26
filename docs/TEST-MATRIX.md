@@ -196,3 +196,12 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | The feed's result carries the flip | `tests/test_call_ledger.py` (grading test) | Unit |
 | X/Y, %, colours, one mark per call, still-open count; feed marks | `frontend/tests/tally.test.tsx` | Unit |
 
+## Mobile, charts, board graphs (D47)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| A live card keeps the same height in every state (no jitter) | Chromium at 390 px, 8 states, all 578 px (manual check, D47) | Manual |
+| Wide tables stack on phones: headers copied onto cells, following column spans | `frontend/tests/stackTables.test.ts`; Chromium at 390 px: 0 px sideways scroll | Unit + manual |
+| Board graphs: known types only, at most 4, add / retype / remove; a line with its last value | `frontend/tests/tilegraphs.test.tsx`; `tests/api/test_api.py::test_board_layout_is_per_account_and_validated` | Unit + API |
+| The merged branch's settings all have help; its migration sits after 0007 (one head) | `tests/test_settings_help.py`; alembic heads = 0008 | Unit |
+

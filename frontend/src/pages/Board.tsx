@@ -8,9 +8,11 @@ import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
 import { HORIZON_LABEL, type GaugeThresholds, type Grid, type GridRow } from "../lib/types";
+import { distance } from "./Grid";
+import { GRAPH_KINDS, MAX_GRAPHS, TileGraph, type GraphKind } from "../components/TileGraphs";
 
 /* ── layout model (pure, tested) ──────────────────────────────────────────── */
-export type Tile = { id: string; asset: string; horizon: string; w: number; h: number };
+export type Tile = { id: string; asset: string; horizon: string; w: number; h: number; graphs?: GraphKind[] };
 export type BoardLayout = { cols: number; rows: number; tiles: Tile[] };
 export type Density = "full" | "compact" | "mini";
 
@@ -43,7 +45,8 @@ export function normalize(l: BoardLayout): BoardLayout {
   return {
     cols, rows,
     tiles: (l.tiles ?? []).filter((t) => t && typeof t.asset === "string" && typeof t.horizon === "string").slice(0, 48)
-      .map((t) => ({ id: t.id || newId(), asset: t.asset, horizon: t.horizon, w: clamp(t.w || 1, 1, cols), h: clamp(t.h || 1, 1, rows) })),
+      .map((t) => ({ id: t.id || newId(), asset: t.asset, horizon: t.horizon, w: clamp(t.w || 1, 1, cols), h: clamp(t.h || 1, 1, rows),
+                     graphs: (Array.isArray(t.graphs) ? t.graphs : []).filter((g): g is GraphKind => g in GRAPH_KINDS).slice(0, MAX_GRAPHS) })),
   };
 }
 
@@ -145,7 +148,8 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
   const left = Math.max(0, r.seconds_left - (ts ? (now - ts) / 1000 : 0));
   const pre = now < r.window_start_ms;
   const when = pre ? `opens ${countdown((r.window_start_ms - now) / 1000)}` : `${countdown(left)} left`;
-  const dist = r.index_value != null && r.price_to_beat != null ? Number(r.index_value) - Number(r.price_to_beat) : null;
+  const d = distance(r);                 // live price first; the 60 s average (what settles) beside it (D40)
+  const dist = d.live ?? d.avg;
   const conf = sideConfidence(r);
 
   if (density === "mini") {
@@ -177,7 +181,7 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
       </div>
       <MarketGauges r={r} th={th} size={compact ? 92 : 132} compact={compact} />
       <dl className={clsx("num grid grid-cols-2 gap-x-3 gap-y-0.5", compact ? "text-[11px]" : "text-xs")}>
-        <dt className="text-muted">Distance</dt>
+        <dt className="text-muted" title="Live price minus the price to beat (the 60 s average that settles trails it in a move)">Distance (live)</dt>
         <dd className={clsx("text-right", dist != null && (dist >= 0 ? "text-up" : "text-down"))}>
           {dist == null ? "—" : `${dist >= 0 ? "+" : "−"}${num(Math.abs(dist))}`}{r.z != null && <span className="text-muted"> ({r.z.toFixed(1)}σ)</span>}
         </dd>
@@ -185,7 +189,8 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
         <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>
         {!compact && <>
           <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
-          <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>
+          <dt className="text-muted">Price now (live)</dt><dd className="text-right">{d.live != null ? num(r.live_value) : "—"}</dd>
+          <dt className="text-muted">60 s avg (settles)</dt><dd className="text-right">{num(r.index_value)}</dd>
           <dt className="text-muted">Bid / ask</dt><dd className="text-right">{r.bid ?? "—"} / {r.ask ?? "—"}</dd>
         </>}
       </dl>
@@ -223,11 +228,34 @@ function TileEditor({ t, layout, index, assets, horizons, update, move, remove }
         <Stepper label="Width" value={t.w} min={1} max={layout.cols} onChange={(w) => update({ w })} />
         <Stepper label="Height" value={t.h} min={1} max={layout.rows} onChange={(h) => update({ h })} />
       </div>
+      <GraphsEditor graphs={t.graphs ?? []} onChange={(graphs) => update({ graphs })} />
       <div className="flex items-center gap-1">
         <button type="button" className="btn-ghost px-2 py-0.5" aria-label="Move earlier" disabled={index === 0} onClick={() => move(-1)}>←</button>
         <button type="button" className="btn-ghost px-2 py-0.5" aria-label="Move later" disabled={index === layout.tiles.length - 1} onClick={() => move(1)}>→</button>
         <button type="button" className="btn-danger ml-auto px-2 py-0.5" onClick={remove}>Remove</button>
       </div>
+    </div>
+  );
+}
+
+/** The graphs on one tile: how many (up to 4) and which type each is. */
+export function GraphsEditor({ graphs, onChange }: { graphs: GraphKind[]; onChange: (g: GraphKind[]) => void }) {
+  const kinds = Object.keys(GRAPH_KINDS) as GraphKind[];
+  return (
+    <div className="space-y-1" aria-label="Graphs on this tile">
+      <div className="text-muted">Graphs ({graphs.length}/{MAX_GRAPHS})</div>
+      {graphs.map((g, i) => (
+        <div key={i} className="flex gap-1">
+          <select aria-label={`Graph ${i + 1} type`} className="input py-1 text-xs" value={g}
+                  onChange={(e) => onChange(graphs.map((x, j) => (j === i ? (e.target.value as GraphKind) : x)))}>
+            {kinds.map((k) => <option key={k} value={k}>{GRAPH_KINDS[k]}</option>)}
+          </select>
+          <button type="button" className="btn-ghost px-2 py-0.5" aria-label={`Remove graph ${i + 1}`} onClick={() => onChange(graphs.filter((_, j) => j !== i))}>✕</button>
+        </div>
+      ))}
+      {graphs.length < MAX_GRAPHS && (
+        <button type="button" className="btn-ghost px-2 py-0.5" onClick={() => onChange([...graphs, kinds.find((k) => !graphs.includes(k)) ?? "price"])}>+ Add graph</button>
+      )}
     </div>
   );
 }
@@ -303,7 +331,12 @@ export default function BoardPage() {
                 {r && !r.traded && density !== "mini" && <span className="text-[10px] text-muted">watch only</span>}
               </div>
             );
-            const body = r ? <TileBody r={r} density={density} now={now} ts={grid.ts} th={th} />
+            const graphs = r && (t.graphs ?? []).length > 0 && (
+              <div className={clsx("mt-2 grid gap-2 border-t border-line pt-2", (t.graphs ?? []).length > 1 && t.w > 1 && "sm:grid-cols-2")}>
+                {(t.graphs ?? []).map((g, k) => <TileGraph key={k} r={r} kind={g} height={density === "mini" ? 44 : 64} />)}
+              </div>
+            );
+            const body = r ? <><TileBody r={r} density={density} now={now} ts={grid.ts} th={th} />{graphs}</>
               : <p className="text-xs text-muted">No open {t.asset.toUpperCase()} {HORIZON_LABEL[t.horizon] ?? t.horizon} window right now — the next one appears here automatically.</p>;
             const style = { gridColumn: `span ${t.w}`, gridRow: `span ${t.h}` };
             const cls = clsx("card overflow-hidden", density === "mini" && "p-2.5", r?.state === "LOCKED" && "border-lock/60", r?.state === "HALTED" && "border-down/50");
