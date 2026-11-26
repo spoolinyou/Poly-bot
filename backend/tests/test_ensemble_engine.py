@@ -212,3 +212,34 @@ async def test_exit_if_better_never_sells_the_ensembles_position_on_the_models_v
         assert closed == ["called_edge"]                            # the check really ran
     finally:
         await eng.client.close()
+
+
+async def test_the_card_gets_the_live_index_price_beside_the_60s_average(tmp_path: Path) -> None:
+    """The venue's 1 s value is the 60 s average that settles; in a move it trails the live price.
+    The grid row carries the live estimate (constituent exchanges + fitted basis) as well."""
+    eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    try:
+        cur = _ctx(_mk(now_ms() - 60_000))
+        est = eng.raw[cur.market.asset]
+        sec = now_ms() // 1000 - 1
+        for s in range(sec - 70, sec + 1):                 # a steady $1/s climb from 87,000
+            est.add_composite(s, 87_000.0 + (s - (sec - 70)))
+        est.update_basis(sec, 87_000.0 + 70 - 29.5)        # the venue's 60 s average trails by ~29.5 s
+        row = eng._market_row(cur, now_ms())
+        assert row["live_value"] is not None and abs(float(row["live_value"]) - 87_070.0) < 0.6
+        assert row["live_age_ms"] is not None and row["live_age_ms"] < 5000
+        assert eng.raw.get("doge") is None                 # rows for one coin never create others
+    finally:
+        await eng.client.close()
+
+
+def test_the_raw_estimator_reports_its_newest_second() -> None:
+    from ticklock.model.rawindex import RawIndexEstimator
+    est = RawIndexEstimator()
+    assert est.latest() is None
+    for s in range(100):
+        est.add_composite(s, 10.0 + s)
+    assert est.latest() is None                            # no basis fitted yet
+    est.update_basis(99, 10.0 + 99 - 29.5)
+    sec, v = est.latest() or (0, 0.0)
+    assert sec == 99 and abs(v - 109.0) < 1e-6

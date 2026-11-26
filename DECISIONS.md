@@ -580,3 +580,12 @@ settles as called, how cheap it gets, and how often it reaches levels like 50¢.
   "winners dip X% of the time" overstates what a limit order earns.
 - Limits: no queue position (fills optimistic); groups were not chosen in advance, so anything that
   looks good goes to a fresh slice and paper before it can become a strategy.
+
+## D40 — Show the live price beside the 60-second average (2026-11-26, owner's report)
+
+The card's distance used the venue's 1 s value, which is the 60 s average that settles, and called it
+"Index now"; in a move it trails the live price by ~30 s (owner saw $13 on the card vs > $26 live).
+Chosen: show both, each with its distance from the price to beat — "Price now (live)", the Engine's
+estimate of the live index from the constituent exchanges, and "60 s avg (settles)" with the model's
+σ. Alternative: show only the live price (rejected: the average is what decides the outcome, and the
+gap between the two is useful). The live value is an estimate (tracking error reported on Health).

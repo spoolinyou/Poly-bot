@@ -9,8 +9,12 @@ export type GridRow = {
   seconds_left: number;
   price_to_beat: string | null;
   ptb_source: string | null;
+  /** The venue's 1 s index value: the rolling 60 s average that settles the market. It lags in a move. */
   index_value: string | null;
   index_age_ms: number | null;
+  /** The live index price, estimated from the constituent exchanges. */
+  live_value?: string | null;
+  live_age_ms?: number | null;
   state: string;
   label: string;
   side: "UP" | "DOWN" | null;

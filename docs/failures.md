@@ -334,3 +334,19 @@ FIX:            the Engine pre-lists windows opening in the next 3 min (the venu
                 `tests/test_rollover.py`, `frontend/tests/lastwindow.test.tsx`.
 GENERALIZES TO: a poll interval is a latency floor — when the next item's time is known in advance,
                 fetch it in advance and gate the action on the live status instead.
+
+## 2026-11-26 — The card's distance from the price to beat looked half the real one
+TRIED:          owner compared a live card with the live price.
+OBSERVED:       the card said the index was about $13 above the price to beat while the live price
+                was more than $26 above it.
+ROOT CAUSE:     the card showed the venue's 1 s index value as "Index now". That value is the rolling
+                60 s average that settles the market (market-mechanics §3), so in a move it trails the
+                live price by about 30 s. The Engine already estimated the live index price from the
+                five constituent exchanges (`model/rawindex.py`) but never showed it. The model's
+                probability was not affected: it already projects the 60 s average at the close from
+                the live estimate.
+FIX:            cards and the market page show "Price now (live)" with its distance and "60 s avg
+                (settles)" with its distance and σ; a live estimate older than 5 s is hidden (D40).
+                Tests `frontend/tests/distance.test.ts`, `test_the_card_gets_the_live_index_price_beside_the_60s_average`.
+GENERALIZES TO: label a number by what it is (an average that settles), not by what people will
+                assume it is (the price now); when both matter, show both.

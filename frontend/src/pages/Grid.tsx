@@ -10,9 +10,22 @@ import { HORIZON_LABEL, type EnsembleVote, type Feeds, type Grid, type GridRow, 
 import { get } from "../lib/api";
 import { live } from "../lib/ws";
 
-function distance(r: GridRow): { usd: number | null; sigma: number | null } {
-  if (r.index_value == null || r.price_to_beat == null) return { usd: null, sigma: null };
-  return { usd: Number(r.index_value) - Number(r.price_to_beat), sigma: r.z };
+/** Distance from the price to beat, by the live index price (what you see moving) and by the 60 s
+ *  average that settles the market (it trails the live price by ~30 s in a move). */
+export function distance(r: GridRow): { live: number | null; avg: number | null; sigma: number | null } {
+  if (r.price_to_beat == null) return { live: null, avg: null, sigma: null };
+  const ptb = Number(r.price_to_beat);
+  const fresh = r.live_value != null && (r.live_age_ms == null || r.live_age_ms < 5000);
+  return {
+    live: fresh ? Number(r.live_value) - ptb : null,
+    avg: r.index_value != null ? Number(r.index_value) - ptb : null,
+    sigma: r.z,
+  };
+}
+
+function Signed({ v }: { v: number | null }) {
+  if (v == null) return <>—</>;
+  return <span className={v >= 0 ? "text-up" : "text-down"}>{v >= 0 ? "+" : "−"}{num(Math.abs(v))}</span>;
 }
 
 function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number | null; admin: boolean }) {
@@ -39,11 +52,10 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
       <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} callState={r.call_state} blockedWhy={r.blocked} />
       <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
-        <dt className="text-muted">Index now</dt><dd className="text-right">{num(r.index_value)}</dd>
-        <dt className="text-muted">Distance</dt>
-        <dd className={clsx("text-right", d.usd != null && (d.usd >= 0 ? "text-up" : "text-down"))}>
-          {d.usd == null ? "—" : `${d.usd >= 0 ? "+" : "−"}${num(Math.abs(d.usd))}`}{d.sigma != null && <span className="text-muted"> ({d.sigma >= 0 ? "+" : ""}{d.sigma.toFixed(1)}σ)</span>}
-        </dd>
+        <dt className="text-muted" title="The live index price, estimated from Coinbase, Kraken, Bitstamp, Gemini and Crypto.com">Price now (live)</dt>
+        <dd className="text-right">{d.live != null ? num(r.live_value) : "—"} <Signed v={d.live} /></dd>
+        <dt className="text-muted" title="What settles the market: the average of the last 60 one-second index prints. It trails the live price by about 30 s when the price moves.">60 s avg (settles)</dt>
+        <dd className="text-right">{num(r.index_value)} <Signed v={d.avg} />{d.sigma != null && <span className="text-muted"> ({d.sigma >= 0 ? "+" : ""}{d.sigma.toFixed(1)}σ)</span>}</dd>
         <dt className="text-muted">Model P(Up)</dt><dd className="text-right">{pct(r.p_up)}</dd>
         <dt className="text-muted">Market (bid/ask)</dt><dd className="text-right">{r.bid ?? "—"} / {r.ask ?? "—"}{mid != null && <span className="text-muted"> · {pct(mid, 0)}</span>}</dd>
         <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>

@@ -1327,6 +1327,10 @@ class Engine:
                            min_edge=self.runtime.thresholds.min_edge, preset_name=sz.preset, min_qty=mk.min_qty)
             if d:
                 size_hint = {"usd": str(d.usd), "contracts": str(d.contracts), "why": d.explanation}
+        live = self.raw[mk.asset].latest() if mk.asset in self.raw else None
+        live_now = (str(round(live[1], mk.price_decimals if mk.price_decimals is not None else 2))
+                    if live is not None and live[1] > 0 else None)
+        live_age = (at - (live[0] + 1) * 1000) if live is not None else None
         return {
             "slug": mk.slug, "asset": mk.asset, "horizon": mk.horizon, "index": mk.index_symbol,
             "window_start_ms": mk.window_start_ms, "window_end_ms": mk.window_end_ms,
@@ -1334,8 +1338,12 @@ class Engine:
             "price_to_beat": str(mk.price_to_beat) if mk.price_to_beat is not None else
             (str(fv.open_value) if fv and fv.open_value is not None else None),
             "ptb_source": fv.open_source if fv else None,
+            # the venue's 1 s value: the rolling 60 s average that settles the market (lags in a move)
             "index_value": str(last.value) if last else None,
             "index_age_ms": (at - (last.second + 1) * 1000) if last else None,
+            # the live index price, estimated from the constituent exchanges (model/rawindex.py)
+            "live_value": live_now,
+            "live_age_ms": live_age,
             "state": sig.state.value if sig else State.WATCHING.value,
             "label": LABELS[sig.state] if sig else "WATCHING",
             # the model's call while a risk filter blocks trading (same as state otherwise)
