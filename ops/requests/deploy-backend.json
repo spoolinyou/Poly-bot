@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "restore the algos, flip watch, tally and live price; D47 phone layout, chart chips, board graphs (owner asked 2026-11-26)"
+  "reason": "fix 500 on Performance → signal accuracy (asyncpg 32,767-argument limit); otherwise identical to the deployed D47 code"
 }
