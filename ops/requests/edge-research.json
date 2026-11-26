@@ -1,5 +1,5 @@
 {
-  "reason": "fit the first algorithm-ensemble model on the deployed code (D38, 2026-11-25)",
+  "reason": "refit the ensemble with ten algos on the deployed code (D41, 2026-11-26)",
   "mode": "run",
   "days": 45,
   "rebuild": false
