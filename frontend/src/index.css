@@ -30,7 +30,7 @@ html:not(.dark) {
 html, body, #root { min-height: 100%; }
 body { padding-bottom: env(safe-area-inset-bottom); }
 .num { font-variant-numeric: tabular-nums; }
-@utility card { @apply rounded-xl border border-line bg-panel p-4; }
+@utility card { @apply rounded-xl border border-line bg-panel p-3 sm:p-4; }
 @utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50; }
 @utility btn-primary { @apply btn bg-info text-ink hover:brightness-110; }
 @utility btn-danger { @apply btn bg-down text-ink hover:brightness-110; }
@@ -77,4 +77,18 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 @media (prefers-reduced-motion: reduce) {
   :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary):active { transform: none; }
   .tl-clicked { animation: none; outline: 2px solid var(--color-info); outline-offset: 2px; }
+}
+
+/* Tables marked `rt` stack on phones: one block per row, each cell as "header: value"
+   (labels from src/lib/stackTables.ts). Nothing needs sideways scrolling. */
+@media (max-width: 639px) {
+  table.rt { min-width: 0 !important; }
+  table.rt, table.rt tbody, table.rt tr, table.rt td { display: block; width: 100%; }
+  table.rt thead { display: none; }
+  table.rt tr { border: 1px solid var(--color-line); border-radius: 0.5rem; margin-bottom: 0.5rem; padding: 0.25rem 0.5rem; }
+  table.rt td { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; text-align: right;
+                padding: 0.15rem 0 !important; border: 0 !important; white-space: normal; }
+  table.rt td::before { content: attr(data-label); color: var(--color-muted); text-align: left; flex: none; }
+  table.rt td[data-label=""]::before { content: none; }
+  table.rt td > * { max-width: 70%; }
 }

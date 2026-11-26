@@ -301,7 +301,13 @@ async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) 
                                               {"id": "b", "asset": "eth", "horizon": "15m", "w": 1, "h": 1}]}
     r = await client.put("/api/me/prefs/board", json=layout)
     assert r.status_code == 200, r.text
-    assert (await client.get("/api/me/prefs/board")).json()["value"] == layout
+    saved = (await client.get("/api/me/prefs/board")).json()["value"]
+    assert saved == {**layout, "tiles": [{**t, "graphs": []} for t in layout["tiles"]]}    # no graphs yet
+    graphs = {**layout, "tiles": [{**layout["tiles"][0], "graphs": ["price", "sides", "price"]}]}
+    assert (await client.put("/api/me/prefs/board", json=graphs)).status_code == 200      # several, repeats allowed
+    assert (await client.get("/api/me/prefs/board")).json()["value"]["tiles"][0]["graphs"] == ["price", "sides", "price"]
+    for bad_graphs in (["candles"], ["price"] * 5):                                     # unknown kind; more than 4
+        assert (await client.put("/api/me/prefs/board", json={**layout, "tiles": [{**layout["tiles"][0], "graphs": bad_graphs}]})).status_code == 422
     layout["cols"] = 3
     assert (await client.put("/api/me/prefs/board", json=layout)).status_code == 200      # upsert
     assert (await client.get("/api/me/prefs/board")).json()["value"]["cols"] == 3

@@ -47,14 +47,16 @@ export function MarketCard({ r, now, ts, admin, th }: { r: GridRow; now: number;
         </div>
         <div className="flex flex-col items-end gap-1">
           <StateBadge state={r.blocked && r.call_state ? r.call_state : r.state} side={r.side} />
-          {r.blocked && <span title={`Trading paused: ${r.blocked}. The call still stands and is graded.`} className="rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10px] font-semibold text-warn">TRADE PAUSED</span>}
+          {/* the slot is always there, so a pause never changes the card's height (mobile jitter) */}
+          <span title={r.blocked ? `Trading paused: ${r.blocked}. The call still stands and is graded.` : undefined} aria-hidden={!r.blocked}
+                className={clsx("rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10px] font-semibold text-warn", !r.blocked && "invisible")}>TRADE PAUSED</span>
         </div>
       </div>
       <div className="mt-2 h-1 overflow-hidden rounded bg-panel2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
       <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} callState={r.call_state} blockedWhy={r.blocked} />
-      {!pre && <FlipWatchLine f={r.flip} />}
-      <div className="mt-2"><MarketGauges r={r} th={th} compact /></div>
-      <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+      <div className="h-5 overflow-hidden">{!pre && <FlipWatchLine f={r.flip} />}</div>
+      <div className="mt-1 h-[60px] overflow-hidden"><MarketGauges r={r} th={th} size={56} compact /></div>
+      <dl className="num mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 whitespace-nowrap text-xs [&>dd]:truncate">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted" title="The live index price, estimated from Coinbase, Kraken, Bitstamp, Gemini and Crypto.com">Price now (live)</dt>
         <dd className="text-right">{d.live != null ? num(r.live_value) : "—"} <Signed v={d.live} /></dd>
@@ -64,10 +66,10 @@ export function MarketCard({ r, now, ts, admin, th }: { r: GridRow; now: number;
         <dt className="text-muted">Market (bid/ask)</dt><dd className="text-right">{r.bid ?? "—"} / {r.ask ?? "—"}{mid != null && <span className="text-muted"> · {pct(mid, 0)}</span>}</dd>
         <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>
       </dl>
-      <EnsemblePanel v={r.ensemble ?? null} status={r.ensemble_status} pre={pre} />
-      {r.reason && <p className="mt-2 line-clamp-2 text-[11px] text-muted" title={r.reason}>{r.reason}</p>}
-      <LastWindow p={r.previous} />
-      <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
+      <div className="h-[88px] overflow-hidden"><EnsemblePanel v={r.ensemble ?? null} status={r.ensemble_status} pre={pre} /></div>
+      <p className="mt-1 h-8 overflow-hidden text-[11px] leading-4 text-muted line-clamp-2" title={r.reason || undefined}>{r.reason}</p>
+      <div className="h-7 overflow-hidden"><LastWindow p={r.previous} /></div>
+      <div className="mt-1 flex h-5 flex-nowrap gap-1 overflow-hidden text-[10px]">
         {r.traded ? <span className="rounded bg-info/10 px-1.5 py-0.5 text-info">bot window</span> : <span className="rounded bg-panel2 px-1.5 py-0.5 text-muted">watch only</span>}
         {r.rule !== "RECOGNIZED" && <span className="rounded bg-warn/15 px-1.5 py-0.5 text-warn">rule {r.rule.toLowerCase()} → no trade</span>}
         {admin && r.size && <span className="rounded bg-lock/15 px-1.5 py-0.5 text-lock" title={r.size.why}>size ${num(r.size.usd)}</span>}

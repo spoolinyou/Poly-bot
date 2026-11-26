@@ -200,7 +200,7 @@ export default function MarketPage() {
       {can("admin") && meta.data?.trades && (
         <Card title="Bot positions in this market">
           {meta.data.trades.length === 0 ? <p className="text-xs text-muted">None.</p> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[640px]">
+            <div className="overflow-x-auto"><table className="rt w-full min-w-[640px]">
               <thead><tr>{["Opened", "Mode", "Strategy", "Side", "Contracts", "Avg cost", "Fees", "Result", "P&L"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
               <tbody>{meta.data.trades.map((t) => (
                 <tr key={t.id} className="border-t border-line">

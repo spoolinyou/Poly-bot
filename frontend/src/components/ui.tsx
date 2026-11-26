@@ -43,7 +43,8 @@ export function CallPanel({ state, side, confidence, pUp, firstCall, callState, 
       <div className="mt-1 h-1.5 overflow-hidden rounded bg-ink/60" aria-hidden>
         {conf != null && <div className={clsx("h-full", bar)} style={{ width: `${Math.max(0, (conf - 0.5) / 0.5) * 100}%` }} />}
       </div>
-      <div className="mt-1 text-[11px] text-muted">
+      {/* always two lines tall: a pause reason or first-call note never changes the height */}
+      <div className="mt-1 h-8 overflow-hidden text-[11px] leading-4 text-muted line-clamp-2">
         {blocked ? (call === "WATCHING" ? "Watching — no call yet" : "No trade right now — see reason below")
           : call === "NO_TRADE_NO_EDGE" ? "CALLED — but the price already reflects it, so no trade"
           : committed ? `${STATE_STYLE[call]?.label ?? call} — the bot is ${(conf ?? 0) >= 0.97 ? "very " : ""}confident`

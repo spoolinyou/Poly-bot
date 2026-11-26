@@ -682,3 +682,30 @@ graded from the first called signal; a call that flips is not a win even if it c
   waiting for a dip selects for calls that are going wrong (adverse selection).
 - Alternatives: chase the price (re-price the order upward) — rejected, it turns into paying
   the ask late; ladder several limits — later, if the single-limit study shows promise.
+
+## D47 — Mobile layout, chart toggles, board graphs, merge of the other session (2026-11-26, owner's requests)
+
+- **Merge:** another session's branch (`claude/wizardly-lamport-fls0fj`), started from a copy older
+  than D28, deployed its frontend on 2026-11-26 22:01 and 22:17 UTC and so removed the algos, flip
+  watch, live price and tally from the site; its backend deploy failed on a migration-number clash
+  and rolled back. Merged here (D43–D46 above); this branch's deploy restores everything. Its taker
+  fee claim was checked on docs.polymarket.us/fees (effective 2026-11-25 21:45 ET): API taker trades
+  pay a flat Θ = 0.0695 (the app tiers are 0.11/0.10/0.09/0.0695), with a 70% API taker rebate
+  2026-11-21 → 2026-12-31; standard maker fills pay no fee (Tier 1 rebate 0). The Engine keeps using
+  each market's own `feeCoefficient`, the fallback stays 0.095 and research keeps pricing at 0.095:
+  costs are slightly overstated, never understated. The 0.0695 figure is printed beside it already.
+- **Mobile jitter:** every part of a live card that can appear, disappear or change length (TRADE
+  PAUSED badge, call status text, flip line, gauges, algos panel, reason, last window, tags) has a
+  fixed-height slot; long text ends in "…" with the full text on hover. Measured in Chromium at
+  390 px: eight states from WATCHING to paused-with-a-long-reason all render 578 px tall. The tally
+  panel's side notes have fixed slots too.
+- **Review charts:** each chart has a chip per data type (lines, the price to beat, calls, leans,
+  marker labels, 50% lines) to show or hide it; the chips are the legend, the choice is remembered on
+  the device, and markers and reference lines move to the next visible line when theirs is hidden.
+- **Records and performance on phones:** wide tables (`rt`) stack below 640 px — one block per row,
+  each cell as "column: value" — so nothing scrolls sideways; page side padding is smaller on phones.
+- **Board graphs:** each tile carries 0–4 graphs the member picks (price vs price to beat, model vs
+  market P(Up), cost of each side, algos' P(Up)), saved with the layout to the account (server-side
+  schema: known types only, at most 4). Each graph covers the window from its open: the recorded
+  history is fetched once per window and the live feed extends it. Board tiles now show the live price
+  and the 60 s average (D40).

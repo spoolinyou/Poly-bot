@@ -130,3 +130,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [ ] Re-run `ticklock.research.sweep` weekly; target ≥300 holdout trades per strategy.
 - [ ] Run the sweep on recorded tick + book data once ≥2 weeks exist (higher fidelity than backfill).
 - [ ] Watch locked_only paper results against its ~97% break-even win rate.
+
+## 21. Mobile, charts, board graphs, merge (D47)
+- [x] Merged the other session's branch; fixed card heights; chart chips; stacked tables; board graphs
+- [ ] Deployed and verified (algos back on the site; board graphs; phone layout)
+- [ ] Ask the owner to stop deploying from `claude/wizardly-lamport-fls0fj` (it would replace the site again)

@@ -71,12 +71,12 @@ export function TodayTally({ t, open = 0 }: { t: Tally | null; open?: number }) 
             </span>
           ))}
         </div>
-        <div className="ml-auto text-right text-xs text-muted">
-          {flippedWrong > 0 && <div><span className="text-warn">↺ {flippedWrong} flipped</span> (counted wrong)</div>}
-          {open > 0 && <div>{open} call{open === 1 ? "" : "s"} still open</div>}
+        <div className="ml-auto h-8 text-right text-xs leading-4 text-muted">
+          <div className={clsx(flippedWrong === 0 && "invisible")}><span className="text-warn">↺ {flippedWrong} flipped</span> (counted wrong)</div>
+          <div className={clsx(open === 0 && "invisible")}>{open} call{open === 1 ? "" : "s"} still open</div>
         </div>
       </div>
-      {t.n > 0 && (
+      {(
         <div className="mt-2 flex h-2 overflow-hidden rounded bg-panel2" title={`${t.right} right · ${wrong - flippedWrong} wrong · ${flippedWrong} flipped`}>
           <div className="bg-up/70" style={{ width: `${(t.right / t.n) * 100}%` }} />
           <div className="bg-down/70" style={{ width: `${((wrong - flippedWrong) / t.n) * 100}%` }} />

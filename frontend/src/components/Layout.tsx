@@ -124,7 +124,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         )}
       </header>
-      <main className="mx-auto max-w-7xl px-3 py-4 sm:px-4">{children}</main>
+      <main className="mx-auto max-w-7xl px-2 py-3 sm:px-4 sm:py-4">{children}</main>
       <footer className="mx-auto max-w-7xl px-4 pb-8 pt-4 text-xs text-muted">
         Not financial advice; past performance doesn't guarantee results. TickLock never trades members' money.{" "}
         <Link className="underline" to="/legal/terms">Terms</Link> · <Link className="underline" to="/legal/privacy">Privacy</Link> ·{" "}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
@@ -22,6 +22,8 @@ class BoardTile(BaseModel):
     horizon: str = Field(min_length=1, max_length=6, pattern=r"^[0-9]+[mhd]$")
     w: int = Field(ge=1, le=6)
     h: int = Field(ge=1, le=8)
+    # graphs the member added to this tile, in order (D47): what each shows is fixed in the dashboard
+    graphs: list[Literal["price", "pup", "sides", "algos"]] = Field(default_factory=list, max_length=4)
 
 
 class BoardLayout(BaseModel):
