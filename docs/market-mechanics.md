@@ -142,3 +142,14 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 - At the open the market is listed by `closed=false` with `MARKET_STATUS_OPEN` (observed 12.5 s after
   a 07:15 open, with `priceToBeat` already stamped). How many seconds after the start the status
   flips is not measured precisely; the Engine checks every ~2 s and trades only once it reads OPEN.
+
+## Resting (maker) orders — added 2026-11-26, fees verified 2026-11-26
+- Time in force GOOD_TILL_DATE with `goodTillTime`, and post-only (`participateDontInitiate`),
+  per the order docs (table above). Used by patient entries (DECISIONS D46).
+- ✅ **Maker fee:** standard (non-combo) maker fills pay **no fee**; makers earn a rebate by
+  30-day maker volume and Tier 1 (< $10M) is 0%. Source: https://docs.polymarket.us/fees
+  ("Effective exchange-wide from 09:45 PM ET, Wednesday, November 25, 2026"), read 2026-11-26.
+  Combo maker fills do pay a fee (0.03 × C × p × (1 − p)); we don't trade combos.
+- ✅ **Taker fee (API):** all API taker trades use Θ = 0.0695 (the app/web tiers 0.11 → 0.0695 don't
+  apply to API orders). A 70% API taker *rebate* runs 2026-11-21 → 2026-12-31; the Engine and
+  backtests ignore it (conservative) and keep charging the full fee.

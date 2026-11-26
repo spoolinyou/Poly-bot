@@ -7,6 +7,8 @@ Fee schedule (docs.polymarket.us/fees, effective 2026-11-11 1:00 PM ET, checked 
     The public market list reports `feeCoefficient: 0.095` on Up/Down markets since the change;
     it is read per market at runtime. Until 2026-11-11 it was a flat 0.0695.
     maker rebate: Tier 1 (< $10M trailing maker volume) → none
+    maker (standard, non-combo) fills: no fee; Tier 1 earns no rebate (docs.polymarket.us/fees, effective
+        2026-11-25, read 2026-11-26 by another session; D46)
     rounding: each fill rounded to the cent with banker's rounding; an order's total
     never exceeds the banker's rounding of its cumulative exact fee.
 
@@ -19,6 +21,7 @@ from collections.abc import Iterable
 from decimal import ROUND_HALF_EVEN, Decimal
 
 CENT = Decimal("0.01")
+MAKER_FEE = Decimal("0")                  # standard maker fills, our tier: no fee, no rebate (docs, 2026-11-26)
 # Only used when a market omits feeCoefficient (logged). The highest tier, so a missing value can
 # only make a trade look worse than it is, never better.
 DEFAULT_TAKER_THETA = Decimal("0.095")

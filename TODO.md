@@ -125,3 +125,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 20. Today's tally (D42)
 - [x] API, Live and Calls pages, feed marks, tests
 - [ ] Deployed and verified on the live site
+
+## Research follow-ups (sweep 2026-11-13, docs/research/)
+- [ ] Re-run `ticklock.research.sweep` weekly; target ≥300 holdout trades per strategy.
+- [ ] Run the sweep on recorded tick + book data once ≥2 weeks exist (higher fidelity than backfill).
+- [ ] Watch locked_only paper results against its ~97% break-even win rate.

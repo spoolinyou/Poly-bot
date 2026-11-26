@@ -42,6 +42,9 @@ API_ERROR_SPIKE: Final = (5, 60)             # 5 venue API errors within 60 s �
 SPOOF_VANISH_MS: Final = 1500                # size that appears and vanishes this fast is ignored
 SPOOF_RECENT_MS: Final = 60_000              # a flagged level counts as spoof-like (and is ignored) this long
 FAST_MOVE_CANCEL_SIGMA: Final = 2.0          # cancel resting orders when the index moves > 2σ in 5 s
+RESTING_MAX_WAIT_S: Final = 900              # a resting entry order never lives longer than 15 min
+RESTING_MIN_SECONDS_LEFT: Final = 10         # …and is always gone ≥ 10 s before the window closes
+RESTING_MIN_THROUGH_TICKS: Final = 1         # paper fills a resting buy only when the ask trades through it
 HEARTBEAT_TIMEOUT_S: Final = 10              # dead-man switch: no heartbeat → cancel all open orders
 
 # ---------------------------------------------------------------- trade gate floors

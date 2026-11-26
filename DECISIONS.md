@@ -632,3 +632,53 @@ graded from the first called signal; a call that flips is not a win even if it c
   Signal changes feed marks each result the same way (✓ right, ✕ wrong, ↺ flipped) with a coloured edge.
 - **Differs from D36** on purpose: D36 (the Calls page statistics) grades a flip that flips back on its
   side; this tally counts any flip as wrong, as asked. The two numbers can differ on such windows.
+
+<!-- D43–D46 were written as D24–D27 on branch claude/wizardly-lamport-fls0fj (another session,
+     started from an older copy) and renumbered when it was merged on 2026-11-26. -->
+
+## D43 — Click feedback is global CSS + one listener
+- Every `button`, link, tab, switch, `summary` and `select` gets a pointer cursor, hover
+  lift, press-down and a keyboard focus ring from `index.css`; `lib/clickFx.ts` adds a short
+  pulse ring after a click or Enter/Space. Respects `prefers-reduced-motion`.
+- Alternative: a `<Clickable>` wrapper on each element — rejected, easy to miss new buttons.
+
+## D44 — Live gauges and My board
+- Confidence dial runs 50% → 100% with the CALLED and LOCKED marks; the call-to-lock track
+  is piecewise (0–15% to LEAN, 15–45% to CALLED, 45–100% to LOCKED) and the last leg moves
+  by the weaker of confidence and σ distance, because LOCKED needs both. The Engine now
+  publishes its thresholds with the grid so gauges never drift from the bot's settings.
+- "First call" tick is what this browser saw first (no server history of the first call
+  yet). Alternative: store first-call per market in the Engine — later, if wanted.
+- My board layout is saved to the account (`user_prefs` table, `GET/PUT /api/me/prefs/board`,
+  strict schema, whitelisted keys only) so it follows the user to every signed-in device. A
+  per-account local copy paints instantly and covers outages; the account copy wins, saves are
+  debounced (600 ms) and the board re-pulls on window focus. The first sync uploads any layout
+  the browser already had.
+- Detail level follows tile size: ≤3 across and ≤2 down → full, ≤4/≤3 → compact, else mini.
+
+## D45 — Threshold sweep is research only
+- `ticklock.research.sweep` grid-searches `called`, `min_edge`, `max_spread` and the late
+  window fraction on walk-forward development data, picks per strategy the config with the
+  best *lower* 95% bound on pooled return per $ staked (≥30 trades, fees + slippage in),
+  prefers earlier entries on ties, then scores that config once on the untouched holdout.
+- It never changes live or paper config by itself. A winner goes through the normal
+  backtest → paper → live gates (CLAUDE.md).
+- Data is the venue's 1-minute backfill (no depth): lower fidelity than our own recording.
+
+## D46 — Patient entries (resting limit buy after a call)
+- After a strategy decides to enter, `entry.mode = patient` rests a limit buy at
+  min(ask at the call − discount, price cap, the sizing gate's limit) instead of buying at
+  the ask. If the ask is already at or below that price, it buys at once (IOC), no higher.
+- Cancelled when the call drops below CALLED or flips, a risk or halt condition appears, the
+  index moves > 2σ in 5 s (hard rule FAST_MOVE_CANCEL_SIGMA, now enforced), the wait limit
+  passes (hard cap 15 min), or the window is within `min_seconds_left` (hard floor 10 s).
+- Live orders are GOOD_TILL_DATE (they expire on the venue even if the Engine dies) and
+  post-only (they can never take liquidity). Any order left open from a previous run is
+  canceled at startup; the kill switch and dead-man switch cancel all as before.
+- Paper fills need the ask to trade *through* the limit by ≥ 1¢ (queue-position haircut) and
+  fill at the limit, never better. Maker fills pay no fee (verified on docs.polymarket.us/fees,
+  2026-11-26); the 70% API taker rebate running to 2026-12-31 is ignored (conservative).
+- Ships as `take` (unchanged). The backtest reports missed calls and their win rate, because
+  waiting for a dip selects for calls that are going wrong (adverse selection).
+- Alternatives: chase the price (re-price the order upward) — rejected, it turns into paying
+  the ask late; ladder several limits — later, if the single-limit study shows promise.

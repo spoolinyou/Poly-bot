@@ -1,12 +1,13 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { MarketGauges } from "../components/Gauges";
 import { CallPanel, Card, Empty, StateBadge, Spinner } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct, clock } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
 import { resultLabel } from "../lib/states";
-import { HORIZON_LABEL, type AlgoVote, type EnsembleVote, type Feeds, type FlipWatch, type Grid, type GridRow, type SignalMsg } from "../lib/types";
+import { HORIZON_LABEL, type AlgoVote, type EnsembleVote, type Feeds, type FlipWatch, type GaugeThresholds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
 import { get } from "../lib/api";
 import { live } from "../lib/ws";
 import { TodayTally, useTodayTally } from "../components/TodayTally";
@@ -29,7 +30,7 @@ function Signed({ v }: { v: number | null }) {
   return <span className={v >= 0 ? "text-up" : "text-down"}>{v >= 0 ? "+" : "−"}{num(Math.abs(v))}</span>;
 }
 
-function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number | null; admin: boolean }) {
+export function MarketCard({ r, now, ts, admin, th }: { r: GridRow; now: number; ts: number | null; admin: boolean; th?: GaugeThresholds }) {
   // seconds_left was computed when the Engine published; age it locally so the countdown ticks smoothly.
   const left = Math.max(0, r.seconds_left - (ts ? (now - ts) / 1000 : 0));
   const total = (r.window_end_ms - r.window_start_ms) / 1000;
@@ -52,6 +53,7 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
       <div className="mt-2 h-1 overflow-hidden rounded bg-panel2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
       <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} callState={r.call_state} blockedWhy={r.blocked} />
       {!pre && <FlipWatchLine f={r.flip} />}
+      <div className="mt-2"><MarketGauges r={r} th={th} compact /></div>
       <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted" title="The live index price, estimated from Coinbase, Kraken, Bitstamp, Gemini and Crypto.com">Price now (live)</dt>
@@ -277,7 +279,7 @@ export default function GridPage() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {/* keyed by coin and window length: the card stays put and rolls to the next window (D37) */}
-          {rows.map((r) => <MarketCard key={`${r.asset}-${r.horizon}`} r={r} now={now} ts={grid.ts} admin={can("admin")} />)}
+          {rows.map((r) => <MarketCard key={`${r.asset}-${r.horizon}`} r={r} now={now} ts={grid.ts} admin={can("admin")} th={grid.thresholds} />)}
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-3">
