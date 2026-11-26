@@ -795,7 +795,10 @@ class Engine:
             await self._feed_signal({"slug": mk.slug, "state": State.RESOLVED.value, "label": LABELS[State.RESOLVED],
                                      "side": side, "confidence": None, "asset": mk.asset, "horizon": mk.horizon,
                                      "reason": f"outcome {outcome or 'void'}", "blocked": None, "result": result,
-                                     "outcome": outcome, "reversed": ctx.call.reversed_call})
+                                     "outcome": outcome, "reversed": ctx.call.reversed_call,
+                                     # for today's tally: any flip at all means the call is not a win (D42)
+                                     "flipped": bool(ctx.ledger.flips) or ctx.call.reversed_call,
+                                     "first_side": ctx.call.first_side})
             await events.emit("SIGNAL", "INFO", f"{mk.slug}: call {side} → {result}", actor="bot",
                               reason=(f"The call reversed from {ctx.call.first_side} to {side} and never came back: "
                                       "graded a loss whatever the outcome."

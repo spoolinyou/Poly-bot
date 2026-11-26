@@ -258,6 +258,32 @@ async def test_call_ledger_summary_and_recent(client: Any) -> None:
     assert recent[0]["slug"].startswith("ledger-") and recent[0]["first_call"]["conf"] == 0.8
 
 
+async def test_todays_tally_resets_at_midnight_in_the_viewers_time_zone(client: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    async with session_scope() as s:
+        for i, (end, outcome) in enumerate([(midnight - timedelta(minutes=1), "UP"),     # yesterday: not counted
+                                            (midnight + timedelta(seconds=30), "UP"),
+                                            (midnight + timedelta(seconds=40), "DOWN")]):
+            s.add(m.CallRecord(slug=f"today-{i}", asset="eth", horizon="5m", window_start=end - timedelta(minutes=5),
+                               window_end=end, outcome=outcome, result="WIN", final_side="UP", final_state="CALLED",
+                               source="live", traded_window=True,
+                               reads={"called": {"side": "UP", "conf": 0.8, "frac": 0.3, "right": outcome == "UP"}}))
+    await make_user("tally@example.com")
+    from ticklock.api.state import redis
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+    await login(client, "tally@example.com")
+    body = (await client.get("/api/calls/today?tz=UTC")).json()
+    mine = [c for c in body["calls"] if c["slug"].startswith("today-")]
+    assert [c["slug"] for c in mine] == ["today-1", "today-2"] and [c["win"] for c in mine] == [True, False]
+    assert body["tz"] == "UTC" and body["day"] == midnight.date().isoformat() and "flipped" in body["rule"]
+    assert (await client.get("/api/calls/today?tz=Not/AZone")).json()["tz"] == "America/Indiana/Indianapolis"
+
+
 async def test_settings_page_gets_help_for_every_setting(client: Any) -> None:
     from ticklock.api.state import redis
     for key in await redis().keys("ticklock:rl:*"):

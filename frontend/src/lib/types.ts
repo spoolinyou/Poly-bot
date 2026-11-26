@@ -123,6 +123,8 @@ export type SignalMsg = {
   result?: "WIN" | "LOSS" | "VOID";
   outcome?: string | null;
   reversed?: boolean;
+  /** RESOLVED only: the call flipped at some point (today's tally counts it as wrong, D42); its first called side. */
+  flipped?: boolean; first_side?: "UP" | "DOWN" | null;
 };
 
 export type Stats = {

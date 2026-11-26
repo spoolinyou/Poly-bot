@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Card, Empty, ErrorBox, Honest, Spinner } from "../components/ui";
 import { ago, pct } from "../lib/format";
 import { useApi } from "../lib/hooks";
+import { TodayTally, useTodayTally } from "../components/TodayTally";
 import { resultLabel } from "../lib/states";
 
 export type Tally = {
@@ -84,9 +85,11 @@ export default function CallsPage() {
   const [focus, setFocus] = useState("called");
   const types = sum.data?.types ?? [];
   const sel = types.find((t) => t.type === focus) ?? types[0];
+  const tally = useTodayTally();
 
   return (
     <div className="space-y-4">
+      <TodayTally t={tally} />
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-lg font-semibold">Calls — how often the bot is right</h1>
         <select aria-label="Period" className="input w-auto" value={days} onChange={(e) => setDays(e.target.value)}>

@@ -187,3 +187,12 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | The research prints the flip estimate beside what happened | `test_the_flip_check_sets_the_estimate_beside_what_happened` | Unit |
 | The card shows the weight split and biggest pulls, and the flip badges | `frontend/tests/weights.test.tsx`, `frontend/tests/ensemble.test.tsx` | Unit |
 
+## Today's tally (D42)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| First CALLED (or first LOCKED) side graded; any flip is wrong; LEAN-only and void windows not counted; per window | `tests/test_daily_tally.py` | Unit |
+| Resets at midnight in the viewer's time zone; unknown zones fall back to Indianapolis | `tests/api/test_api.py::test_todays_tally_resets_at_midnight_in_the_viewers_time_zone` | API (Postgres) |
+| The feed's result carries the flip | `tests/test_call_ledger.py` (grading test) | Unit |
+| X/Y, %, colours, one mark per call, still-open count; feed marks | `frontend/tests/tally.test.tsx` | Unit |
+

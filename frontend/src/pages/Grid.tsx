@@ -10,6 +10,7 @@ import { resultLabel } from "../lib/states";
 import { HORIZON_LABEL, type AlgoVote, type EnsembleVote, type Feeds, type FlipWatch, type GaugeThresholds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
 import { get } from "../lib/api";
 import { live } from "../lib/ws";
+import { TodayTally, useTodayTally } from "../components/TodayTally";
 
 /** Distance from the price to beat, by the live index price (what you see moving) and by the 60 s
  *  average that settles the market (it trails the live price by ~30 s in a move). */
@@ -174,6 +175,13 @@ export function FlipWatchLine({ f }: { f: FlipWatch | null | undefined }) {
   );
 }
 
+/** A settled call's mark in the feed, on today's tally's rule: any flip is not a win (D42). */
+export function feedMark(s: { result?: string | null; flipped?: boolean; reversed?: boolean }): "win" | "loss" | "flipped" | "void" {
+  if (s.result === "VOID" || !s.result) return "void";
+  if (s.flipped || s.reversed) return "flipped";
+  return s.result === "WIN" ? "win" : "loss";
+}
+
 /** One line under the card: how the previous window of this coin and length ended. */
 export function LastWindow({ p }: { p: GridRow["previous"] }) {
   if (!p) return null;
@@ -225,6 +233,7 @@ export default function GridPage() {
   const asset = params.get("asset") ?? "all";
   const horizon = params.get("h") ?? "all";
   const [signals, setSignals] = useState<(SignalMsg & { at: number })[]>([]);
+  const tally = useTodayTally();
   useEffect(() => {
     let alive = true;
     // first paint: the Engine's kept feed, so the list is never empty after a reload (D37)
@@ -263,6 +272,7 @@ export default function GridPage() {
           {horizons.map((h) => <option key={h} value={h}>{HORIZON_LABEL[h] ?? h}</option>)}
         </select>
       </div>
+      <TodayTally t={tally} open={rows.filter((r) => !r.settled && ["CALLED", "LOCKED"].includes(r.call_state ?? r.state)).length} />
       {grid?.delayed_s ? <div className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs text-warn">Free plan: this view is {grid.delayed_s} s behind real time. <Link className="underline" to="/plans">See plans</Link>.</div> : null}
       {!grid ? <div className="flex justify-center p-10"><Spinner /></div> : rows.length === 0 ? (
         <Empty>No markets right now. The Engine loads each window from the official API a few minutes before it opens.</Empty>
@@ -277,14 +287,15 @@ export default function GridPage() {
           {signals.length === 0 ? <p className="text-xs text-muted">Calls, flips, locks and results appear here as they happen.</p> : (
             <ul className="space-y-2 text-xs">
               {signals.map((s, i) => (
-                <li key={`${s.slug}-${s.at}-${i}`} className="flex items-center gap-2">
+                <li key={`${s.slug}-${s.at}-${i}`} className={clsx("flex items-center gap-2", s.state === "RESOLVED" && s.result && "border-l-2 pl-1.5",
+                    s.state === "RESOLVED" && s.result && (feedMark(s) === "win" ? "border-up" : feedMark(s) === "flipped" ? "border-warn" : feedMark(s) === "loss" ? "border-down" : "border-line"))}>
                   <span className="num text-muted">{clock(s.at)}</span>
                   <Link className="font-medium uppercase" to={`/market/${s.slug}`}>{s.asset} {s.horizon}</Link>
                   <StateBadge state={s.state} side={s.side} />
                   {s.state === "RESOLVED" && s.result ? (
-                    <span className={clsx("font-semibold", s.result === "WIN" ? "text-up" : s.result === "LOSS" ? "text-down" : "text-muted")}
-                      title={resultLabel(s.result, s.reversed ? "the first side" : null, s.side).title || undefined}>
-                      {resultLabel(s.result, s.reversed ? "the first side" : null, s.side).text}
+                    <span className={clsx("font-semibold", { win: "text-up", flipped: "text-warn", loss: "text-down", void: "text-muted" }[feedMark(s)])}
+                      title={feedMark(s) === "flipped" ? `The call flipped (first side ${s.first_side ?? "?"}): counted wrong in today's tally.` : resultLabel(s.result, s.reversed ? "the first side" : null, s.side).title || undefined}>
+                      {{ win: "✓ right", flipped: "↺ flipped", loss: "✕ wrong", void: "void" }[feedMark(s)]}
                     </span>
                   ) : <span className="num text-muted">{pct(s.confidence)}</span>}
                 </li>

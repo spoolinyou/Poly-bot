@@ -145,7 +145,7 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
 
 ## Resting (maker) orders — added 2026-11-26, fees verified 2026-11-26
 - Time in force GOOD_TILL_DATE with `goodTillTime`, and post-only (`participateDontInitiate`),
-  per the order docs (table above). Used by patient entries (DECISIONS D45).
+  per the order docs (table above). Used by patient entries (DECISIONS D46).
 - ✅ **Maker fee:** standard (non-combo) maker fills pay **no fee**; makers earn a rebate by
   30-day maker volume and Tier 1 (< $10M) is 0%. Source: https://docs.polymarket.us/fees
   ("Effective exchange-wide from 09:45 PM ET, Wednesday, November 25, 2026"), read 2026-11-26.

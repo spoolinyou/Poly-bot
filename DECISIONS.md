@@ -616,13 +616,30 @@ mean 15% and an opposing one 30% while the card still says 4/7 agree").
 - Alternatives: a fitted flip model from the signal history (later, once the flip check shows the
   estimate is off); adding hour-of-day as an algo (UNPROVEN until weeks of data).
 
-## D42 — Click feedback is global CSS + one listener
+## D42 — Today's tally of signal calls (2026-11-26, owner's request)
+
+Owner: a daily tally of how many signal calls were right, resetting at 12 am, shown as X/Y and %;
+graded from the first called signal; a call that flips is not a win even if it changed to the winner.
+
+- **Chosen:** `GET /api/calls/today` counts settled windows whose window ended since 12:00 am in the
+  viewer's own time zone (the browser sends it; default America/Indiana/Indianapolis). A window
+  counts when it had a CALLED signal (a LOCKED call counts if it came first); it is right only if that
+  first side won and the call never flipped (any FLIPPED state, a reversal, or a final side different
+  from the first). LEAN-only and void windows are not counted. Live records only.
+- Shown at the top of the Live page and the Calls page: X/Y, the % in a pill (green ≥ 75%, amber ≥ 60%,
+  red below; neutral under 10 calls), the 95% range, per-window chips, a right/wrong/flipped bar, one
+  mark per call (✓ / ✕ / ↺, oldest first, details on hover) and how many calls are still open. The
+  Signal changes feed marks each result the same way (✓ right, ✕ wrong, ↺ flipped) with a coloured edge.
+- **Differs from D36** on purpose: D36 (the Calls page statistics) grades a flip that flips back on its
+  side; this tally counts any flip as wrong, as asked. The two numbers can differ on such windows.
+
+## D43 — Click feedback is global CSS + one listener
 - Every `button`, link, tab, switch, `summary` and `select` gets a pointer cursor, hover
   lift, press-down and a keyboard focus ring from `index.css`; `lib/clickFx.ts` adds a short
   pulse ring after a click or Enter/Space. Respects `prefers-reduced-motion`.
 - Alternative: a `<Clickable>` wrapper on each element — rejected, easy to miss new buttons.
 
-## D43 — Live gauges and My board
+## D44 — Live gauges and My board
 - Confidence dial runs 50% → 100% with the CALLED and LOCKED marks; the call-to-lock track
   is piecewise (0–15% to LEAN, 15–45% to CALLED, 45–100% to LOCKED) and the last leg moves
   by the weaker of confidence and σ distance, because LOCKED needs both. The Engine now
@@ -636,7 +653,7 @@ mean 15% and an opposing one 30% while the card still says 4/7 agree").
   the browser already had.
 - Detail level follows tile size: ≤3 across and ≤2 down → full, ≤4/≤3 → compact, else mini.
 
-## D44 — Threshold sweep is research only
+## D45 — Threshold sweep is research only
 - `ticklock.research.sweep` grid-searches `called`, `min_edge`, `max_spread` and the late
   window fraction on walk-forward development data, picks per strategy the config with the
   best *lower* 95% bound on pooled return per $ staked (≥30 trades, fees + slippage in),
@@ -645,7 +662,7 @@ mean 15% and an opposing one 30% while the card still says 4/7 agree").
   backtest → paper → live gates (CLAUDE.md).
 - Data is the venue's 1-minute backfill (no depth): lower fidelity than our own recording.
 
-## D45 — Patient entries (resting limit buy after a call)
+## D46 — Patient entries (resting limit buy after a call)
 - After a strategy decides to enter, `entry.mode = patient` rests a limit buy at
   min(ask at the call − discount, price cap, the sizing gate's limit) instead of buying at
   the ask. If the ask is already at or below that price, it buys at once (IOC), no higher.

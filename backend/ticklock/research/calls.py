@@ -88,3 +88,45 @@ def recent(rows: list[dict[str, Any]], limit: int = 100) -> list[dict[str, Any]]
             "locked": reads.get("locked"), "final": reads.get("final"),
         })
     return out
+
+
+# --------------------------------------------------------------------------- today's tally (D42)
+
+def first_call(reads: dict[str, Any]) -> dict[str, Any] | None:
+    """The window's first CALLED signal (a LOCKED call counts when it came first)."""
+    cands = [r for r in (reads.get("called"), reads.get("locked"))
+             if r and r.get("side") in ("UP", "DOWN") and r.get("frac") is not None]
+    return min(cands, key=lambda r: float(r["frac"])) if cands else None
+
+
+def daily_tally(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Today's signal calls, graded from the first called side. A call that flipped at any point is
+    not a win, even if it flipped back or the new side won. Windows with no CALLED signal, and void
+    windows, are not counted. rows: newest first, as `_rows` returns them."""
+    seq: list[dict[str, Any]] = []
+    for row in rows:
+        if row.get("outcome") not in ("UP", "DOWN"):
+            continue
+        reads = row.get("reads") or {}
+        fc = first_call(reads)
+        if fc is None:
+            continue
+        final = reads.get("final") or {}
+        flipped = bool(row.get("flips") or 0) or bool(final.get("flipped_from")) or (
+            row.get("final_side") in ("UP", "DOWN") and row.get("final_side") != fc["side"])
+        seq.append({"slug": row["slug"], "asset": row["asset"], "horizon": row["horizon"],
+                    "window_end": row["window_end"], "side": fc["side"], "conf": fc.get("conf"),
+                    "outcome": row["outcome"], "flipped": flipped,
+                    "win": fc["side"] == row["outcome"] and not flipped})
+    seq.reverse()                                            # oldest first, for the strip of results
+
+    def count(items: list[dict[str, Any]]) -> dict[str, Any]:
+        n, w = len(items), sum(1 for x in items if x["win"])
+        return {"n": n, "right": w, "accuracy": w / n if n else None, "ci": list(wilson(w, n)) if n else None,
+                "flipped": sum(1 for x in items if x["flipped"])}
+
+    by_h: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for x in seq:
+        by_h[x["horizon"]].append(x)
+    return {**count(seq), "horizons": [{"horizon": h, **count(v)} for h, v in sorted(by_h.items())],
+            "calls": seq[-300:]}
