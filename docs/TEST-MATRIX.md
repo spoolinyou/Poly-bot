@@ -174,3 +174,16 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Dips on losing calls are reported as such (right-given-dip), resting-limit EV with touch and strict fills | `test_dips_on_losing_calls_are_reported_as_what_they_are`, `test_a_cheaper_entry_on_calls_that_still_win_shows_up_as_profit` | Unit |
 | The SQL reads books and calls on a read-only session and finds the lowest price inside a second, ignoring crossed books | `tests/api/test_dips_db.py` | API (Postgres) |
 | The button's dips options are a fixed list | `infra/tests/edge_job_test.sh` | CI |
+
+## Ten algos, weights, flip watch (D41)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| The new indicators (higher timeframes, crowd drift) and the futures inputs are computed live exactly as in research | `test_live_features_equal_the_features_the_algos_were_fitted_on`, `test_the_futures_inputs_live_equal_research_once_the_engine_has_the_candles` | Unit |
+| Each algo's share of the pull adds to 1; the side holding most of the pull is the vote's side | `test_the_model_file_round_trips_and_applies` | Unit |
+| The paper strategy needs 65% of the pull and 6 algos | `test_the_ensemble_strategy_keeps_its_own_bars` | Unit |
+| Flip chance, trend, time to the line, DOWN calls, behind now, too little history | `tests/test_flipwatch.py` | Unit |
+| The card carries the flip watch | `test_the_card_carries_the_flip_watch` | Unit |
+| The research prints the flip estimate beside what happened | `test_the_flip_check_sets_the_estimate_beside_what_happened` | Unit |
+| The card shows the weight split and biggest pulls, and the flip badges | `frontend/tests/weights.test.tsx`, `frontend/tests/ensemble.test.tsx` | Unit |
+

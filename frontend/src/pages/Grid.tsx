@@ -6,7 +6,7 @@ import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct, clock } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
 import { resultLabel } from "../lib/states";
-import { HORIZON_LABEL, type EnsembleVote, type Feeds, type Grid, type GridRow, type SignalMsg } from "../lib/types";
+import { HORIZON_LABEL, type AlgoVote, type EnsembleVote, type Feeds, type FlipWatch, type Grid, type GridRow, type SignalMsg } from "../lib/types";
 import { get } from "../lib/api";
 import { live } from "../lib/ws";
 
@@ -50,6 +50,7 @@ function MarketCard({ r, now, ts, admin }: { r: GridRow; now: number; ts: number
       </div>
       <div className="mt-2 h-1 overflow-hidden rounded bg-panel2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
       <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} callState={r.call_state} blockedWhy={r.blocked} />
+      {!pre && <FlipWatchLine f={r.flip} />}
       <dl className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted" title="The live index price, estimated from Coinbase, Kraken, Bitstamp, Gemini and Crypto.com">Price now (live)</dt>
@@ -83,22 +84,91 @@ export function EnsemblePanel({ v, status, pre }: { v: EnsembleVote | null; stat
   if (v.usable === false) {
     return <p className="mt-2 text-[11px] text-muted" title="Algorithm ensemble — not counted until it has enough data">Algos: {v.why_not ?? "not enough data yet"}</p>;
   }
+  const wUp = v.weight_up ?? null;
+  const top = [...v.algos].filter((a) => (a.share ?? 0) > 0).sort((a, b) => (b.share ?? 0) - (a.share ?? 0)).slice(0, 4);
   return (
     <div className="mt-2 rounded border border-line bg-panel2/50 p-1.5 text-[11px]" title="Algorithm ensemble — research stage, paper only. Graded on the Calls page beside the model and the price.">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-muted">Algos</span>
-        <span className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}</span>
-        <span className="num text-muted">{v.agree}/{v.voting} agree</span>
+        <span className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}
+          {v.trend_30s != null && Math.abs(v.trend_30s) >= 0.02 && <span className="font-normal text-muted"> {v.trend_30s > 0 ? "firming" : "weakening"}</span>}
+        </span>
         <span className={clsx("num", v.edge != null && v.edge > 0 ? "text-up" : "text-muted")} title="Edge after fees and 1¢ slippage at the price to buy this side">{v.edge == null ? "—" : cents(v.edge)}</span>
       </div>
-      <div className="mt-1 grid grid-cols-7 gap-0.5" aria-label="Each algorithm's P(Up)">
-        {v.algos.map((a) => (
-          <div key={a.name} title={`${a.label}: P(Up) ${pct(a.p_up, 0)} · ${a.inputs}/${a.of} inputs${a.votes === false ? " — too few, no vote" : ""}`} className="flex h-5 flex-col justify-end overflow-hidden rounded-sm bg-panel2">
-            <div className={clsx("w-full", a.votes === false || !a.inputs ? "bg-line" : a.p_up >= 0.5 ? "bg-up/70" : "bg-down/70")} style={{ height: `${a.votes === false || !a.inputs ? 8 : Math.max(8, Math.abs(a.p_up - 0.5) * 200)}%` }} />
-          </div>
-        ))}
+      {wUp != null && <WeightBar wUp={wUp} nUp={v.pulling_up ?? 0} nDown={v.pulling_down ?? 0} />}
+      {top.length > 0 && (
+        <p className="mt-1 truncate text-muted" title={v.algos.map((a) => `${a.label}: ${pullText(a)}`).join("\n")}>
+          Biggest pulls: {top.map((a, i) => (
+            <span key={a.name}>{i > 0 && " · "}{a.label} <span className={a.toward === "UP" ? "text-up" : "text-down"}>{a.toward === "UP" ? "▲" : "▼"}{pct(a.share ?? 0, 0)}</span></span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function pullText(a: AlgoVote): string {
+  if (a.votes === false) return `too few inputs (${a.inputs}/${a.of}), ${pct(a.share ?? 0, 0)} of the pull`;
+  return `${a.toward === "UP" ? "pulls UP" : a.toward === "DOWN" ? "pulls DOWN" : "no pull"} with ${pct(a.share ?? 0, 0)} of the weight (its own P(Up) ${pct(a.p_up, 0)})`;
+}
+
+/** The combined pull split by side: how much of the weight points each way, and how many algos. */
+export function WeightBar({ wUp, nUp, nDown }: { wUp: number; nUp: number; nDown: number }) {
+  return (
+    <div className="mt-1" aria-label="Share of the combined pull toward each side">
+      <div className="flex h-1.5 overflow-hidden rounded bg-panel2">
+        <div className="bg-up/70" style={{ width: `${wUp * 100}%` }} />
+        <div className="bg-down/70" style={{ width: `${(1 - wUp) * 100}%` }} />
+      </div>
+      <div className="num mt-0.5 flex justify-between text-muted">
+        <span><span className="text-up">▲ UP {pct(wUp, 0)}</span> of the weight · {nUp} algo{nUp === 1 ? "" : "s"}</span>
+        <span>{nDown} algo{nDown === 1 ? "" : "s"} · <span className="text-down">▼ DOWN {pct(1 - wUp, 0)}</span></span>
       </div>
     </div>
+  );
+}
+
+/** Every algo's pull on the combined vote, biggest first (market page). */
+export function AlgoTable({ v }: { v: EnsembleVote }) {
+  const rows = [...v.algos].sort((a, b) => (b.share ?? 0) - (a.share ?? 0));
+  return (
+    <div className="card text-xs">
+      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold">Algos: <span className={v.side === "UP" ? "text-up" : "text-down"}>{v.side === "UP" ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}</span></span>
+        <span className="text-muted">research stage · paper only · model {v.model ?? "—"}</span>
+      </div>
+      {v.weight_up != null && <WeightBar wUp={v.weight_up} nUp={v.pulling_up ?? 0} nDown={v.pulling_down ?? 0} />}
+      <table className="num mt-2 w-full">
+        <thead className="text-left text-muted"><tr><th className="font-normal">Algo</th><th className="font-normal">Pulls</th><th className="font-normal">Share of the weight</th><th className="text-right font-normal">Its own P(Up)</th><th className="text-right font-normal">Inputs</th></tr></thead>
+        <tbody>
+          {rows.map((a) => (
+            <tr key={a.name} className={clsx(a.votes === false && "text-muted")}>
+              <td>{a.label}</td>
+              <td className={a.toward === "UP" ? "text-up" : a.toward === "DOWN" ? "text-down" : ""}>{a.toward === "UP" ? "▲ UP" : a.toward === "DOWN" ? "▼ DOWN" : "—"}</td>
+              <td><div className="flex items-center gap-1"><div className="h-1.5 w-24 overflow-hidden rounded bg-panel2"><div className={a.toward === "UP" ? "h-full bg-up/70" : "h-full bg-down/70"} style={{ width: `${(a.share ?? 0) * 100}%` }} /></div>{pct(a.share ?? 0, 0)}</div></td>
+              <td className="text-right">{pct(a.p_up, 0)}</td>
+              <td className="text-right">{a.inputs}/{a.of}{a.votes === false ? " (no vote)" : ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-1 text-muted">Share = how much of the combined vote each algo moves (its weight in the combiner × how sure it is). An algo the combiner weighs negatively pulls against what it says.</p>
+    </div>
+  );
+}
+
+/** Flip watch (D41): how likely the call is to fall behind before the close, and which way it is heading. */
+export function FlipWatchLine({ f }: { f: FlipWatch | null | undefined }) {
+  if (!f) return null;
+  const badge = { behind: "BEHIND NOW", high: "FLIP RISK", watch: "WATCH", low: null }[f.level];
+  const heading = f.toward == null ? "" : f.toward ? (f.eta_s != null ? ` · heading to the line, ~${f.eta_s} s at this pace` : " · heading to the line")
+    : " · moving away from the line";
+  return (
+    <p className={clsx("mt-1 text-[11px]", f.level === "behind" ? "text-down" : f.level === "high" ? "text-warn" : "text-muted")}
+       title="Chance the call's side is behind the price to beat at some point before the close: 2 × (1 − confidence), the chance of touching the line for a random walk. Checked against the recording (Edge research, dips mode, flip check).">
+      {badge && <span className={clsx("mr-1 rounded px-1 py-0.5 text-[10px] font-semibold", f.level === "behind" ? "bg-down/15" : f.level === "high" ? "bg-warn/15" : "bg-panel2")}>{badge}</span>}
+      {f.level === "behind" ? `${f.side} is behind the price to beat now` : `Flip chance ${pct(f.chance, 0)} before the close`}{heading}
+    </p>
   );
 }
 

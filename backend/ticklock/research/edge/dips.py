@@ -21,6 +21,7 @@ Read-only, like the rest of the edge research. Everything is a backtest on recor
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -189,6 +190,41 @@ def _touch(x: float, hit: np.ndarray, right: np.ndarray, cl: np.ndarray) -> dict
     return r
 
 
+FLIP_BUCKETS = (0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0001)
+FLIP_KINDS = ("cp25", "cp50", "cp75", "cp90", "called")
+
+
+def flip_check(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """The live flip watch says: chance the call's side is behind before the close ≈ 2 × (1 − confidence)
+    (D41). Here: that estimate against how often the side's price really fell to 50¢ or less."""
+    out: list[dict[str, Any]] = []
+    if df.empty:
+        return out
+    d = df[df["kind"].isin(FLIP_KINDS) & np.isfinite(df["low"].to_numpy(float))]
+    for (hz, kind), g in d.groupby(["horizon", "kind"], sort=True):
+        conf = g["conf"].to_numpy(float)
+        hit = g["low"].to_numpy(float) <= 0.5 + 1e-9
+        cl = ((g["t_close"].to_numpy() - 1) // 3600).astype(np.int64)
+        for lo, hi in itertools.pairwise(FLIP_BUCKETS):
+            m = (conf >= lo) & (conf < hi)
+            if m.sum() < MIN_N:
+                continue
+            pred = float(np.minimum(1.0, 2 * (1 - conf[m])).mean())
+            out.append({"horizon": hz, "kind": kind, "conf": [lo, min(hi, 1.0)], "n": int(m.sum()),
+                        "predicted": round(pred, 4), "observed": _share(hit[m], cl[m])})
+    return out
+
+
+def flip_lines(rep: dict[str, Any]) -> list[str]:
+    rows = rep.get("flip_check") or []
+    out = ["Flip check (D41): predicted chance the call's side is behind before the close, 2 × (1 − confidence), "
+           "against how often its price really fell to 50¢ or less. window | call | confidence | calls | predicted | observed (95% CI)"]
+    for r in rows:
+        out.append(f"{r['horizon']} | {KIND_LABEL.get(r['kind'], r['kind'])} | {r['conf'][0] * 100:.0f}–{r['conf'][1] * 100:.0f}% | "
+                   f"{r['n']:,} | {r['predicted'] * 100:.0f}% | {_p(r['observed'])}")
+    return out
+
+
 def summarise(df: pd.DataFrame) -> dict[str, Any]:
     groups = []
     if not df.empty:
@@ -199,7 +235,7 @@ def summarise(df: pd.DataFrame) -> dict[str, Any]:
                     continue
                 groups.append({"horizon": hz, "kind": kind, "label": KIND_LABEL.get(kind, kind), "min_conf": band,
                                **summarise_group(g)})
-    return {"groups": groups, "rows": len(df), "markets": int(df["slug"].nunique()) if not df.empty else 0,
+    return {"groups": groups, "flip_check": flip_check(df), "rows": len(df), "markets": int(df["slug"].nunique()) if not df.empty else 0,
             "from": int(df["t_close"].min()) if not df.empty else None,
             "to": int(df["t_close"].max()) if not df.empty else None}
 

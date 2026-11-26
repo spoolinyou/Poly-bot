@@ -160,6 +160,11 @@ class MarketData:
     prior: list[tuple[int, int]] = field(default_factory=list)
     # the BTC window with the same start and length (for ETH/SOL/XRP)
     btc_price_to_beat: float | None = None
+    # best bid / ask through the window (features that look back to the open). Empty = take them from
+    # the book snapshots above; the live store passes its own, longer copy (it trims full books).
+    best_ts: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    best_bid: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    best_ask: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
     @property
     def window_s(self) -> int:
@@ -171,13 +176,19 @@ class MarketData:
         s = int(np.searchsorted(self.sib_ts, t, side="right"))
         # an earlier window's result is public once its close value has printed (~1 s after its close)
         prior = [o for (tc, o) in self.prior if tc + 2 <= t]
+        if self.best_ts.shape[0]:
+            q = int(np.searchsorted(self.best_ts, t, side="right"))
+            bts, bb, ba = self.best_ts[:q], self.best_bid[:q], self.best_ask[:q]
+        else:
+            bts, bb, ba = self.book_ts[:k], self.bid_px[:k, 0], self.ask_px[:k, 0]
         # The stamped price to beat is deliberately not passed on: a feature reads the open value
         # from the index ticks that had arrived (features.observed_open), so it cannot use a stamp
         # that did not exist yet.
         return MarketView(self.slug, self.asset, self.horizon, self.t_open, self.t_close, float(t),
                           self.book_ts[:k], self.bid_px[:k], self.bid_qty[:k], self.ask_px[:k], self.ask_qty[:k],
                           self.tr_ts[:j], self.tr_px[:j], self.tr_qty[:j], self.tr_sign[:j],
-                          self.sib_horizon, self.sib_ts[:s], self.sib_bid[:s], self.sib_ask[:s], prior)
+                          self.sib_horizon, self.sib_ts[:s], self.sib_bid[:s], self.sib_ask[:s], prior,
+                          bts, bb, ba)
 
 
 @dataclass
@@ -202,6 +213,9 @@ class MarketView:
     sib_bid: np.ndarray
     sib_ask: np.ndarray
     prior: list[int]
+    best_ts: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    best_bid: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    best_ask: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
     @property
     def window_s(self) -> int:
@@ -216,6 +230,16 @@ class MarketView:
         if not (0.0 < b < a < 1.0):
             return None
         return b, a, float(self.bid_qty[-1, 0]), float(self.ask_qty[-1, 0])
+
+    def best_mids(self, times: np.ndarray) -> np.ndarray:
+        """The best-price mid in force at each of `times` (NaN where none, or crossed)."""
+        k = np.searchsorted(self.best_ts, times, side="right") - 1
+        ok = k >= 0
+        kk = np.where(ok, k, 0)
+        b = np.where(ok, self.best_bid[kk] if self.best_bid.shape[0] else np.nan, np.nan)
+        a = np.where(ok, self.best_ask[kk] if self.best_ask.shape[0] else np.nan, np.nan)
+        good = (b > 0) & (b < a) & (a < 1)
+        return np.where(good, (a + b) / 2, np.nan)
 
     def mid_at(self, back_s: float) -> float:
         """Book mid as of `back_s` seconds before t (NaN if none)."""

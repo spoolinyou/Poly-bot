@@ -117,6 +117,11 @@ jobs:
         run: |
           bash infra/scripts/edge_job.sh "$REF" dips --show 1h > /tmp/d3.sh
           SSM_OUTPUT_FILE=/tmp/d3.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/d3.sh 600
+      - name: "Flip check: predicted vs real chance a call's side falls behind"
+        if: env.EDGE_MODE == 'dips'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" dips --show flip > /tmp/d4.sh
+          SSM_OUTPUT_FILE=/tmp/d4.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/d4.sh 600
       - name: Summary, coverage, spot-to-Polymarket delay, what is not recorded
         if: env.EDGE_MODE != 'dips'
         run: |
@@ -177,7 +182,7 @@ jobs:
           {
             echo "## Edge research — $(date -u '+%Y-%m-%d %H:%M UTC')"
             echo "Backtest on recorded live data. Final-slice numbers are out of sample; fees (Θ = 0.095) and 1¢ slippage are included. Nothing here is a paper or live result."
-            for f in dips d0 d1 d2 d3 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10; do
+            for f in dips d0 d1 d2 d3 d4 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10; do
               [ -f "/tmp/$f.out" ] || continue
               echo ""; echo '```'
               cut -c1-900 "/tmp/$f.out"

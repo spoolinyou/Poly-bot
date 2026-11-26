@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("dips", help="after a call: how often the called side gets cheaper before the close")
     d.add_argument("--out", default=DEFAULT_OUT)
     d.add_argument("--days", type=int, default=30)
-    d.add_argument("--show", choices=["5m", "15m", "1h", "5m-model", "5m-price"], default=None,
+    d.add_argument("--show", choices=["5m", "15m", "1h", "5m-model", "5m-price", "flip"], default=None,
                    help="print one window length's table from the last saved run instead of running")
     sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
     a = ap.parse_args(argv)
@@ -50,8 +50,12 @@ def main(argv: list[str] | None = None) -> int:
             if not f.exists():
                 print("no dips run yet")
                 return 1
+            rep = json.loads(f.read_text())
+            if a.show == "flip":
+                print("\n".join(dips.flip_lines(rep)))
+                return 0
             hz, _, kinds = a.show.partition("-")
-            print("\n".join(dips.table_lines(json.loads(f.read_text()), hz, kinds or "all")))
+            print("\n".join(dips.table_lines(rep, hz, kinds or "all")))
             return 0
         rep = dips.main_run(a.out, a.days)
         print("\n".join(dips.report_lines(rep)[:6]))

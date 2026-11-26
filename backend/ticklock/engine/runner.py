@@ -77,6 +77,7 @@ from ticklock.signals.engine import (
     evaluate,
     resolve,
 )
+from ticklock.signals.flipwatch import flip_watch
 from ticklock.signals.ledger import CallLedger, side_price
 from ticklock.store import current_settings, get_control, set_control, upsert_market
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
@@ -92,6 +93,7 @@ log = logging.getLogger("ticklock.engine")
 MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
 ENSEMBLE_EVERY_S = 5.0
+PERP_EVERY_S = 30.0          # Kraken perpetual candles for the futures algo
 ENSEMBLE_LATE_MS = 10_000    # a checkpoint read may come at most this long after the checkpoint
 SEED_BATCH = 2_000
 EDGE_SLIPPAGE = 0.01         # as in the research (edge config SLIPPAGE)     # how often the algorithm ensemble re-votes on each open market (D38)
@@ -125,6 +127,9 @@ class MarketCtx:
     graded: bool = False
     result: str | None = None         # WIN | LOSS | VOID once graded (shown as the slot's "last" call)
     ensemble: dict[str, Any] | None = None   # the algorithm ensemble's latest vote (D38)
+    # one reading a second for the flip watch: (second, P(UP) of the call, z) — D41
+    p_hist: deque[tuple[float, float, float | None]] = field(default_factory=lambda: deque(maxlen=90))
+    e_hist: deque[tuple[float, float]] = field(default_factory=lambda: deque(maxlen=20))   # (s, ensemble P(UP))
     status_checked_ms: int = 0        # last direct status check while a pre-listed window opens
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
@@ -260,6 +265,7 @@ class Engine:
                  self._loop(self._tick, self.TICK_MS / 1000), self._loop(self._publish, 0.5),
                  self._loop(self._discover, 20.0), self._loop(self._heartbeat, 1.0),
                  self._loop(self._refresh_opening, 1.0), self._loop(self._ensemble, ENSEMBLE_EVERY_S),
+                 self._loop(self._fetch_perp, PERP_EVERY_S),
                  self._seed_live_store(),
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
@@ -619,6 +625,20 @@ class Engine:
                 best = c
         return (best.slug, best.market.horizon, best.market.window_start_ms // 1000) if best else None
 
+    async def _fetch_perp(self) -> None:
+        """Kraken perpetual 1-minute candles for the futures algo (public, no key), the same source and
+        function the research uses. Off the event loop; a failure only leaves that algo without inputs."""
+        if self.ensemble_model is None:
+            return
+        from ticklock.research.edge.loader import fetch_perp
+        now = now_ms() // 1000
+        for a in ("btc", "eth", "sol", "xrp"):
+            t, c, note = await asyncio.to_thread(fetch_perp, a, now - 2 * 3600, now, 10.0)
+            if t.shape[0]:
+                self.live_store.set_perp(a, t, c)
+            elif not note.startswith("ok"):
+                log.info("perpetual candles for %s: %s", a, note)
+
     def _provisional_results(self, at: int) -> None:
         """A window's result as the Engine reads it from the settlement index, 2 s after the close: the
         research counts a result from then on, and the venue's settlement can take much longer. The
@@ -687,6 +707,11 @@ class Engine:
                 vote["why_not"] = f"warming up: {warm:.0%} of the last 3 h of spot data held"
             elif not vote["usable"]:
                 vote["why_not"] = f"only {vote['voting']} of {len(ensemble_mod.ALGOS)} algos have enough inputs"
+            ctx.e_hist.append((at / 1000, vote["p_up"]))
+            then = next((h for h in ctx.e_hist if at / 1000 - h[0] >= 25), None)
+            if then is not None:
+                d = vote["p_up"] - then[1]
+                vote["trend_30s"] = round(d if vote["side"] == "UP" else -d, 4)
             vote = self._price_vote(ctx, {**vote, "at": at, "trained_through": model.get("trained_through"),
                                           "model": model_id}, at)
             ctx.ensemble = vote
@@ -923,6 +948,9 @@ class Engine:
             ctx.p_index_only = fv_idx.p_up if fv_idx else None
             ctx.p_spot = fv.p_up if fv else None
             p_cal = self.calibrator.apply(fv.p_up, mk.horizon) if fv else None
+            if p_cal is not None and fv is not None and at >= mk.window_start_ms and (
+                    not ctx.p_hist or at // 1000 > ctx.p_hist[-1][0]):
+                ctx.p_hist.append((float(at // 1000), float(p_cal), fv.z))
             theta = mk.fee_coefficient or DEFAULT_TAKER_THETA
             cond = self._conditions(ctx, at)
             sig = evaluate(ctx.call, now_ms=at, fv=fv, p_cal_up=p_cal, book=ctx.book, theta=theta,
@@ -1344,6 +1372,10 @@ class Engine:
             # the live index price, estimated from the constituent exchanges (model/rawindex.py)
             "live_value": live_now,
             "live_age_ms": live_age,
+            # how likely the call is to be behind before the close, and which way it is heading (D41)
+            "flip": flip_watch(list(ctx.p_hist), sig.side if sig and sig.side else None,
+                               max(0.0, (mk.window_end_ms - at) / 1000))
+            if ctx.p_hist and at < mk.window_end_ms else None,
             "state": sig.state.value if sig else State.WATCHING.value,
             "label": LABELS[sig.state] if sig else "WATCHING",
             # the model's call while a risk filter blocks trading (same as state otherwise)

@@ -589,3 +589,29 @@ Chosen: show both, each with its distance from the price to beat — "Price now 
 estimate of the live index from the constituent exchanges, and "60 s avg (settles)" with the model's
 σ. Alternative: show only the live price (rejected: the average is what decides the outcome, and the
 gap between the two is useful). The live value is an estimate (tracking error reported on Health).
+
+## D41 — Ten algos, readable vote weights, and a flip watch (2026-11-26, owner's request)
+
+Owner: add more algos; show when a call is about to flip; make the vote weights visible ("3 votes could
+mean 15% and an opposing one 30% while the card still says 4/7 agree").
+
+- **Three more algos (10):** *Higher timeframes* (spot return over 5 min, 15 min, 1 h, 2 h — new),
+  *Crowd drift* (Polymarket mid since the open, its place in the window's range, gap to its 2-minute
+  average — new; the live store keeps best bid/ask since the open for these), *Futures* (Kraken
+  perpetual premium vs its last hour and its lead over spot — researched before but never live; the
+  Engine now fetches the candles every 30 s with the research's own function). Parity tests cover
+  all of them. FEATURE_VERSION 5, model version 3: the next research run refits; until then the
+  algos say the model file was refused.
+- **Weights:** each algo's pull = its combiner weight × its own log-odds; the card shows the share of
+  the total pull on each side ("▲ UP 15% of the weight · 3 algos | 2 algos · ▼ DOWN 85%") and the
+  biggest pulls; the market page lists every algo with its share. The head count stays in the data,
+  not on the card. The paper strategy (v2) now needs ≥ 65% of the pull and ≥ 6 algos on its side.
+- **Flip watch:** on every card, chance the call's side is behind the price to beat at some point
+  before the close ≈ 2 × (1 − confidence) (reflection principle for a driftless walk), the trend over
+  30 s, and seconds to the line at the current pace. Badges: FLIP RISK (≥ 35%, or the line within
+  60 s), WATCH (≥ 20% or heading to the line), BEHIND NOW. The edge research `dips` mode prints a
+  "flip check" of the estimate against how often the side's price really fell to 50¢ or less.
+  Spot check from the 2026-11-25 dips run (5-minute, ≥ 75% sure): model at 25% right 78% → estimate
+  ~44%, really reached 50¢ 40%; at 50%, 86% → ~28% vs 25%; at 75%, 93% → ~14% vs 11%.
+- Alternatives: a fitted flip model from the signal history (later, once the flip check shows the
+  estimate is off); adding hour-of-day as an algo (UNPROVEN until weeks of data).

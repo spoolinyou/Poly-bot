@@ -27,7 +27,7 @@ from ticklock.research.edge import features
 from ticklock.research.edge.dataset import assign_split
 from ticklock.research.edge.stats import cluster_mean, fit_logit, logloss, pnl_per_contract, share_ci, sigmoid
 
-MODEL_VERSION = 2
+MODEL_VERSION = 3
 # The Engine applies a model only if the code that fitted it computes features and votes exactly as
 # the Engine's own deployed code does (same files, byte for byte), and only while it is fresh.
 CODE_FILES = ("features.py", "series.py", "dataset.py", "livedata.py", "ensemble.py", "config.py")
@@ -36,7 +36,7 @@ MIN_SD = 1e-6                     # a scale this small (or coefficients this lar
 MAX_COEF = 1e3
 # An algo "votes" only with at least half of its inputs; the ensemble votes only with enough algos.
 MIN_INPUT_SHARE = 0.5
-MIN_VOTING = 5
+MIN_VOTING = 6
 MIN_COVERAGE = 0.9               # share of the last 3 h of spot data the store must hold
 
 
@@ -79,6 +79,12 @@ ALGOS: tuple[Algo, ...] = (
           "cu_boundary_flow")),
     Algo("streak", "Streak", "Results of the previous windows of the same coin and length",
          ("st_prev1", "st_prev3", "st_prev5")),
+    Algo("timeframes", "Higher timeframes", "Spot return over 5 minutes, 15 minutes, 1 hour and 2 hours",
+         ("htf_ret_5m", "htf_ret_15m", "htf_ret_1h", "htf_ret_2h")),
+    Algo("crowd", "Crowd drift", "Polymarket's own price: move since the open, place in its range, gap to its 2-minute average",
+         ("pm_mid_ret_open", "pm_range_pos", "pm_mid_dev_120s")),
+    Algo("futures", "Futures", "Kraken perpetual future: premium over spot vs its last hour, and its lead over spot",
+         ("dv_basis_dev", "dv_perp_lead")),
 )
 ALGO_NAMES = tuple(a.name for a in ALGOS)
 HORIZONS = tuple(cfg.HORIZON_S)
@@ -276,12 +282,24 @@ def apply(model: dict[str, Any], feats: dict[str, float], horizon: str) -> dict[
     if not (math.isfinite(p_up) and np.isfinite(logits).all()):
         raise InvalidModel("the model produced a number that is not finite")
     side = "UP" if p_up >= 0.5 else "DOWN"
-    for v in votes:
+    # Each algo's pull on the combined vote: its weight in the combiner × its own log-odds. An algo
+    # with a negative weight that says UP pulls toward DOWN, so the direction shown is the pull's.
+    st = model["stack"].get(horizon) or model["stack"]["*"]
+    pulls = np.asarray(st["coef"], dtype=float) * logits
+    total = float(np.abs(pulls).sum())
+    for v, pull in zip(votes, pulls, strict=True):
         v["votes"] = v["inputs"] >= MIN_INPUT_SHARE * v["of"]
+        v["pull"] = round(float(pull), 4)
+        v["share"] = round(abs(float(pull)) / total, 4) if total > 0 else 0.0
+        v["toward"] = "UP" if pull > 0 else ("DOWN" if pull < 0 else None)
     agree = sum(1 for v in votes if v["votes"] and (v["p_up"] >= 0.5) == (side == "UP"))
     voting = sum(1 for v in votes if v["votes"])
+    up_w = float(pulls[pulls > 0].sum()) / total if total > 0 else 0.5
     return {"p_up": round(p_up, 4), "side": side, "conf": round(max(p_up, 1 - p_up), 4), "agree": agree,
-            "voting": voting, "usable": voting >= MIN_VOTING, "algos": votes}
+            "voting": voting, "usable": voting >= MIN_VOTING, "algos": votes,
+            "weight_up": round(up_w, 4), "weight_side": round(up_w if side == "UP" else 1 - up_w, 4),
+            "pulling_up": int((pulls > 0).sum()), "pulling_down": int((pulls < 0).sum()),
+            "base": round(float(st["intercept"]), 4)}
 
 
 # --------------------------------------------------------------------------- evaluation (report)

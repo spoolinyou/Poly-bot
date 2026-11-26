@@ -43,14 +43,28 @@ export type GridRow = {
    *  there is no model yet, the vote is stale, or the window has not opened. Research stage, paper only. */
   ensemble?: EnsembleVote | null;
   ensemble_status?: string;
+  flip?: FlipWatch | null;
 };
 
-export type AlgoVote = { name: string; label: string; p_up: number; inputs: number; of: number; votes?: boolean };
+export type AlgoVote = { name: string; label: string; p_up: number; inputs: number; of: number; votes?: boolean;
+  /** Its pull on the combined vote (combiner weight × its log-odds), its share of all the pull, and which side it pulls to. */
+  pull?: number; share?: number; toward?: "UP" | "DOWN" | null };
 export type EnsembleVote = {
   p_up: number; side: "UP" | "DOWN"; conf: number; agree: number; voting: number; algos: AlgoVote[];
   at: number; price: number | null; edge: number | null; trained_through?: number | null;
   /** False while warming up or with too few algos holding inputs: shown, never graded or traded. */
   usable?: boolean; why_not?: string; model?: string;
+  /** Share of the combined pull toward UP, and toward the vote's side; how many algos pull each way. */
+  weight_up?: number; weight_side?: number; pulling_up?: number; pulling_down?: number;
+  /** Change in the vote's confidence over ~30 s (+ = firming). */
+  trend_30s?: number;
+};
+
+/** Flip watch (D41): chance the call's side is behind at some point before the close, its trend, and
+ *  seconds until it reaches the line at the current pace. */
+export type FlipWatch = {
+  side: "UP" | "DOWN"; conf: number; chance: number; trend_30s: number | null; toward: boolean | null;
+  eta_s: number | null; level: "low" | "watch" | "high" | "behind";
 };
 
 /** One read of the call ledger: side, confidence, and when in the window (0–1). */

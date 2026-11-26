@@ -13,11 +13,11 @@ const vote: EnsembleVote = {
 afterEach(cleanup);
 
 describe("EnsemblePanel", () => {
-  it("shows the combined side, how many algos agree, and one bar per algo", () => {
-    const { container } = render(<EnsemblePanel v={vote} status="ok" />);
+  it("shows the combined side and how the weight splits between UP and DOWN", () => {
+    const { container } = render(<EnsemblePanel v={{ ...vote, weight_up: 0.2, weight_side: 0.8, pulling_up: 1, pulling_down: 5 }} status="ok" />);
     expect(screen.getByText(/DOWN 78%/)).toBeTruthy();
-    expect(screen.getByText("5/6 agree")).toBeTruthy();
-    expect(container.querySelectorAll("[aria-label=\"Each algorithm's P(Up)\"] > div").length).toBe(7);
+    expect(container.textContent).toMatch(/UP 20%.*of the weight · 1 algo(?!s)/);
+    expect(container.textContent).toMatch(/5 algos · ▼ DOWN 80%/);
   });
   it("says why there is no vote instead of showing nothing", () => {
     render(<EnsemblePanel v={null} status="waiting for the first research run" />);

@@ -9,6 +9,7 @@ import { cents, clock, countdown, num, pct, time, usd } from "../lib/format";
 import { useApi, useLive, useNow } from "../lib/hooks";
 import { STATE_STYLE } from "../lib/states";
 import { HORIZON_LABEL, type Grid, type MarketLive } from "../lib/types";
+import { AlgoTable, FlipWatchLine } from "./Grid";
 
 type Meta = {
   market: {
@@ -138,6 +139,8 @@ export default function MarketPage() {
         <div className="card"><div className="text-[11px] uppercase text-muted">Edge after fees</div><div className={clsx("num text-lg font-semibold", (row?.edge ?? 0) > 0 && "text-up")}>{cents(row?.edge)}</div></div>
       </div>
       {row?.reason && <p className="text-sm text-muted">{row.reason}</p>}
+      {row && !settled && <FlipWatchLine f={row.flip} />}
+      {row?.ensemble && row.ensemble.usable !== false && !settled && <AlgoTable v={row.ensemble} />}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="The whole window: price vs price to beat, with every call" className="lg:col-span-2">
           {series.error ? <ErrorBox error={series.error} /> : <LineChart label="Index price chart" lines={priceLines} refs={refs} marks={marks} range={span} height={320} />}

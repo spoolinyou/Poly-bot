@@ -101,17 +101,22 @@ def test_the_model_file_round_trips_and_applies(worlds: dict[str, Any]) -> None:
     feats = {k: float(row[k]) for k in features.NAMES}
     out = ensemble.apply(model, feats, "5m")
     assert out["side"] in ("UP", "DOWN") and 0.5 <= out["conf"] <= 1
-    assert len(out["algos"]) == len(ensemble.ALGOS) and out["voting"] == len(ensemble.ALGOS)
+    assert len(out["algos"]) == len(ensemble.ALGOS)
+    assert out["voting"] >= ensemble.MIN_VOTING and out["usable"] is True
     assert out["agree"] <= out["voting"]
     # an algo with no inputs has no view (its vote is its baseline, and it is not counted as voting)
     blank = ensemble.apply(model, {k: (math.nan if k.startswith("st_") else v) for k, v in feats.items()}, "5m")
     streak = next(a for a in blank["algos"] if a["name"] == "streak")
-    assert streak["inputs"] == 0 and blank["voting"] == len(ensemble.ALGOS) - 1
+    assert streak["inputs"] == 0 and blank["voting"] == out["voting"] - 1
     # a horizon the model has no fit for falls back to the pooled one
     assert ensemble.apply(model, feats, "1h")["side"] in ("UP", "DOWN")
+    # each algo's pull: shares add to 1, the side holding most of the pull is the side of the vote
+    assert sum(a["share"] for a in out["algos"]) == pytest.approx(1.0, abs=1e-3)
+    assert out["weight_side"] >= 0.5 and out["pulling_up"] + out["pulling_down"] <= len(ensemble.ALGOS)
+    assert all(a["toward"] in ("UP", "DOWN", None) for a in out["algos"])
     # with too few algos holding enough inputs the vote is shown but not usable
     thin = ensemble.apply(model, {k: (v if k.startswith("st_") else math.nan) for k, v in feats.items()}, "5m")
-    assert thin["voting"] == 1 and thin["usable"] is False and out["usable"] is True
+    assert thin["voting"] <= 2 and thin["usable"] is False
 
 
 def test_an_old_model_is_refused() -> None:
@@ -276,3 +281,27 @@ def test_the_live_store_keeps_only_the_book_history_the_features_read(monkeypatc
     assert kept_all == len(dense)
     bad = [k for k in features.NAMES if not ((math.isnan(full[k]) and math.isnan(trimmed[k])) or math.isclose(full[k], trimmed[k], rel_tol=1e-9, abs_tol=1e-12))]
     assert bad == []
+
+
+def test_the_futures_inputs_live_equal_research_once_the_engine_has_the_candles() -> None:
+    rng = np.random.default_rng(31)
+    n = livedata.SPAN_S + 900
+    raw, b = synth.make_asset("btc", T0, n, rng)
+    rec = _as_recorded(raw)
+    t = T0 + livedata.SPAN_S + 600
+    t_open = t - 150 - (t - 150) % 300
+    md = synth.make_market(raw, b, "5m", t_open, rng)
+    perp_t = np.arange(T0, t - 61, 60, dtype=np.int64)
+    perp_c = np.asarray([float(raw.ex_mid[0, int(pt - T0 + 59)]) * 1.0004 for pt in perp_t]) + rng.normal(0, 2, perp_t.shape[0])
+    rec.perp_t, rec.perp_close = perp_t, perp_c
+    want = dataset.build_rows(md, rec, None, ((t - t_open) / 300,), (0,))[0]
+    idx, spot = livedata.seed_rows_from_asset(rec)
+    store = livedata.LiveStore()
+    store.on_rows("index", [r for r in idx if r["ts"].timestamp() <= t + 1])
+    store.on_rows("spot", [r for r in spot if r["ts"].timestamp() <= t])
+    store.on_rows("book", [r for r in _book_rows(md) if r["ts"].timestamp() <= t + 1])
+    store.set_perp("btc", perp_t, perp_c)
+    got = store.features_for([store.market_data(md.slug, "btc", "5m", t_open, t_open + 300)], t)[md.slug]
+    assert math.isfinite(want["dv_basis_dev"]) and got["dv_basis_dev"] == pytest.approx(want["dv_basis_dev"], rel=1e-6)
+    for k in ("dv_perp_lead", "htf_ret_1h", "htf_ret_2h", "pm_mid_ret_open", "pm_range_pos", "pm_mid_dev_120s"):
+        assert (math.isnan(want[k]) and math.isnan(got[k])) or got[k] == pytest.approx(want[k], rel=1e-6, abs=1e-9), k

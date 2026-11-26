@@ -87,8 +87,8 @@ def _sig(state: State = State.UNDECIDED, side: str = "UP") -> Signal:
 
 
 def _vote(**kw: Any) -> dict[str, Any]:
-    v = {"side": "DOWN", "p_up": 0.18, "conf": 0.82, "agree": 6, "voting": 7, "edge": 0.05, "price": 0.75,
-         "at": now_ms(), "usable": True}
+    v = {"side": "DOWN", "p_up": 0.18, "conf": 0.82, "agree": 7, "voting": 9, "edge": 0.05, "price": 0.75,
+         "at": now_ms(), "usable": True, "weight_side": 0.8}
     return {**v, **kw}
 
 
@@ -107,7 +107,8 @@ def test_the_ensemble_strategy_buys_the_ensembles_side_not_the_models() -> None:
 @pytest.mark.parametrize("vote,elapsed", [
     (_vote(conf=0.70, p_up=0.30), 0.2),          # not sure enough
     (_vote(edge=0.01), 0.2),                     # edge after fees too small
-    (_vote(agree=4), 0.2),                       # too few algos agree
+    (_vote(agree=5), 0.2),                       # too few algos agree
+    (_vote(weight_side=0.55), 0.2),              # most algos agree but most of the pull is elsewhere
     (_vote(), 0.7),                              # past half-way
     (_vote(at=now_ms() - 60_000), 0.2),          # stale vote
     (_vote(edge=None), 0.2),                     # no price to buy at
@@ -131,7 +132,7 @@ def test_the_ensembles_reads_are_graded_next_to_the_models() -> None:
     led.observe_ensemble(_vote(conf=0.62, p_up=0.38), 0.11, _book(), Decimal("0.095"), 0.75, 0.55)
     led.observe_ensemble(_vote(), 0.26, _book(), Decimal("0.095"), 0.75, 0.55)
     assert {"e_cp10", "e_lean", "e_cp25", "e_called"} <= set(led.reads)
-    assert led.reads["e_called"]["frac"] == 0.26 and led.reads["e_called"]["agree"] == 6
+    assert led.reads["e_called"]["frac"] == 0.26 and led.reads["e_called"]["agree"] == 7
     assert led.reads["e_cp10"]["price"] == pytest.approx(0.40)            # DOWN costs 1 - bid
     row = led.row(outcome="DOWN", result="VOID", final_side=None, final_state="WATCHING", final_conf=None)
     assert row["reads"]["e_called"]["right"] is True and row["reads"]["e_lean"]["right"] is True
@@ -180,7 +181,7 @@ async def test_seeding_feeds_rows_in_small_batches(tmp_path: Path, monkeypatch: 
 
 
 def test_the_strategy_is_listed_as_research_stage_and_paper_only() -> None:
-    assert SPEC.params["min_agree"] == 5 and "paper" in SPEC.description
+    assert SPEC.params["min_agree"] == 6 and SPEC.params["min_weight"] == 0.65 and "paper" in SPEC.description
     assert dataclasses.is_dataclass(strategies.Intent)
     _ = MarketCall, MarketCtx
 
@@ -243,3 +244,16 @@ def test_the_raw_estimator_reports_its_newest_second() -> None:
     est.update_basis(99, 10.0 + 99 - 29.5)
     sec, v = est.latest() or (0, 0.0)
     assert sec == 99 and abs(v - 109.0) < 1e-6
+
+
+async def test_the_card_carries_the_flip_watch(tmp_path: Path) -> None:
+    eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    try:
+        cur = _ctx(_mk(now_ms() - 60_000))
+        s0 = now_ms() // 1000 - 30
+        for k in range(31):
+            cur.p_hist.append((float(s0 + k), 0.9 - 0.003 * k, 1.5 - 0.02 * k))
+        f = eng._market_row(cur, now_ms())["flip"]
+        assert f is not None and f["side"] == "UP" and f["toward"] is True and f["chance"] == pytest.approx(0.38, abs=0.01)
+    finally:
+        await eng.client.close()

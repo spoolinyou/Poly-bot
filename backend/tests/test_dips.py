@@ -103,3 +103,16 @@ def test_a_cheaper_entry_on_calls_that_still_win_shows_up_as_profit() -> None:
 def test_an_empty_table_reports_nothing_without_failing() -> None:
     rep = dips.summarise(pd.DataFrame())
     assert rep["groups"] == [] and "0 of 0 groups" in "\n".join(dips.report_lines(rep))
+
+
+def test_the_flip_check_sets_the_estimate_beside_what_happened() -> None:
+    rows = []
+    for i in range(400):                                   # 85% sure: estimate 30%; really fell to 50c in 25%
+        rows.append({"slug": f"m{i}", "asset": "btc", "horizon": "5m", "kind": "cp50", "side": "UP", "conf": 0.85,
+                     "frac": 0.5, "entry": 0.85, "low": 0.40 if i % 4 == 0 else 0.80, "low_frac": 0.7,
+                     "right": i % 4 != 0, "t_close": T + 600 * i, "theta": 0.095})
+    fc = dips.summarise(pd.DataFrame(rows))["flip_check"]
+    r = next(x for x in fc if x["kind"] == "cp50")
+    assert r["n"] == 400 and r["predicted"] == pytest.approx(0.30) and r["observed"][0] == pytest.approx(0.25)
+    text = "\n".join(dips.flip_lines({"flip_check": fc}))
+    assert "5m | Model at 50% | 80–90% | 400 | 30% | 25%" in text

@@ -117,3 +117,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Research mode `dips`: lowest later price of the called side, right-given-dip, resting-limit EV; tests incl. Postgres
 - [x] Run on the server and write the findings into `docs/edge-research-results.md` (run 45685994482)
 - [ ] 1-hour resting-buy pattern (UNPROVEN, < 300 fills): re-run in 2–3 weeks; paper strategy only if it holds
+
+## 19. Ten algos, weights, flip watch (D41)
+- [x] Higher timeframes, crowd drift, futures algos; pull shares; flip watch; flip check in research
+- [ ] Deployed, model refitted, verified (heartbeat ensemble ok; perp candles fetched; flip check printed)
+

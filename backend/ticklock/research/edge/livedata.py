@@ -166,6 +166,9 @@ class _Book:
         self.ts: list[float] = []
         self.rows: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
         self.tr: list[tuple[float, float, float, float]] = []
+        # best bid / ask of every snapshot, kept as long as trades (the crowd-drift features look back
+        # to the window's open; full books are trimmed to a few minutes)
+        self.best: list[tuple[float, float, float]] = []
 
 
 def _levels(raw: list[Any], reverse: bool) -> tuple[np.ndarray, np.ndarray]:
@@ -182,6 +185,8 @@ class LiveStore:
         self.books: dict[str, _Book] = defaultdict(_Book)
         self.results: dict[tuple[str, str], deque[tuple[int, int]]] = defaultdict(lambda: deque(maxlen=8))
         self.lock = threading.Lock()        # rows arrive on the event loop; votes compute in a thread
+        # Kraken perpetual 1-minute candles per coin (open time s, close), replaced on every fetch
+        self.perp: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
     # ---------------------------------------------------------------- the recorder's rows
     def on_rows(self, kind: str, rows: list[dict[str, Any]]) -> None:
@@ -210,6 +215,11 @@ class LiveStore:
                 cut = bisect.bisect_right(b.ts, ts - BOOK_KEEP_S) - 1      # keep the snapshot in force then
                 if cut >= _TRIM_BATCH:
                     del b.ts[:cut], b.rows[:cut]
+                b.best.append((ts, float(bp[0]), float(ap[0])))
+                if len(b.best) > _TRIM_BATCH and b.best[_TRIM_BATCH][0] < ts - TRADE_KEEP_S:
+                    keep = bisect.bisect_left([x[0] for x in b.best], ts - TRADE_KEEP_S) - 1
+                    if keep > 0:
+                        del b.best[:keep]
             elif kind == "trade":
                 side = str(r.get("taker_side") or "")
                 sign = 1.0 if "BUY" in side else (-1.0 if "SELL" in side else 0.0)
@@ -245,10 +255,18 @@ class LiveStore:
         self.books.pop(slug, None)
 
     # ---------------------------------------------------------------- building research shapes
+    def set_perp(self, asset: str, t: np.ndarray, close: np.ndarray) -> None:
+        with self.lock:
+            self.perp[asset] = (np.asarray(t, dtype=np.int64), np.asarray(close, dtype=float))
+
     def asset_data(self, asset: str, t: int) -> AssetData:
         with self.lock:
             ring = self.assets[asset]
-        return ring.asset_data(asset, t - SPAN_S + 600, t + 1, self.lock)
+            perp = self.perp.get(asset)
+        a = ring.asset_data(asset, t - SPAN_S + 600, t + 1, self.lock)
+        if perp is not None:
+            a.perp_t, a.perp_close = perp
+        return a
 
     def market_data(self, slug: str, asset: str, horizon: str, t_open: int, t_close: int,
                     sibling: tuple[str, str, int] | None = None) -> MarketData:
@@ -264,6 +282,11 @@ class LiveStore:
                         np.asarray([x[0] for x in tr], dtype=float), np.asarray([x[1] for x in tr], dtype=float),
                         np.asarray([x[2] for x in tr], dtype=float), np.asarray([x[3] for x in tr], dtype=float),
                         prior=[x for x in self.results.get((asset, horizon), ()) if x[0] <= t_open][-5:])
+        best = [x for x in b.best if x[0] >= lo]
+        if best:
+            md.best_ts = np.asarray([x[0] for x in best], dtype=float)
+            md.best_bid = np.asarray([x[1] for x in best], dtype=float)
+            md.best_ask = np.asarray([x[2] for x in best], dtype=float)
         if sibling is not None:
             sb = self.books.get(sibling[0])
             if sb is not None:

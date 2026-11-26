@@ -51,6 +51,9 @@ _s("pm_micro_minus_mid", G1, "dir", "Polymarket book: size-weighted price minus 
 _s("pm_slope_imb", G1, "dir", "Polymarket book: depth per cent of price, bids vs asks")
 _s("pm_mid_ret_15s", G1, "dir", "Polymarket mid: change over the last 15 s")
 _s("pm_mid_ret_60s", G1, "dir", "Polymarket mid: change over the last 60 s")
+_s("pm_mid_ret_open", G1, "dir", "Crowd drift: Polymarket mid now minus at the window's open")
+_s("pm_range_pos", G1, "dir", "Crowd drift: where the mid sits in its high–low range since the open (−1 low … +1 high)")
+_s("pm_mid_dev_120s", G1, "dir", "Crowd drift: mid minus its average over the last 2 minutes")
 _s("pm_spread", G1, "state", "Polymarket book: spread in dollars")
 _s("pm_depth5", G1, "state", "Polymarket book: log of size over 5 levels, both sides")
 for h in (5, 15, 60):
@@ -121,6 +124,10 @@ _s("ci_donchian_pos", G7, "dir", "Position inside the 20-minute high–low range
 _s("ci_obv_slope", G7, "dir", "On-balance volume over 20 minutes, as a share of volume")
 _s("ci_mfi14", G7, "dir", "Money-flow index (14), centred")
 _s("ci_vol_spike", G7, "state", "Last minute's volume relative to the 20-minute average")
+_s("htf_ret_5m", G7, "dir", "Higher timeframe: spot return over 5 minutes, in volatility units")
+_s("htf_ret_15m", G7, "dir", "Higher timeframe: spot return over 15 minutes, in volatility units")
+_s("htf_ret_1h", G7, "dir", "Higher timeframe: spot return over 1 hour, in volatility units")
+_s("htf_ret_2h", G7, "dir", "Higher timeframe: spot return over 2 hours, in volatility units")
 
 _s("st_prev1", G8, "dir", "Result of the previous window of the same coin and length")
 _s("st_prev3", G8, "dir", "Sum of the previous 3 results")
@@ -467,6 +474,24 @@ def _classic(av: AssetView, out: dict[str, float]) -> None:
     out["vol_of_vol"] = _div(float(rv.std()), float(rv.mean()))
 
 
+def _crowd(mv: MarketView, out: dict[str, float]) -> None:
+    t = mv.t
+    now = float(mv.best_mids(np.asarray([t]))[0]) if mv.best_ts.shape[0] else NAN
+    at_open = float(mv.best_mids(np.asarray([float(mv.t_open)]))[0]) if mv.best_ts.shape[0] else NAN
+    out["pm_mid_ret_open"] = now - at_open
+    rng = NAN
+    if math.isfinite(now) and t > mv.t_open:
+        path = mv.best_mids(np.arange(float(mv.t_open), t + 1e-9, 5.0))
+        path = path[np.isfinite(path)]
+        if path.shape[0] >= 3:
+            hi, lo = float(path.max()), float(path.min())
+            rng = (now - (hi + lo) / 2) / ((hi - lo) / 2) if hi - lo >= 0.01 else 0.0
+    out["pm_range_pos"] = max(-1.0, min(1.0, rng)) if math.isfinite(rng) else NAN
+    recent = mv.best_mids(t - np.arange(0.0, 120.0, 5.0)) if mv.best_ts.shape[0] else np.zeros(0)
+    recent = recent[np.isfinite(recent)]
+    out["pm_mid_dev_120s"] = now - float(recent.mean()) if recent.shape[0] >= 12 and math.isfinite(now) else NAN
+
+
 def _time_features(t: int, out: dict[str, float]) -> None:
     out["tm_sec_to_q15"] = float((900 - t % 900) % 900)
     out["tm_sec_to_hour"] = float((3600 - t % 3600) % 3600)
@@ -562,6 +587,13 @@ def compute(ctx: Ctx) -> dict[str, float]:
                 out["dv_basis_dev"] = float(basis[-1] - np.median(basis[fin])) / (s30 * math.sqrt(60))
                 if fin[-2] and int(av.perp_t[sel[-1]] - av.perp_t[sel[-2]]) == 60:
                     out["dv_perp_lead"] = float(basis[-1] - basis[-2]) / (s30 * math.sqrt(60))
+
+    # ---- higher timeframes
+    for name, hh in (("htf_ret_5m", 300), ("htf_ret_15m", 900), ("htf_ret_1h", 3600), ("htf_ret_2h", 7200)):
+        out[name] = _ret_z(comp, hh, s30)
+
+    # ---- crowd drift: the Polymarket price's own path through the window (sampled every 5 s)
+    _crowd(mv, out)
 
     # ---- streaks
     pr = mv.prior

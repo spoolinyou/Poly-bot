@@ -126,7 +126,8 @@ def _ensemble_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: floa
         return None                                   # a stale vote is no vote
     elapsed = 1 - ctx.seconds_left / max(ctx.window_s, 1)
     if (elapsed > p.get("max_frac_elapsed", 0.5) or float(e["conf"]) < p.get("min_confidence", 0.75)
-            or float(e["edge"]) < float(p.get("min_edge", 0.02)) or int(e.get("agree", 0)) < p.get("min_agree", 5)):
+            or float(e["edge"]) < float(p.get("min_edge", 0.02)) or int(e.get("agree", 0)) < p.get("min_agree", 6)
+            or float(e.get("weight_side", 0.0)) < p.get("min_weight", 0.65)):
         return None
     return Intent(e["side"], called_fraction,
                   f"algos {e['agree']}/{e['voting']} agree, {float(e['conf']):.0%} sure, edge {float(e['edge']) * 100:.1f}¢",
@@ -156,14 +157,15 @@ CANDIDATES: list[StrategySpec] = [
                  "Buy the called side only when it already costs at least the minimum price (default 85¢). "
                  "Paper trades 2026-11-09 → 11-12 at 85¢+ won 162 of 169 had they been held; one loss costs "
                  "about ten wins, so it needs a large sample before it means anything.", {"min_price": 0.85}),
-    StrategySpec("algo_ensemble", "Algorithm ensemble", 1,
-                 "Seven algorithms (trend, oscillators, position, order flow, momentum, custom indicators, streaks) "
-                 "each vote UP or DOWN from their own indicators; a combiner fitted on the recording weighs them. "
-                 "Buys the ensemble's side by half-way when at least 5 of 7 agree, it is at least 75% sure and the "
-                 "edge after fees is at least 2¢. Research shows these indicators add nothing beyond the market "
-                 "price so far (D38): this collects the paper record that settles it.",
-                 {"min_confidence": 0.75, "min_edge": 0.02, "max_frac_elapsed": 0.5, "min_agree": 5,
-                  "max_age_ms": 15_000}),
+    StrategySpec("algo_ensemble", "Algorithm ensemble", 2,
+                 "Ten algorithms (trend, oscillators, position, order flow, momentum, custom indicators, streaks, "
+                 "higher timeframes, crowd drift, futures) each vote UP or DOWN from their own indicators; a "
+                 "combiner fitted on the recording weighs them. Buys the ensemble's side by half-way when at "
+                 "least 65% of the combined pull and 6 algos point that way, it is at least 75% sure and the edge "
+                 "after fees and slippage is at least 2¢. Research shows these indicators add nothing beyond the "
+                 "market price so far (D38): this collects the paper record that settles it.",
+                 {"min_confidence": 0.75, "min_edge": 0.02, "max_frac_elapsed": 0.5, "min_agree": 6,
+                  "min_weight": 0.65, "max_age_ms": 15_000}),
 ]
 
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),

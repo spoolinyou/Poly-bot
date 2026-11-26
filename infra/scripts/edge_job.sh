@@ -24,7 +24,7 @@ case "$mode" in
     while [ $# -gt 0 ]; do
       case "$1" in
         --days) [[ "${2:-}" =~ ^[0-9]{1,3}$ ]] || { echo "bad --days" >&2; exit 2; }; args+=(--days "$2"); shift 2 ;;
-        --show) [[ " 5m 15m 1h 5m-model 5m-price " == *" ${2:-x} "* ]] || { echo "bad --show" >&2; exit 2; }; args+=(--show "$2"); shift 2 ;;
+        --show) [[ " 5m 15m 1h 5m-model 5m-price flip " == *" ${2:-x} "* ]] || { echo "bad --show" >&2; exit 2; }; args+=(--show "$2"); shift 2 ;;
         *) echo "unknown dips option: $1" >&2; exit 2 ;;
       esac
     done ;;
