@@ -118,8 +118,10 @@ export function EnsemblePanel({ v, status, pre }: { v: EnsembleVote | null; stat
 /** One slim bar, one segment per algo: its width is that algo's share of the combined vote, its colour
  *  the side it pulls to (UP segments first). Hover or tap a segment for the algo's name and share. */
 export function VoteStrip({ algos }: { algos: AlgoVote[] }) {
-  const sized = algos.filter((a) => (a.share ?? 0) > 0.005);
-  if (sized.length === 0) {
+  // every algo gets a segment, even one the combiner gives almost no weight: those draw as a thin grey
+  // sliver, so the bar always has all of them (13), never only the ones with weight
+  const weighted = algos.some((a) => (a.share ?? 0) > 0.005);
+  if (!weighted) {
     // an older model without weights: the original equal columns, height = how sure each algo is
     return (
       <div className="mt-1 grid gap-0.5" style={{ gridTemplateColumns: `repeat(${algos.length}, minmax(0, 1fr))` }} aria-label="Each algorithm's P(Up)">
@@ -131,14 +133,16 @@ export function VoteStrip({ algos }: { algos: AlgoVote[] }) {
       </div>
     );
   }
-  const ordered = [...sized.filter((a) => a.toward === "UP").sort((a, b) => (b.share ?? 0) - (a.share ?? 0)),
-                   ...sized.filter((a) => a.toward !== "UP").sort((a, b) => (a.share ?? 0) - (b.share ?? 0))];
+  const pulls = (a: AlgoVote) => a.votes !== false && (a.share ?? 0) > 0.005 && (a.toward === "UP" || a.toward === "DOWN");
+  const ordered = [...algos.filter((a) => pulls(a) && a.toward === "UP").sort((a, b) => (b.share ?? 0) - (a.share ?? 0)),
+                   ...algos.filter((a) => !pulls(a)),
+                   ...algos.filter((a) => pulls(a) && a.toward === "DOWN").sort((a, b) => (a.share ?? 0) - (b.share ?? 0))];
   return (
     <div className="mt-1 flex h-2.5 gap-px overflow-hidden rounded-sm" role="img"
          aria-label={`Vote weight: ${ordered.map((a) => `${a.label} ${a.toward ?? ""} ${pct(a.share ?? 0, 0)}`).join(", ")}`}>
       {ordered.map((a) => (
-        <div key={a.name} title={`${a.label}: ${pullText(a)}`} style={{ flexGrow: a.share ?? 0, flexBasis: 0, minWidth: 2 }}
-             className={clsx(a.votes === false ? "bg-line" : a.toward === "UP" ? "bg-up/80" : "bg-down/80")} />
+        <div key={a.name} title={`${a.label}: ${pullText(a)}`} style={{ flexGrow: a.share ?? 0, flexBasis: 0, minWidth: 3 }}
+             className={clsx(!pulls(a) ? "bg-line" : a.toward === "UP" ? "bg-up/80" : "bg-down/80")} />
       ))}
     </div>
   );
@@ -146,6 +150,7 @@ export function VoteStrip({ algos }: { algos: AlgoVote[] }) {
 
 function pullText(a: AlgoVote): string {
   if (a.votes === false) return `too few inputs (${a.inputs}/${a.of}), ${pct(a.share ?? 0, 0)} of the weight`;
+  if ((a.share ?? 0) <= 0.005) return `almost no weight in the combined vote (its own P(Up) ${pct(a.p_up, 0)})`;
   return `${a.toward === "UP" ? "pulls UP" : a.toward === "DOWN" ? "pulls DOWN" : "no pull"} with ${pct(a.share ?? 0, 0)} of the weight (its own P(Up) ${pct(a.p_up, 0)})`;
 }
 
