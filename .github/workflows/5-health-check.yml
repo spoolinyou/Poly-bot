@@ -121,6 +121,8 @@ jobs:
           psql_q "SELECT h.ts, round(h.latency_ms::numeric), round(extract(epoch FROM h.ts - (SELECT max(e.ts) FROM events e WHERE e.summary LIKE '% starting in % mode%' AND e.ts <= h.ts))) FROM feed_health h WHERE h.feed='engine:loop' AND h.ts > now() - interval '24 hours' ORDER BY h.latency_ms DESC LIMIT 12" 12
           echo "Owner check 2026-11-27 — BTC 15 min window 12:00–12:15 UTC: record | observed from | flips | first CALLED | first LOCKED | final | outcome"
           psql_q "SELECT slug, observed_from, flips, coalesce(reads->'called'->>'side','-') || ' @' || coalesce(reads->'called'->>'frac','-'), coalesce(reads->'locked'->>'side','-') || ' @' || coalesce(reads->'locked'->>'frac','-'), final_side, outcome FROM call_records WHERE asset='btc' AND horizon='15m' AND window_end='2026-11-27 12:15:00+00'" 2
+          echo "Call records repaired after a late start (D56): time | summary"
+          psql_q "SELECT ts, summary FROM events WHERE summary LIKE 'Repaired % call record%' ORDER BY ts DESC LIMIT 3" 3
           echo "Its logged call changes: time | state | side | confidence"
           psql_q "SELECT ts, state, coalesce(side,'-'), confidence FROM signal_events WHERE slug=(SELECT slug FROM call_records WHERE asset='btc' AND horizon='15m' AND window_end='2026-11-27 12:15:00+00' LIMIT 1) AND state IN ('LEAN','CALLED','LOCKED','LOCKED_AT_RISK','FLIPPED','NO_TRADE_NO_EDGE','RESOLVED') ORDER BY ts" 40
           echo "Today's live call records (since 05:00 UTC) the Engine joined late (observed from > 2% of the window): horizon | late | all"
