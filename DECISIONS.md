@@ -755,3 +755,20 @@ keys, subscription pricing and so on.
   4 · Connect domain, `CUSTOM_DOMAIN`), e.g. a polycracker domain the owner registers.
 - The health check accepts either name on the app page, so a check during the switch doesn't fail.
 - Note: "PolyCracker" contains "Poly"; the terms already say the site isn't affiliated with Polymarket.
+
+## D50 — Logos and colours from the owner's artwork (2026-11-27)
+
+- **Logos** (owner's PolyCracker, CrackerBot and Captain Polly artwork) are served as 256/512 px WebP
+  from `frontend/public/brand/`. Where: the header shows the parrot mark and the wordmark in the logo's
+  colours (Poly white, C lime, racker violet); the sign-in pages show the full PolyCracker logo; the
+  Bot page the CrackerBot logo; the Owner page the Captain Polly logo; chat shows the CrackerBot and
+  Captain Polly logos beside their posts. App icons (favicon, home screen, maskable) are the parrot
+  with its cracker, cropped from the PolyCracker logo. The home-screen app's cache name changed, so
+  phones pick up the new icons on their next update.
+- **Colours** sampled from the logos: background near-black with a violet tint (#06050d), lime
+  #8fe34c (UP), violet #984ef4 (main accent: buttons, links, charts), cracker gold #f9cb59 (LOCKED),
+  CrackerBot cyan #13eef6, Captain Polly gold #f4dc9a. The logos have no red, but DOWN needs one: coral
+  #ff4d6d (clearly apart from violet). Warnings became orange #ff9f43 so they don't read as gold
+  LOCKED. Light mode uses darker versions of the same hues so text on white stays readable. A faint
+  violet and lime glow sits behind the dark page.
+- Checked in Chromium (dark and light): header, buttons, logos, a CALLED and a LOCKED card.

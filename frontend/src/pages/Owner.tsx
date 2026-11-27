@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Logo } from "../components/Brand";
 import { Card, Confirm, ErrorBox, Spinner } from "../components/ui";
 import { post, put } from "../lib/api";
 import { useApi } from "../lib/hooks";
@@ -112,9 +113,12 @@ export default function OwnerPage() {
   const swChanged = sw && cfg.data && JSON.stringify(sw) !== JSON.stringify(cfg.data.settings);
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-lg font-semibold">Site settings</h1>
+      <div className="flex items-center gap-3">
+        <Logo kind="captain-polly" size={72} decorative className="ring-1 ring-gold/40" />
+        <div>
+        <h1 className="text-lg font-semibold">Site settings <span className="text-sm font-normal text-gold">· Captain Polly</span></h1>
         <p className="text-xs text-muted">Everything the site needs from you as the owner: keys, plans and prices, and site switches. Every change asks for a fresh 2FA code and is written to the log. Trading settings live on <Link className="text-info underline" to="/settings">Settings</Link>; servers and deploys on <Link className="text-info underline" to="/admin">Admin → Setup &amp; Ops</Link>.</p>
+        </div>
       </div>
       {done && <div className="rounded-lg border border-up/40 bg-up/10 p-2 text-xs text-up" role="status">{done}</div>}
 

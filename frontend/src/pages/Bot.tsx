@@ -5,6 +5,7 @@ import { Card, Confirm, Empty, ErrorBox, ModeTag, Spinner, Stat, Tabs } from "..
 import { post } from "../lib/api";
 import { ago, num, time, usd } from "../lib/format";
 import { useApi, useLive } from "../lib/hooks";
+import { Logo } from "../components/Brand";
 
 type Book = { equity: string; realized: string; today: string; breakers: string[]; size_multiplier: string; stage: string };
 type Snap = {
@@ -58,7 +59,8 @@ export default function BotPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold">CrackerBot</h1>
+        <Logo kind="crackerbot" size={56} decorative className="ring-1 ring-cyan/40" />
+        <h1 className="text-lg font-semibold"><span className="text-up">Cracker</span><span className="text-cyan">Bot</span></h1>
         <ModeTag mode={liveSw.enabled ? "live" : "paper"} />
         <span className={clsx("text-xs", hb != null && hb < 5000 ? "text-up" : "text-down")}>heartbeat {hb == null ? "missing" : `${(hb / 1000).toFixed(1)} s ago`}</span>
         <span className="text-xs text-muted">settings v{snap?.settings_version ?? "—"} · config {snap?.config_hash ?? "—"}</span>

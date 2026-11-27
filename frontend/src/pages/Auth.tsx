@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBox, Spinner } from "../components/ui";
 import { get, post } from "../lib/api";
 import { useAuth, type User } from "../lib/auth";
+import { Logo } from "../components/Brand";
 
 type AuthResp = { user: User; mfa_required?: boolean };
 type PublicSettings = { app_name: string; open_signup: boolean; email_enabled: boolean };
@@ -11,8 +12,8 @@ type PublicSettings = { app_name: string; open_signup: boolean; email_enabled: b
 function Shell({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
-      <Link to="/grid" className="mb-6 flex items-center gap-2 text-lg font-bold tracking-tight">
-        <img src="/icons/icon.svg" alt="" className="h-8 w-8" /> PolyCracker
+      <Link to="/grid" className="mb-4 block" aria-label="PolyCracker home">
+        <Logo kind="polycracker" size={220} className="shadow-[0_0_60px_-10px_rgb(152_78_244/0.55)]" />
       </Link>
       <div className="card w-full max-w-sm">
         <h1 className="mb-4 text-base font-semibold">{title}</h1>

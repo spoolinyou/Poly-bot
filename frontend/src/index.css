@@ -2,38 +2,56 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* PolyCracker palette, sampled from the logos (D50): near-black with a violet tint, lime green,
+   violet, cracker gold and CrackerBot cyan. Red has no place in the logos but DOWN needs it. */
 @theme {
-  --color-ink: #0b1020;
-  --color-panel: #121a33;
-  --color-panel2: #18213f;
-  --color-line: #263257;
-  --color-fg: #e6ecff;
-  --color-muted: #8b98bd;
-  --color-up: #34d399;
-  --color-down: #f87171;
-  --color-warn: #fbbf24;
-  --color-info: #60a5fa;
-  --color-lock: #a78bfa;
+  --color-ink: #06050d;
+  --color-panel: #0f0c1b;
+  --color-panel2: #171228;
+  --color-line: #2a2146;
+  --color-fg: #f3f1ff;
+  --color-muted: #9a92bd;
+  --color-up: #8fe34c;      /* PolyCracker lime */
+  --color-down: #ff4d6d;    /* coral red, distinct from violet */
+  --color-warn: #ff9f43;    /* orange, distinct from gold */
+  --color-info: #984ef4;    /* PolyCracker violet: the main accent */
+  --color-lock: #f9cb59;    /* cracker gold: LOCKED */
+  --color-cyan: #13eef6;    /* CrackerBot */
+  --color-gold: #f4dc9a;    /* Captain Polly */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html:not(.dark) {
-  --color-ink: #f6f7fb;
+  --color-ink: #f7f5fc;
   --color-panel: #ffffff;
-  --color-panel2: #eef1f8;
-  --color-line: #d8deec;
-  --color-fg: #111827;
-  --color-muted: #5b6687;
+  --color-panel2: #f0ecfa;
+  --color-line: #ddd5f0;
+  --color-fg: #140f24;
+  --color-muted: #5f5682;
+  /* the same hues, darker, so text on white stays readable */
+  --color-up: #3f8f12;
+  --color-down: #d61f45;
+  --color-warn: #c25e00;
+  --color-info: #7a2fe0;
+  --color-lock: #a8780a;
+  --color-cyan: #0a8f9b;
+  --color-gold: #8a6a12;
 }
 
 html, body, #root { min-height: 100%; }
+body { background-color: var(--color-ink); color: var(--color-fg); }
+html.dark body {
+  background-image: radial-gradient(60rem 30rem at 10% -10%, rgb(152 78 244 / 0.14), transparent 60%),
+                    radial-gradient(50rem 30rem at 110% 110%, rgb(143 227 76 / 0.07), transparent 60%);
+  background-attachment: fixed;
+}
 body { padding-bottom: env(safe-area-inset-bottom); }
 .num { font-variant-numeric: tabular-nums; }
 @utility card { @apply rounded-xl border border-line bg-panel p-3 sm:p-4; }
 @utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50; }
-@utility btn-primary { @apply btn bg-info text-ink hover:brightness-110; }
-@utility btn-danger { @apply btn bg-down text-ink hover:brightness-110; }
+@utility btn-primary { @apply btn bg-info text-white shadow-[0_0_0_1px_rgb(152_78_244/0.4)] hover:brightness-110; }
+@utility btn-danger { @apply btn bg-down text-white hover:brightness-110; }
 @utility btn-ghost { @apply btn border border-line bg-panel2 text-fg hover:border-info; }
 @utility input { @apply w-full rounded-lg border border-line bg-panel2 px-3 py-2 text-sm text-fg outline-none focus:border-info; }
 @utility label { @apply mb-1 block text-xs font-medium text-muted; }

@@ -25,12 +25,14 @@ function cssVar(name: string, fallback: string): string {
 }
 
 export const color = {
-  up: () => cssVar("--color-up", "#34d399"),
-  down: () => cssVar("--color-down", "#f87171"),
-  info: () => cssVar("--color-info", "#60a5fa"),
-  lock: () => cssVar("--color-lock", "#a78bfa"),
-  warn: () => cssVar("--color-warn", "#fbbf24"),
-  muted: () => cssVar("--color-muted", "#8b98bd"),
+  up: () => cssVar("--color-up", "#8fe34c"),
+  down: () => cssVar("--color-down", "#ff4d6d"),
+  info: () => cssVar("--color-info", "#984ef4"),
+  lock: () => cssVar("--color-lock", "#f9cb59"),
+  warn: () => cssVar("--color-warn", "#ff9f43"),
+  muted: () => cssVar("--color-muted", "#9a92bd"),
+  cyan: () => cssVar("--color-cyan", "#13eef6"),
+  gold: () => cssVar("--color-gold", "#f4dc9a"),
 };
 
 /** Seconds-resolution data: one point per second (last wins), sorted. */
@@ -64,10 +66,10 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
     const c = createChart(box.current, {
       height,
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: cssVar("--color-muted", "#8b98bd"), fontSize: 11 },
-      grid: { vertLines: { color: cssVar("--color-line", "#263257") + "55" }, horzLines: { color: cssVar("--color-line", "#263257") + "55" } },
-      rightPriceScale: { borderColor: cssVar("--color-line", "#263257") },
-      timeScale: { borderColor: cssVar("--color-line", "#263257"), timeVisible: true, secondsVisible: true,
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: cssVar("--color-muted", "#9a92bd"), fontSize: 11 },
+      grid: { vertLines: { color: cssVar("--color-line", "#2a2146") + "55" }, horzLines: { color: cssVar("--color-line", "#2a2146") + "55" } },
+      rightPriceScale: { borderColor: cssVar("--color-line", "#2a2146") },
+      timeScale: { borderColor: cssVar("--color-line", "#2a2146"), timeVisible: true, secondsVisible: true,
                    tickMarkFormatter: (t: Time) => clock((t as number) * 1000) },
       // 12-hour clock in the viewer's time zone (the library's default is 24-hour UTC)
       localization: { timeFormatter: (t: Time) => clock((t as number) * 1000),

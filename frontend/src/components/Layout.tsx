@@ -5,6 +5,7 @@ import { post } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useLive, useWsStatus } from "../lib/hooks";
 import { live } from "../lib/ws";
+import { Wordmark } from "./Brand";
 
 type Feeds = { feeds: { feed: string; status: string; required: boolean; age_ms: number | null; latency_ms: number | null }[] };
 type Notif = { id: number; ts: string; kind: string; title: string; body: string; link: string; read: boolean };
@@ -85,9 +86,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-line bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-3 py-2">
-          <Link to="/grid" className="flex items-center gap-2 font-bold tracking-tight">
-            <img src="/icons/icon.svg" alt="" className="h-7 w-7" /> PolyCracker
-          </Link>
+          <Link to="/grid" aria-label="PolyCracker home"><Wordmark size={30} /></Link>
           <nav className="hidden gap-1 md:flex" aria-label="Main">
             {nav.map((n) => (
               <NavLink key={n.to} to={n.to} className={({ isActive }) => clsx("rounded-md px-3 py-1.5 text-sm", isActive ? "bg-panel2 text-fg" : "text-muted hover:text-fg")}>

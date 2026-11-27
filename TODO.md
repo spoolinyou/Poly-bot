@@ -146,3 +146,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] PolyCracker / CrackerBot / Captain Polly everywhere people see them; reserved names; tests
 - [x] Deployed (4a5beca): HEALTH_OK; E2E 20/20 on desktop and phone (home-screen name PolyCracker, Bot page heading CrackerBot, Performance page loads)
 - [ ] Optional: a polycracker custom domain (owner registers it; button 4 · Connect domain)
+
+## 24. Logos and colours (D50)
+- [x] Logos in header, sign-in, Bot, Owner, chat; app icons; palette from the logos (dark + light)
+- [ ] Deployed and verified
