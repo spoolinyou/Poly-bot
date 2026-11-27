@@ -761,7 +761,7 @@ keys, subscription pricing and so on.
 - **Logos** (owner's PolyCracker, CrackerBot and Captain Polly artwork) are served as 256/512 px WebP
   from `frontend/public/brand/`. Where: the header shows the parrot mark and the wordmark in the logo's
   colours (Poly lime, Cracker cyan — the owner's second PolyCracker logo, the cyber parrot, replaced
-  the first the same day); the sign-in pages show the full PolyCracker logo; the
+  the first the same day; the candlestick line from the first logo is blended in under its wordmark); the sign-in pages show the full PolyCracker logo; the
   Bot page the CrackerBot logo; the Owner page the Captain Polly logo; chat shows the CrackerBot and
   Captain Polly logos beside their posts. App icons (favicon, home screen, maskable) are the cyber
   parrot's head with its cracker, cropped from the PolyCracker logo. The home-screen app's cache name changed, so

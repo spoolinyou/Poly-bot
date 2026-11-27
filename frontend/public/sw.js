@@ -1,5 +1,5 @@
 /* PolyCracker service worker: app-shell cache for the home-screen app. API and live data are never cached. */
-const CACHE = "polycracker-shell-v3";   // new name: phones drop the old shell (old logo) on update
+const CACHE = "polycracker-shell-v4";   // new name: phones drop the old shell (old logo) on update
 const SHELL = ["/", "/manifest.webmanifest", "/icons/favicon-64.png", "/icons/icon-192.png", "/brand/mark-128.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
