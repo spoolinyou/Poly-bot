@@ -150,3 +150,9 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 24. Logos and colours (D50)
 - [x] Logos in header, sign-in, Bot, Owner, chat; app icons; palette from the logos (dark + light)
 - [x] Deployed (frontend); health check OK; E2E passed (desktop + phone)
+
+## 25. API stalls (D51) and the algos panel (D52)
+- [x] API watch; Performance signal accuracy in SQL + cache + background warm; Calls counting off the loop
+- [x] Deployed (0a68cea): E2E 20/20; no slow request or stall recorded after the deploy
+- [x] Compact algos panel with a weight strip; logo with candles (deployed, E2E passed)
+- [ ] Engine loop-lag max after restarts (199 → 717 ms): still to find
