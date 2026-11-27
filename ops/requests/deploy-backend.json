@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "D49 new names + the other session's Performance 500 fix (owner asked 2026-11-27)"
+  "reason": "D51: API watch to find what freezes /api/auth/me (2026-11-27)"
 }
