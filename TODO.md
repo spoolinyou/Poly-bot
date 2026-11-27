@@ -186,3 +186,4 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 31. Redesign (D58)
 - [x] Design system, header and phone menu, Live cards, charts, page heads, sign-in; tests and build pass
 - [ ] Deployed; E2E passes; screenshot tour reviewed on real data (desktop + phone)
+  BLOCKED 2026-11-27 18:49 UTC: GitHub refused to start Actions jobs (account payment failed / spending limit). Owner: GitHub → Settings → Billing and plans. Then re-press deploy (ops/requests/deploy-frontend.json).
