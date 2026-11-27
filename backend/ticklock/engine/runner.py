@@ -81,7 +81,7 @@ from ticklock.signals.engine import (
     resolve,
 )
 from ticklock.signals.flipwatch import flip_watch
-from ticklock.signals.ledger import CallLedger, side_price
+from ticklock.signals.ledger import CallLedger, merge_restored, reads_from_log, side_price
 from ticklock.store import current_settings, get_control, set_control, upsert_market
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
@@ -262,6 +262,7 @@ class Engine:
     # ================================================================== lifecycle
     async def run(self) -> None:
         await self._load_state()
+        await self._repair_call_records()
         # Fixtures mode is offline: no spot-exchange connections.
         exchanges = [] if self.s.venue_mode == "fixtures" else [e for e in self.runtime.spot_exchanges]
         self.spot = SpotFeeds(exchanges, ["btc", "eth", "sol", "xrp"])
@@ -529,7 +530,7 @@ class Engine:
                 if ctx is None:
                     ctx = MarketCtx(mk, spec, MarketCall(mk.slug))
                     self.markets[mk.slug] = ctx
-                    ctx.gauge_call = await self._recover_gauge_call(mk.slug)
+                    await self._recover_call_state(ctx)
                     if spec.status is not RuleStatus.RECOGNIZED:
                         await events.emit("SYSTEM", "WARN", f"Rules text not recognized for {mk.slug}: NO-TRADE",
                                           reason=spec.reason, trace_id=trace_for(mk.slug),
@@ -991,15 +992,56 @@ class Engine:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
 
-    async def _recover_gauge_call(self, slug: str) -> dict[str, Any] | None:
-        """The gauge's first call after a restart, in its own session: a failed read must neither stop
-        discovery nor abort the discovery transaction."""
+    async def _repair_call_records(self) -> None:
+        """Records of the last two days written by an Engine that joined the window late get their real
+        first call back from the signal log (signals/repair.py). Idempotent; never stops the start."""
+        from ticklock.signals.repair import repair_late_records
         try:
             async with session_scope() as s:
-                return await self._gauge_call_from_db(s, slug)
+                n = await repair_late_records(s, from_ms(now_ms() - 2 * 86_400_000))
+            if n:
+                await events.emit("SYSTEM", "INFO", f"Repaired {n} call record(s) written after a late start",
+                                  fault=False, data={"repaired": n},
+                                  reason="their first call is now the window's real first call, from the signal log")
         except Exception as exc:
-            log.debug("first call for %s not recovered: %s", slug, exc)
-            return None
+            log.warning("call record repair skipped: %s", exc)
+
+    async def _recover_call_state(self, ctx: MarketCtx) -> None:
+        """After a restart, a window already under way gets back what was called in it before: the
+        gauge's first call, and the call ledger's first lean / called / locked, flips and first side,
+        so it is graded from its real first call (today's tally, D36). Only grading memory: the live
+        signal logic is untouched. Own session: a failed read must neither stop discovery nor abort
+        the discovery transaction."""
+        try:
+            async with session_scope() as s:
+                ctx.gauge_call = await self._gauge_call_from_db(s, ctx.slug)
+                mk = ctx.market
+                if now_ms() <= mk.window_start_ms:
+                    return
+                rows = (await s.execute(select(m.SignalEvent).where(m.SignalEvent.slug == ctx.slug)
+                                        .order_by(m.SignalEvent.ts).limit(2000))).scalars().all()
+            if not rows:
+                return
+            self._restore_ledger(ctx, [(int(r.ts.timestamp() * 1000), (r.inputs or {}).get("call") or r.state, r.side,
+                                        float(r.confidence) if r.confidence is not None else None,
+                                        float(r.market_price) if r.market_price is not None else None) for r in rows])
+        except Exception as exc:
+            log.warning("call state for %s not recovered: %s", ctx.slug, exc)
+
+    @staticmethod
+    def _restore_ledger(ctx: MarketCtx, events: list[tuple[int, str, str | None, float | None, float | None]]) -> None:
+        mk = ctx.market
+        reads, flips, first_side, last_call = reads_from_log(events, mk.window_start_ms, mk.window_end_ms,
+                                                             mk.fee_coefficient or DEFAULT_TAKER_THETA)
+        ctx.ledger.reads = merge_restored(ctx.ledger.reads, reads)
+        ctx.ledger.flips += flips
+        if ctx.ledger.last_call is None:
+            ctx.ledger.last_call = last_call
+        if ctx.call.first_side is None:
+            ctx.call.first_side = first_side
+        if reads:
+            log.info("%s: restored %s from the signal log (first side %s, %d flips)", ctx.slug,
+                     "/".join(sorted(reads)), first_side, flips)
 
     @staticmethod
     async def _gauge_call_from_db(s: Any, slug: str) -> dict[str, Any] | None:

@@ -174,3 +174,48 @@ def history_reads(events: list[tuple[float, str, str | None, float | None, float
     for r in reads.values():
         r["right"] = None if outcome is None else r["side"] == outcome
     return reads
+
+
+FIRST_SIDE_STATES = {State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED, State.LOCKED, State.LOCKED_AT_RISK}
+
+
+def reads_from_log(events: list[tuple[int, str, str | None, float | None, float | None]], window_start_ms: int,
+                   window_end_ms: int, theta: Decimal | None = None
+                   ) -> tuple[dict[str, dict[str, Any]], int, str | None, dict[str, Any] | None]:
+    """A window's grading memory rebuilt from its logged call changes, for an Engine that joined the
+    window late (a restart) — without it the window was graded from the calls made after the restart
+    (owner's report 2026-11-27: BTC 15 min 12:00 CALLED DOWN, restarted, LOCKED UP, counted a win).
+
+    events: (ts ms, the call — the logged `inputs.call` when a risk filter paused trading, else the
+    state —, side, confidence, market price), oldest first. Returns (first lean / called / locked reads,
+    flips, the first called side, the read when the called side last changed)."""
+    span = max(1, window_end_ms - window_start_ms)
+    rows = [((ts - window_start_ms) / span, state, side, conf, price) for ts, state, side, conf, price in events
+            if 0 <= ts - window_start_ms <= span]
+    reads = history_reads(rows, None, theta)
+    for r in reads.values():
+        r["restored"] = True                     # rebuilt from the log, not observed by this Engine
+    flips = sum(1 for _, state, *_ in rows if state == State.FLIPPED.value)
+    first_side: str | None = None
+    last_call: dict[str, Any] | None = None
+    for frac, state, side, conf, price in rows:
+        try:
+            st = State(state)
+        except ValueError:
+            continue
+        if side and first_side is None and st in FIRST_SIDE_STATES:
+            first_side = side
+        if side and st in CALLED_STATES and (last_call is None or last_call["side"] != side):
+            last_call = {"side": side, "conf": None if conf is None else round(float(conf), 5), "p_up": None,
+                         "price": price, "fee": None, "frac": round(frac, 4), "state": state, "restored": True}
+    return reads, flips, first_side, last_call
+
+
+def merge_restored(reads: dict[str, dict[str, Any]], restored: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Keep, for each of lean / called / locked, whichever read came first in the window."""
+    out = dict(reads)
+    for kind in ("lean", "called", "locked"):
+        h, cur = restored.get(kind), out.get(kind)
+        if h is not None and (cur is None or float(h["frac"]) < float(cur.get("frac") or 1.0)):
+            out[kind] = dict(h)
+    return out

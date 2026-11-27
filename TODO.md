@@ -171,4 +171,9 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 28. Engine loop stalls (D55)
 - [x] Stall watch (stacks, CPU per thread, host CPU) in events + health check; 24 h timeline of slow loop samples
 - [x] Seed in a child process, rows a minute at a time: local loop lag max 206–226 → 8–20 ms
-- [ ] Deployed; no stall recorded at the restart; loop_lag_max_ms under 500 ms
+- [x] Restarts 12:07 / 12:15: loop_lag_max 95.6 / 295 ms (was 1,391); Gemini parsing and recorder inserts fixed
+- [ ] Deployed the recorder fix; loop_lag_max_ms after the restart
+
+## 29. Today's tally after restarts (D56)
+- [x] Engine restores a late-joined window's first call from the signal log; start-up repair of 2 days of records
+- [ ] Deployed; the BTC 15 min 12:00 window reads CALLED DOWN → wrong; repair count recorded

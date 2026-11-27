@@ -860,9 +860,30 @@ equal columns. The full per-algo table stays on the market page.
   arrives. Now the best bid / ask is kept per change and rescanned only when the best level leaves:
   3 µs a message (test: equals a full scan after each of 5,000 random messages). The book is also
   cleared on each (re)subscribe: levels removed while disconnected used to stay forever.
+- **Fourth restart (12:15):** max 295 ms; the remaining blips were the loop thread compiling SQL. The
+  recorder inserted with `pg_insert(model).values(rows)`: a new statement with one bind per value on
+  every 1 s flush (233–235 ms of CPU for 2,000 rows; ~33 ms every second at the normal ~300 rows/s), and
+  over 32,767 values (~3,300 spot rows, e.g. a backlog after a stall) Postgres refused the batch and
+  those rows were lost (test reproduces it). Now `execute(stmt, rows)`: one cached statement, rows in
+  pages; 25–37 ms for 2,000 rows; at most 2,000 rows per table per flush.
 - **Measured locally** (3 h × 4 coins × 5 exchanges in Postgres, loop doing feed-like work): loop lag
   max 206–226 ms → 8–20 ms; ticks over 100 ms 3–4 → 0; seeding time unchanged (3.1–4.0 s).
 - Alternatives: `sys.setswitchinterval` (shrinks each wait, not the contention); a worker thread
   with smaller batches (the GIL is still shared); seeding nothing (algos warm up for 3 h).
 - Not this: the 5–15 s stalls of 11-26 22:58 – 11-27 06:33 (minutes after start, alongside the API's
   25–37 s Performance query, fixed by D51). None since; the health check timeline keeps watch.
+
+## D56 — A window the Engine joined late is graded from its real first call (2026-11-27, owner's report)
+- **Report:** "BTC 15 min says 22/28 but it called DOWN first from 7–7:15 and the market went up."
+- **Cause (server data):** cpc-btc-updown-15m-2026-11-27-1200z was CALLED DOWN at 12:01:34 UTC (78.6%);
+  the Engine restarted at 12:14:48 (a deploy) and saw the window from 98.8%: its first read was a
+  LOCKED UP, the call ledger lives only in memory, so the record held no CALLED DOWN, and today's
+  tally counted a win. 99 of the day's 495 live records (from 05:00 UTC) came from an Engine that
+  joined late (restarts during today's deploys).
+- **Fix:** (1) when the Engine picks up a window already under way it rebuilds the ledger's first
+  lean / called / locked, flips and first side from `signal_events` (the call logged under a risk
+  pause counts too). Grading memory only: the live signal logic is unchanged. (2) At start it repairs
+  the last two days of records with `observed_from > 2%` from the same log, marks the D36 reversal
+  (final call graded wrong when it ended on the other side) and sets result LOSS then. Idempotent.
+- Alternatives: dropping late-joined windows from the tally (hides real calls); persisting the ledger
+  on every tick (more writes for the same information the signal log already holds).
