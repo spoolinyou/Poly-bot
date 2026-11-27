@@ -846,6 +846,13 @@ equal columns. The full per-algo table stays on the market page.
   `nice 10`) and returns compact numpy arrays; the Engine turns them into rows one minute at a time on
   the loop, yielding between slices. Rows are identical to before (test). Hashed research files are
   untouched, so the fitted model stays valid.
+- **Second restart (11:57, after the seed fix):** the seed thread was gone from the stalls; one 0.6 s
+  stall remained 5 s after start with the host 99% busy: the ensemble's first rounds (300 ms of CPU,
+  recomputing the 3 h composite while seeded rows changed it), the futures-candle fetch and the feeds'
+  own start-up, all at once on 2 vCPUs. Max lag since start 1,391 → 503 ms. So the start-up is now
+  staggered: feeds first; the seed after SEED_DELAY_S = 20 s; ensemble rounds and candle fetches only
+  once the seed is in (their votes are "warming up" until then anyway; the card says "loading the last
+  3 h of recorded data" for ~25 s). The first five stalls after a start are all recorded.
 - **Measured locally** (3 h × 4 coins × 5 exchanges in Postgres, loop doing feed-like work): loop lag
   max 206–226 ms → 8–20 ms; ticks over 100 ms 3–4 → 0; seeding time unchanged (3.1–4.0 s).
 - Alternatives: `sys.setswitchinterval` (shrinks each wait, not the contention); a worker thread

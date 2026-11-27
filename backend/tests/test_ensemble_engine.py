@@ -42,6 +42,7 @@ async def test_the_engine_votes_on_open_markets_from_a_valid_model_file(tmp_path
     monkeypatch.setattr(ensemble, "MIN_COVERAGE", 0.0)       # this store holds no spot history,
     monkeypatch.setattr(ensemble, "MIN_VOTING", 0)            # so its algos have no inputs
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     monkeypatch.setattr(eng.spoof, "aged", lambda book, at: book)   # the test book's size counts as rested
     try:
         (tmp_path / "edge").mkdir()
@@ -72,6 +73,7 @@ async def test_the_engine_votes_on_open_markets_from_a_valid_model_file(tmp_path
 
 async def test_no_model_file_means_no_vote_and_says_so(tmp_path: Path) -> None:
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         cur = _ctx(_mk(now_ms() - 60_000))
         eng.markets = {cur.slug: cur}
@@ -150,6 +152,7 @@ def test_the_ensembles_reads_are_graded_next_to_the_models() -> None:
 
 async def test_provisional_results_come_from_the_settlement_index(tmp_path: Path) -> None:
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         t0 = now_ms() - 400_000
         done = _ctx(_mk(t0))
@@ -176,6 +179,7 @@ async def test_exit_if_better_never_sells_the_ensembles_position_on_the_models_v
     from ticklock.engine.runner import OpenPosition
     from ticklock.model.fairvalue import FairValue
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         eng.runtime = eng.runtime.model_copy(update={"exit_policy": "exit_if_better"})
         cur = _ctx(_mk(now_ms() - 60_000))
@@ -203,6 +207,7 @@ async def test_the_card_gets_the_live_index_price_beside_the_60s_average(tmp_pat
     """The venue's 1 s value is the 60 s average that settles; in a move it trails the live price.
     The grid row carries the live estimate (constituent exchanges + fitted basis) as well."""
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         cur = _ctx(_mk(now_ms() - 60_000))
         est = eng.raw[cur.market.asset]
@@ -232,6 +237,7 @@ def test_the_raw_estimator_reports_its_newest_second() -> None:
 
 async def test_the_card_carries_the_flip_watch(tmp_path: Path) -> None:
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         cur = _ctx(_mk(now_ms() - 60_000))
         s0 = now_ms() // 1000 - 30

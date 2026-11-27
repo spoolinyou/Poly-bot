@@ -31,6 +31,7 @@ log = logging.getLogger("ticklock.engine")
 TICK_S = 0.1
 THRESHOLD_S = 0.4          # a stall this long is recorded (the stale-feed slack is 500 ms)
 EVENT_EVERY_S = 120.0      # at most one event per 2 minutes; the others are counted in it
+FREE_EVENTS = 5            # ... after the first five since start, which are all recorded (start-up)
 _FRAME = re.compile(r'File "(?P<file>[^"]+)", line (?P<line>\d+) in (?P<fn>\S+)')
 _IDLE = ("selectors.py", "threading.py", "queue.py", "concurrent/futures/thread.py", "/engine/stallwatch.py")
 
@@ -148,7 +149,7 @@ class StallWatch:
         where = [t["ticklock"][0] if t["ticklock"] else t["frames"][0] for t in threads if t["frames"]]
         log.warning("Engine event loop blocked %.2f s; running: %s", lag_s, "; ".join(where) or "?")
         now = time.monotonic()
-        if now - self._last_event < EVENT_EVERY_S:
+        if self.stalls > FREE_EVENTS and now - self._last_event < EVENT_EVERY_S:
             self._unreported += 1
             return None
         self._last_event = now

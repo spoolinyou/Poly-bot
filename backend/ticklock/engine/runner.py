@@ -97,6 +97,9 @@ MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
 ENSEMBLE_EVERY_S = 5.0
 PERP_EVERY_S = 30.0          # Kraken perpetual candles for the futures algo
+# Start-up order (D55): the feeds connect first; the 3 h seed starts after this, and the algos (and
+# their perpetual candles) wait for it. On the 2-vCPU server everything at once stalled the loop.
+SEED_DELAY_S = 20.0
 ENSEMBLE_LATE_MS = 10_000    # a checkpoint read may come at most this long after the checkpoint
 EDGE_SLIPPAGE = 0.01         # as in the research (edge config SLIPPAGE)     # how often the algorithm ensemble re-votes on each open market (D38)
 
@@ -240,6 +243,7 @@ class Engine:
         self.loop_lag_max_ms = 0.0
         self._lag_window_max_ms = 0.0     # worst lag since the last feed-health sample
         self.stallwatch = StallWatch(events.emit)   # what was running when the loop stalled
+        self.seed_done = asyncio.Event()             # set once the live store is seeded (or seeding failed)
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
         self.recent_signals: deque[dict[str, Any]] = deque(maxlen=40)   # the dashboard's signal feed
@@ -600,6 +604,7 @@ class Engine:
         Until the store has three hours of data the algos' votes are shown as warming up and are
         neither graded nor traded."""
         try:
+            await asyncio.sleep(SEED_DELAY_S)
             arrays, results = await self._seed_fetch()
             n_idx = n_spot = 0
             for arr in arrays:
@@ -614,6 +619,8 @@ class Engine:
             log.info("ensemble inputs seeded from the recording (%d index, %d spot rows)", n_idx, n_spot)
         except Exception:
             log.exception("seeding the ensemble's inputs failed (the algos warm up over three hours)")
+        finally:
+            self.seed_done.set()
 
     async def _seed_fetch(self) -> tuple[list[SeedArrays], list[tuple[str, str, int, str]]]:
         return await seed_fetch_in_child(self.s.database_url, now_ms() // 1000)
@@ -630,7 +637,7 @@ class Engine:
     async def _fetch_perp(self) -> None:
         """Kraken perpetual 1-minute candles for the futures algo (public, no key), the same source and
         function the research uses. Off the event loop; a failure only leaves that algo without inputs."""
-        if self.ensemble_model is None:
+        if self.ensemble_model is None or not self.seed_done.is_set():
             return
         from ticklock.research.edge.loader import fetch_perp
         now = now_ms() // 1000
@@ -672,6 +679,13 @@ class Engine:
         model = self.ensemble_model
         if model is None:
             return
+        if not self.seed_done.is_set():
+            # no votes until the last 3 h are loaded: they'd be "warming up" anyway, and each round
+            # would recompute the whole composite while seeding changes it (D55)
+            self.ensemble_status = "loading the last 3 h of recorded data"
+            return
+        if self.ensemble_status == "loading the last 3 h of recorded data":
+            self.ensemble_status = "ok"
         at = now_ms()
         t = at // 1000
         self._provisional_results(at)
