@@ -853,6 +853,13 @@ equal columns. The full per-algo table stays on the market page.
   staggered: feeds first; the seed after SEED_DELAY_S = 20 s; ensemble rounds and candle fetches only
   once the seed is in (their votes are "warming up" until then anyway; the card says "loading the last
   3 h of recorded data" for ~25 s). The first five stalls after a start are all recorded.
+- **Third restart (12:07, staggered):** loop-lag max since start 95.6 ms (was 1,391). The stall watch
+  still saw three 0.3 s blips in the first 8 s, with the loop thread alone on the CPU: start-up SQL
+  compile and Gemini parsing. The Gemini adapter scanned its whole book (thousands of levels) with
+  max()/min() on every update: 248 µs a message locally, a burst when the connect-time backlog
+  arrives. Now the best bid / ask is kept per change and rescanned only when the best level leaves:
+  3 µs a message (test: equals a full scan after each of 5,000 random messages). The book is also
+  cleared on each (re)subscribe: levels removed while disconnected used to stay forever.
 - **Measured locally** (3 h × 4 coins × 5 exchanges in Postgres, loop doing feed-like work): loop lag
   max 206–226 ms → 8–20 ms; ticks over 100 ms 3–4 → 0; seeding time unchanged (3.1–4.0 s).
 - Alternatives: `sys.setswitchinterval` (shrinks each wait, not the contention); a worker thread
