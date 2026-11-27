@@ -6,6 +6,11 @@ faulthandler's own watchdog — a C thread that needs no GIL, so it works even w
 holds the GIL in a long C call — writes every thread's stack to a scratch file. When the loop runs
 again it reads that file and records one event with the stall's length and the ticklock frames of
 each thread, which the health check prints. Rate-limited; nothing here can stop the Engine.
+
+A stack alone can't say whether the loop thread was working or waiting (for a CPU, or for the GIL
+held by a worker thread), so each record also has the CPU time every thread used during the stall
+(/proc/self/task) and the host's CPU use and steal over it (/proc/stat), and the dump repeats every
+THRESHOLD_S while the stall lasts, giving several samples of where the loop thread was.
 """
 
 from __future__ import annotations
@@ -13,8 +18,10 @@ from __future__ import annotations
 import asyncio
 import faulthandler
 import logging
+import os
 import re
 import tempfile
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TextIO
@@ -54,6 +61,46 @@ def parse_dump(text: str, keep: int = 8) -> list[dict[str, Any]]:
     return threads
 
 
+_TCK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+
+
+def cpu_snapshot() -> tuple[dict[int, float], list[int]]:
+    """CPU seconds used so far by each of this process's threads (by native id), and the host's
+    /proc/stat 'cpu' counters (user nice system idle iowait irq softirq steal). Empty off Linux."""
+    threads: dict[int, float] = {}
+    host: list[int] = []
+    try:
+        for tid in os.listdir("/proc/self/task"):
+            with open(f"/proc/self/task/{tid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            threads[int(tid)] = (int(fields[11]) + int(fields[12])) / _TCK      # utime + stime
+        with open("/proc/stat") as f:
+            host = [int(x) for x in f.readline().split()[1:9]]
+    except (OSError, ValueError, IndexError):
+        pass
+    return threads, host
+
+
+def cpu_during(before: tuple[dict[int, float], list[int]], after: tuple[dict[int, float], list[int]]) -> dict[str, Any]:
+    """Who used the CPU between two snapshots: each busy thread's ms, and the host's busy / steal %."""
+    names = {t.native_id: t.name for t in threading.enumerate() if t.native_id is not None}
+    used = {names.get(tid, f"tid {tid}"): round((cpu - before[0].get(tid, cpu)) * 1000)
+            for tid, cpu in after[0].items()}
+    out: dict[str, Any] = {"thread_cpu_ms": {k: v for k, v in sorted(used.items(), key=lambda x: -x[1]) if v > 0}}
+    if before[1] and after[1]:
+        d = [b - a for a, b in zip(before[1], after[1], strict=False)]
+        total = sum(d) or 1
+        out["host_busy_pct"] = round(100 * (total - d[3] - d[4]) / total)
+        out["host_iowait_pct"] = round(100 * d[4] / total)
+        out["host_steal_pct"] = round(100 * d[7] / total)
+        out["host_cpus"] = os.cpu_count()
+    return out
+
+
+def _thread_names() -> dict[str, str]:
+    return {f"0x{t.ident:016x}": t.name for t in threading.enumerate() if t.ident is not None}
+
+
 class StallWatch:
     def __init__(self, emit: Callable[..., Awaitable[Any]], threshold_s: float = THRESHOLD_S) -> None:
         self.emit, self.threshold_s = emit, threshold_s
@@ -62,6 +109,7 @@ class StallWatch:
         self._unreported = 0
         self._last_event = -1e9
         self._fh: TextIO | None = None
+        self._snap: tuple[dict[int, float], list[int]] = ({}, [])
 
     def _open(self) -> TextIO:
         if self._fh is None:
@@ -84,7 +132,19 @@ class StallWatch:
             return None
         self.stalls += 1
         self.worst_s = max(self.worst_s, lag_s)
-        threads = parse_dump(text)
+        cpu = cpu_during(self._snap, cpu_snapshot())
+        samples = [d for d in text.split("Timeout (") if d.strip()]
+        names = _thread_names()
+        threads = parse_dump(samples[0])
+        for t in threads:
+            t["name"] = names.get(t["thread"].split()[-1], "?")
+        main = f"0x{threading.main_thread().ident or 0:016x}"
+        # where the loop thread was in each sample, about every THRESHOLD_S through the stall
+        loop_samples = []
+        for d in samples:
+            for t in parse_dump(d):
+                if t["thread"].endswith(main):
+                    loop_samples.append(" < ".join(t["frames"][:3]))
         where = [t["ticklock"][0] if t["ticklock"] else t["frames"][0] for t in threads if t["frames"]]
         log.warning("Engine event loop blocked %.2f s; running: %s", lag_s, "; ".join(where) or "?")
         now = time.monotonic()
@@ -92,8 +152,8 @@ class StallWatch:
             self._unreported += 1
             return None
         self._last_event = now
-        data = {"stall_s": round(lag_s, 2), "threads": threads[:6], "not_reported_since_last": self._unreported,
-                "stalls_since_start": self.stalls}
+        data = {"stall_s": round(lag_s, 2), **cpu, "loop_thread_samples": loop_samples[:8], "threads": threads[:6],
+                "not_reported_since_last": self._unreported, "stalls_since_start": self.stalls}
         self._unreported = 0
         await self.emit("SYSTEM", "WARN", f"Engine event loop blocked for {lag_s:.2f} s", fault=False, data=data)
         return data
@@ -103,7 +163,8 @@ class StallWatch:
         loop = asyncio.get_running_loop()
         try:
             while True:
-                faulthandler.dump_traceback_later(self.threshold_s, repeat=False, file=fh, exit=False)
+                self._snap = cpu_snapshot()
+                faulthandler.dump_traceback_later(self.threshold_s, repeat=True, file=fh, exit=False)
                 t0 = loop.time()
                 await asyncio.sleep(TICK_S)
                 lag = loop.time() - t0 - TICK_S

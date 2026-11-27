@@ -110,7 +110,10 @@ jobs:
           psql_q "SELECT ts, $(one summary 90), $(one "coalesce(data->>'in_flight', data->>'path', '')" 240) FROM events WHERE ts > now() - interval '24 hours' AND category='SYSTEM' AND (summary LIKE 'API slow request%' OR summary LIKE 'API event loop blocked%') ORDER BY ts DESC LIMIT 10" 10
           echo "Engine loop stalls, last 24 h (D55): time | stall s | busy threads' newest ticklock frame | not reported since previous"
           psql_q "SELECT ts, data->>'stall_s', $(one "(SELECT string_agg(coalesce(t->'ticklock'->>0, t->'frames'->>0), ' ; ') FROM jsonb_array_elements(data->'threads') t)" 300), data->>'not_reported_since_last' FROM events WHERE ts > now() - interval '24 hours' AND summary LIKE 'Engine event loop blocked%' ORDER BY ts DESC LIMIT 12" 12
-          echo "Newest Engine loop stall, every busy thread's stack:"
+          echo "Engine loop stalls, who used the CPU: time | stall s | host busy % | steal % | ms of CPU per thread during the stall"
+          psql_q "SELECT ts, data->>'stall_s', data->>'host_busy_pct', data->>'host_steal_pct', $(one "(data->'thread_cpu_ms')::text" 300) FROM events WHERE ts > now() - interval '24 hours' AND summary LIKE 'Engine event loop blocked%' AND data ? 'thread_cpu_ms' ORDER BY ts DESC LIMIT 8" 8
+          echo "Newest Engine loop stall: where the loop thread was (one sample every 0.4 s), then every busy thread's stack:"
+          psql_q "SELECT $(one "(data->'loop_thread_samples')::text" 1200) FROM events WHERE summary LIKE 'Engine event loop blocked%' ORDER BY ts DESC LIMIT 1" 1
           psql_q "SELECT $(one "(data->'threads')::text" 1500) FROM events WHERE summary LIKE 'Engine event loop blocked%' ORDER BY ts DESC LIMIT 1" 1
           echo "Engine loop samples over 250 ms, last 24 h: hour | samples | worst ms (Engine starts in that hour)"
           psql_q "SELECT date_trunc('hour', h.ts) AS hr, count(*), round(max(h.latency_ms)::numeric), (SELECT count(*) FROM events e WHERE e.summary LIKE '% starting in % mode%' AND date_trunc('hour', e.ts) = date_trunc('hour', max(h.ts))) FROM feed_health h WHERE h.feed='engine:loop' AND h.ts > now() - interval '24 hours' AND h.latency_ms > 250 GROUP BY 1 ORDER BY 1 DESC" 24

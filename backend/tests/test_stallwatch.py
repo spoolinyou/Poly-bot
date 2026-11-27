@@ -11,7 +11,9 @@ from ticklock.engine.stallwatch import StallWatch, parse_dump
 
 
 def _block_the_loop_for_a_while() -> None:
-    time.sleep(0.7)                       # stands in for heavy work run on the loop
+    end = time.perf_counter() + 1.0       # stands in for heavy work run on the loop (uses the CPU)
+    while time.perf_counter() < end:
+        pass
 
 
 async def _run(watch: StallWatch, then: Any) -> None:
@@ -41,7 +43,14 @@ async def test_a_blocked_loop_is_recorded_with_the_code_that_blocked_it(monkeypa
     assert seen[0]["summary"].startswith("Engine event loop blocked for")
     frames = [f for t in seen[0]["data"]["threads"] for f in t["frames"]]
     assert any("_block_the_loop_for_a_while" in f for f in frames), frames
-    assert seen[0]["data"]["stall_s"] >= 0.5
+    data = seen[0]["data"]
+    assert data["stall_s"] >= 0.9
+    # several samples of where the loop thread was, and it was the thread using the CPU
+    assert len(data["loop_thread_samples"]) >= 2
+    assert all("_block_the_loop_for_a_while" in x for x in data["loop_thread_samples"])
+    assert data["thread_cpu_ms"].get("MainThread", 0) >= 700, data["thread_cpu_ms"]
+    assert 0 <= data["host_busy_pct"] <= 100 and data["host_cpus"] >= 1
+    assert any(t.get("name") == "MainThread" for t in data["threads"])
 
 
 async def test_a_quiet_loop_records_nothing() -> None:
