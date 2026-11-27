@@ -903,3 +903,21 @@ equal columns. The full per-algo table stays on the market page.
   algo weighs 0. MODEL_VERSION 5; a model with any negative weight is refused. Research stage, paper
   only; the refit's "algos" section judges it like any change.
 - Alternative not taken: colour the bar by each algo's own call (hides how the vote is really made).
+
+## D58 — Redesign: the "hairline" look (2026-11-27, owner's references)
+- Owner sent three screen recordings to follow: a dark Framer product site (near-black, 1 px hairlines,
+  large light type, small uppercase nav, a section index, one thin line chart with a red crosshair and
+  a monospace tooltip, "FIG" captions, status dots), Shopify Editions (monospace numbered lists, panel
+  grids) and a dark agency site (green-black glow, faint perspective lines, one bright rising curve with
+  glowing points, big numbers, white pill buttons, a pill "Menu").
+- Applied at the design-system level so every page changes: tokens (ink #09090b, hairline #222228,
+  muted grey; colour kept for meaning: lime UP, red DOWN, violet a call, gold LOCKED), Geist and Geist
+  Mono (self-hosted, OFL, pinned 5.3.0; the CSP allows only own fonts), pill buttons (primary = white),
+  monospace labels/captions/numbers, dot state badges, numbered page heads with a two-tone title,
+  thin gauges, hairline progress, charts with horizontal gridlines only, red time crosshair and a
+  "Fig ·" caption, a full-screen phone menu behind a pill "Menu", staff pages under one "Staff" menu,
+  a sign-in page with the rising curve. Light mode has its own matching tokens.
+- Kept: every fixed-size slot from D54 (no jitter; E2E checks card heights and page width), the
+  chart library's attribution logo (its licence asks for it).
+- Alternatives: a component library (Radix/shadcn) — more dependencies for the same look; a full
+  monochrome palette — loses the meaning of colour on calls.

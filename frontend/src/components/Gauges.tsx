@@ -44,7 +44,7 @@ export const stateColor = (state: string) => TONE[state] ?? "var(--color-muted)"
 export function ConfidenceGauge({ conf, state, th = DEFAULT_THRESHOLDS, size = 120, label = true }: {
   conf: number | null; state: string; th?: GaugeThresholds; size?: number; label?: boolean;
 }) {
-  const w = size, h = size * (label ? 0.72 : 0.56), r = size * 0.42, cx = w / 2, cy = size * 0.5, sw = Math.max(4, size * 0.07);
+  const w = size, h = size * (label ? 0.72 : 0.56), r = size * 0.42, cx = w / 2, cy = size * 0.5, sw = Math.max(2.5, size * 0.045);
   const frac = conf == null ? 0 : Math.min(1, Math.max(0, (conf - 0.5) / 0.5));
   const pt = (f: number, rr = r) => [cx - rr * Math.cos(Math.PI * f), cy - rr * Math.sin(Math.PI * f)] as const;
   const arc = (f0: number, f1: number) => {
@@ -56,20 +56,20 @@ export function ConfidenceGauge({ conf, state, th = DEFAULT_THRESHOLDS, size = 1
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="meter" aria-label="Confidence"
       aria-valuemin={50} aria-valuemax={100} aria-valuenow={conf == null ? undefined : Math.round(conf * 100)} className="block">
-      <path d={arc(0, 1)} fill="none" stroke="var(--color-panel2)" strokeWidth={sw} strokeLinecap="round" />
+      <path d={arc(0, 1)} fill="none" stroke="var(--color-line2)" strokeWidth={sw} strokeLinecap="round" />
       <path d={arc(fC, fL)} fill="none" stroke="var(--color-info)" strokeOpacity={0.18} strokeWidth={sw} />
       <path d={arc(fL, 1)} fill="none" stroke="var(--color-lock)" strokeOpacity={0.25} strokeWidth={sw} />
       {frac > 0.001 && (
         <path d={arc(0, frac)} fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round"
           style={{ transition: "d 400ms ease, stroke 300ms ease" }} />
       )}
-      {[fC, fL].map((f) => { const [x0, y0] = pt(f, r - sw); const [x1, y1] = pt(f, r + sw); return <line key={f} x1={x0} y1={y0} x2={x1} y2={y1} stroke="var(--color-muted)" strokeWidth={1.5} />; })}
+      {[fC, fL].map((f) => { const [x0, y0] = pt(f, r - sw); const [x1, y1] = pt(f, r + sw); return <line key={f} x1={x0} y1={y0} x2={x1} y2={y1} stroke="var(--color-faint)" strokeWidth={1} />; })}
       <g style={{ transform: `rotate(${frac * 180}deg)`, transformOrigin: `${cx}px ${cy}px`, transition: "transform 400ms cubic-bezier(.3,1.4,.6,1)" }}>
-        <line x1={cx} y1={cy} x2={cx - r + sw} y2={cy} stroke="var(--color-fg)" strokeWidth={2} strokeLinecap="round" />
+        <line x1={cx} y1={cy} x2={cx - r + sw * 1.5} y2={cy} stroke="var(--color-fg)" strokeWidth={1.25} strokeLinecap="round" />
       </g>
-      <circle cx={cx} cy={cy} r={3} fill="var(--color-fg)" />
+      <circle cx={cx} cy={cy} r={2.25} fill="var(--color-fg)" />
       {label && (
-        <text x={cx} y={cy + size * 0.19} textAnchor="middle" className="num" fontSize={size * 0.15} fontWeight={600} fill={color}>
+        <text x={cx} y={cy + size * 0.19} textAnchor="middle" className="num" fontSize={size * 0.15} fontWeight={400} fill={color}>
           {conf == null ? "—" : `${(conf * 100).toFixed(0)}%`}
         </text>
       )}
@@ -89,20 +89,20 @@ export function LockTrack({ progress, callAt, state, conf, sigma, th = DEFAULT_T
   const locked = progress >= 1;
   return (
     <div className="w-full" role="meter" aria-label="Progress to LOCKED" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
-      <div className="relative h-2.5 rounded-full bg-panel2">
-        <div className="absolute inset-y-0 left-[15%] w-px bg-line" />
-        <div className="absolute inset-y-0 left-[45%] w-px bg-muted/60" />
+      <div className="relative h-[3px] rounded-full bg-line2">
+        <div className="absolute -inset-y-1 left-[15%] w-px bg-line2" />
+        <div className="absolute -inset-y-1 left-[45%] w-px bg-faint" />
         <div className={clsx("absolute inset-y-0 left-0 rounded-full", locked && "animate-pulse")}
           style={{ width: `${progress * 100}%`, background: color, transition: "width 400ms ease, background 300ms ease" }} />
         {callAt != null && (
-          <div className="absolute -top-1 h-4.5 w-0.5 rounded bg-fg/80" style={{ left: `${callAt * 100}%` }} title="Where this window\u2019s first CALL was made" />
+          <div className="absolute -top-1.5 h-3.5 w-px bg-fg" style={{ left: `${callAt * 100}%` }} title="Where this window\u2019s first CALL was made" />
         )}
-        <div className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-ink"
+        <div className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-ink"
           style={{ left: `${progress * 100}%`, background: color, transition: "left 400ms ease" }} />
       </div>
       {!compact && (
-        <div className="mt-1 flex justify-between text-[10px] text-muted">
-          <span>none</span><span className="ml-[6%]">lean</span><span className="ml-[10%]">called</span><span className={clsx(locked && "font-semibold text-lock")}>locked</span>
+        <div className="mt-1.5 flex justify-between font-mono text-[9px] uppercase tracking-[0.08em] text-faint">
+          <span>none</span><span className="ml-[6%]">lean</span><span className="ml-[10%]">called</span><span className={clsx(locked && "text-lock")}>locked</span>
         </div>
       )}
       {!compact && !locked && (

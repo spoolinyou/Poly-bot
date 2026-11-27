@@ -150,7 +150,7 @@ export default function AccountPage() {
   if (!user) return null;
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Account & security</h1>
+      <h1 className="page-title">Account & security</h1>
       <Card title="Profile">
         <div className="grid gap-3 text-sm sm:grid-cols-2">
           <div>

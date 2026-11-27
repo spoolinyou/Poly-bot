@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Card, Empty, ErrorBox, Honest, Spinner } from "../components/ui";
+import { Card, Empty, ErrorBox, Honest, Spinner, TitleBlock } from "../components/ui";
 import { ago, pct } from "../lib/format";
 import { useApi } from "../lib/hooks";
 import { TodayTally, useTodayTally } from "../components/TodayTally";
@@ -90,18 +90,18 @@ export default function CallsPage() {
   return (
     <div className="space-y-4">
       <TodayTally t={tally} />
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-lg font-semibold">Calls — how often the bot is right</h1>
-        <select aria-label="Period" className="input w-auto" value={days} onChange={(e) => setDays(e.target.value)}>
+      <div className="flex flex-wrap items-end gap-2">
+        <TitleBlock index="02" label="Calls" title="How often the bot is right" sub="Graded from each window\u2019s first call." />
+        <select aria-label="Period" className="input select-pill" value={days} onChange={(e) => setDays(e.target.value)}>
           <option value="1">Last 24 h</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
         </select>
-        <select aria-label="Window" className="input w-auto" value={horizon} onChange={(e) => setHorizon(e.target.value)}>
+        <select aria-label="Window" className="input select-pill" value={horizon} onChange={(e) => setHorizon(e.target.value)}>
           <option value="">All windows</option>{["5m", "15m", "1h", "4h", "1d"].map((h) => <option key={h} value={h}>{h}</option>)}
         </select>
-        <select aria-label="Coin" className="input w-auto" value={asset} onChange={(e) => setAsset(e.target.value)}>
+        <select aria-label="Coin" className="input select-pill" value={asset} onChange={(e) => setAsset(e.target.value)}>
           <option value="">All coins</option>{["btc", "eth", "sol", "xrp"].map((a) => <option key={a} value={a}>{a.toUpperCase()}</option>)}
         </select>
-        <select aria-label="Source" className="input w-auto" value={source} onChange={(e) => setSource(e.target.value)}>
+        <select aria-label="Source" className="input select-pill" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="all">Live + rebuilt history</option><option value="live">Live ledger only</option><option value="history">Rebuilt history only</option>
         </select>
         <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={botOnly} onChange={(e) => setBotOnly(e.target.checked)} />Bot's windows only</label>

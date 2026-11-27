@@ -182,3 +182,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 30. Algos bar and combiner (D57)
 - [x] Every algo has a segment (E2E: 13 per live bar, desktop + phone)
 - [x] Non-negative combiner; refit 46006596459: ensemble 70.0% vs price 69.7% (no gain); Engine ensemble ok, all weights ≥ 0
+
+## 31. Redesign (D58)
+- [x] Design system, header and phone menu, Live cards, charts, page heads, sign-in; tests and build pass
+- [ ] Deployed; E2E passes; screenshot tour reviewed on real data (desktop + phone)

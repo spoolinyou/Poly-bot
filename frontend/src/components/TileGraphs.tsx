@@ -60,7 +60,7 @@ export function Spark({ lines, refY, refLabel, domain, height = 64 }: {
   lines: Line[]; refY?: number | null; refLabel?: string; domain?: [number, number]; height?: number;
 }) {
   const all = lines.flatMap((l) => l.pts);
-  if (all.length < 2) return <div style={{ height }} className="flex items-center justify-center text-[10px] text-muted">collecting…</div>;
+  if (all.length < 2) return <div style={{ height }} className="caption flex items-center justify-center">collecting…</div>;
   const xs = all.map((p) => p[0]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   const ys = [...all.map((p) => p[1]), ...(refY != null ? [refY] : [])];
@@ -74,13 +74,13 @@ export function Spark({ lines, refY, refLabel, domain, height = 64 }: {
   return (
     <div className="relative" style={{ height }}>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-full w-full overflow-visible" aria-hidden>
-        {refY != null && <line x1={0} x2={W} y1={Y(refY)} y2={Y(refY)} stroke={color.warn()} strokeDasharray="4 4" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+        {refY != null && <line x1={0} x2={W} y1={Y(refY)} y2={Y(refY)} stroke={color.muted()} strokeOpacity={0.5} strokeDasharray="2 4" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
         {lines.map((l) => l.pts.length > 1 && (
-          <polyline key={l.label} fill="none" stroke={l.color} strokeWidth={1.6} strokeDasharray={l.dashed ? "3 3" : undefined}
+          <polyline key={l.label} fill="none" stroke={l.color} strokeWidth={1.2} strokeDasharray={l.dashed ? "3 3" : undefined}
                     vectorEffect="non-scaling-stroke" points={l.pts.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")} />
         ))}
       </svg>
-      {refY != null && refLabel && <span className="num pointer-events-none absolute left-0 text-[9px] text-warn" style={{ top: `calc(${(Y(refY) / H) * 100}% - 10px)` }}>{refLabel}</span>}
+      {refY != null && refLabel && <span className="num pointer-events-none absolute left-0 text-[9px] text-faint" style={{ top: `calc(${(Y(refY) / H) * 100}% - 10px)` }}>{refLabel}</span>}
     </div>
   );
 }
@@ -122,7 +122,7 @@ export function TileGraph({ r, kind, height = 64 }: { r: GridRow; kind: GraphKin
   const width = kind === "price" ? "9ch" : "4ch";
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-muted">
+      <div className="mb-1 flex flex-wrap items-center gap-x-2.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-muted">
         <span className="text-fg/80">{GRAPH_KINDS[kind]}</span>
         {lines.map((l) => (
           <span key={l.label} className="flex items-center gap-1 whitespace-nowrap">

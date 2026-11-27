@@ -2,64 +2,86 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* PolyCracker palette, sampled from the logos (D50): near-black with a violet tint, lime green,
-   violet, cracker gold and CrackerBot cyan. Red has no place in the logos but DOWN needs it. */
+/* PolyCracker "hairline" look (D58, owner's references 2026-11-27): near-black, flat panels with
+   1 px hairlines, a soft lime glow, Geist for text and Geist Mono for every number, label and caption,
+   pill buttons. Colour is kept for meaning: lime = UP, red = DOWN, violet = a call, gold = LOCKED. */
 @theme {
-  --color-ink: #06050d;
-  --color-panel: #0f0c1b;
-  --color-panel2: #171228;
-  --color-line: #2a2146;
-  --color-fg: #f3f1ff;
-  --color-muted: #9a92bd;
+  --color-ink: #09090b;
+  --color-panel: #0e0e11;
+  --color-panel2: #16161a;
+  --color-line: #222228;
+  --color-line2: #303038;
+  --color-fg: #ededf0;
+  --color-muted: #8b8b96;
+  --color-faint: #5c5c67;
   --color-up: #8fe34c;      /* PolyCracker lime */
-  --color-down: #ff4d6d;    /* coral red, distinct from violet */
-  --color-warn: #ff9f43;    /* orange, distinct from gold */
-  --color-info: #984ef4;    /* PolyCracker violet: the main accent */
-  --color-lock: #f9cb59;    /* cracker gold: LOCKED */
+  --color-down: #ff4d6d;
+  --color-warn: #ff9f43;
+  --color-info: #a77bff;    /* violet: a call */
+  --color-lock: #f9cb59;    /* gold: LOCKED */
   --color-cyan: #13eef6;    /* CrackerBot */
   --color-gold: #f4dc9a;    /* Captain Polly */
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html:not(.dark) {
-  --color-ink: #f7f5fc;
+  --color-ink: #fafafa;
   --color-panel: #ffffff;
-  --color-panel2: #f0ecfa;
-  --color-line: #ddd5f0;
-  --color-fg: #140f24;
-  --color-muted: #5f5682;
+  --color-panel2: #f4f4f5;
+  --color-line: #e5e5e8;
+  --color-line2: #d4d4d8;
+  --color-fg: #0b0b0d;
+  --color-muted: #5f5f6a;
+  --color-faint: #8e8e98;
   /* the same hues, darker, so text on white stays readable */
   --color-up: #3f8f12;
   --color-down: #d61f45;
   --color-warn: #c25e00;
-  --color-info: #7a2fe0;
+  --color-info: #6d35d6;
   --color-lock: #a8780a;
   --color-cyan: #0a8f9b;
   --color-gold: #8a6a12;
 }
 
 html, body, #root { min-height: 100%; }
-body { background-color: var(--color-ink); color: var(--color-fg); }
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+body { background-color: var(--color-ink); color: var(--color-fg); font-family: var(--font-sans); font-size: 14px;
+       letter-spacing: -0.005em; }
+/* a soft glow from the top and the faint perspective lines of the references, fixed behind everything */
 html.dark body {
-  background-image: radial-gradient(60rem 30rem at 10% -10%, rgb(152 78 244 / 0.14), transparent 60%),
-                    radial-gradient(50rem 30rem at 110% 110%, rgb(143 227 76 / 0.07), transparent 60%);
+  background-image:
+    radial-gradient(70rem 36rem at 50% -14rem, rgb(143 227 76 / 0.07), transparent 65%),
+    radial-gradient(40rem 30rem at 100% 110%, rgb(167 123 255 / 0.05), transparent 60%),
+    linear-gradient(115deg, transparent 49.9%, rgb(255 255 255 / 0.025) 50%, transparent 50.1%),
+    linear-gradient(65deg, transparent 49.9%, rgb(255 255 255 / 0.02) 50%, transparent 50.1%);
   background-attachment: fixed;
 }
 body { padding-bottom: env(safe-area-inset-bottom); }
-.num { font-variant-numeric: tabular-nums; }
+::selection { background: color-mix(in srgb, var(--color-up) 35%, transparent); }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 /* min-w-0: a card in a grid never grows past its column to fit a wide table (the table scrolls inside it instead) */
-@utility card { @apply min-w-0 rounded-xl border border-line bg-panel p-3 sm:p-4; }
-@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50; }
-@utility btn-primary { @apply btn bg-info text-white shadow-[0_0_0_1px_rgb(152_78_244/0.4)] hover:brightness-110; }
+@utility card { @apply min-w-0 rounded-lg border border-line bg-panel/80 p-3 sm:p-4; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-1.5 text-[13px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40; }
+@utility btn-primary { @apply btn bg-fg text-ink hover:bg-fg/85; }
 @utility btn-danger { @apply btn bg-down text-white hover:brightness-110; }
-@utility btn-ghost { @apply btn border border-line bg-panel2 text-fg hover:border-info; }
-@utility input { @apply w-full rounded-lg border border-line bg-panel2 px-3 py-2 text-sm text-fg outline-none focus:border-info; }
-@utility label { @apply mb-1 block text-xs font-medium text-muted; }
-@utility th { @apply px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted; }
-@utility td { @apply px-3 py-2 text-sm; }
+@utility btn-ghost { @apply btn border border-line2 bg-transparent text-fg hover:border-fg/50; }
+@utility input { @apply w-full rounded-md border border-line bg-panel2/60 px-3 py-2 text-sm text-fg outline-none transition placeholder:text-faint focus:border-fg/40; }
+@utility label { @apply mb-1 block font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted; }
+@utility th { @apply px-3 py-2 text-left font-mono text-[10.5px] font-normal uppercase tracking-[0.08em] text-muted; }
+@utility td { @apply px-3 py-2.5 text-sm; }
+/* small monospace labels: section names, captions under charts ("FIG …"), units */
+@utility icon-btn { @apply inline-grid h-8 w-8 place-items-center rounded-full border border-line2 text-muted transition hover:border-fg/40 hover:text-fg; }
+@utility tag { @apply inline-flex items-center rounded-full border border-line2 px-2 py-[3px] font-mono text-[9.5px] uppercase leading-none tracking-[0.08em]; }
+@utility page-title { @apply text-[22px] font-medium leading-tight tracking-[-0.02em] sm:text-[26px]; }
+@utility select-pill { @apply w-auto rounded-full py-1.5 font-mono text-[11px] uppercase tracking-[0.06em]; }
+@utility eyebrow { @apply font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted; }
+@utility caption { @apply font-mono text-[10px] uppercase tracking-[0.08em] text-faint; }
 .legal h2 { @apply mt-4 text-sm font-semibold; }
 .legal ul { @apply list-disc space-y-1 pl-5; }
+select.input { appearance: none; padding-right: 2rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-muted) 50%), linear-gradient(135deg, var(--color-muted) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
 
 /* ── Click affordance (D-UI-click) ─────────────────────────────────────────
    Anything interactive: pointer cursor, hover lift, press-down, keyboard
@@ -82,14 +104,14 @@ body { padding-bottom: env(safe-area-inset-bottom); }
     text-underline-offset: 3px;
   }
   :where(button, a[href], [role="button"], [role="tab"], [role="switch"], [role="menuitem"], summary, select):focus-visible {
-    outline: 2px solid var(--color-info);
+    outline: 1px solid var(--color-fg);
     outline-offset: 2px;
   }
 }
 
 @keyframes tl-click-pulse {
-  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-info) 55%, transparent); }
-  100% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--color-info) 0%, transparent); }
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-fg) 35%, transparent); }
+  100% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--color-fg) 0%, transparent); }
 }
 .tl-clicked { animation: tl-click-pulse 420ms ease-out; }
 
@@ -104,7 +126,7 @@ body { padding-bottom: env(safe-area-inset-bottom); }
   table.rt { min-width: 0 !important; }
   table.rt, table.rt tbody, table.rt tr, table.rt td { display: block; width: 100%; }
   table.rt thead { display: none; }
-  table.rt tr { border: 1px solid var(--color-line); border-radius: 0.5rem; margin-bottom: 0.5rem; padding: 0.25rem 0.5rem; }
+  table.rt tr { border: 1px solid var(--color-line); border-radius: 0.375rem; margin-bottom: 0.5rem; padding: 0.25rem 0.5rem; }
   table.rt td { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; text-align: right;
                 padding: 0.15rem 0 !important; border: 0 !important; white-space: normal; }
   table.rt td::before { content: attr(data-label); color: var(--color-muted); text-align: left; flex: none; }

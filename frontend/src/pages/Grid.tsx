@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MarketGauges } from "../components/Gauges";
-import { CallPanel, Card, Empty, Fit, StateBadge, Spinner } from "../components/ui";
+import { CallPanel, Card, Empty, Fit, PageHeader, StateBadge, Spinner } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct, clock } from "../lib/format";
 import { useLive, useNow } from "../lib/hooks";
@@ -45,24 +45,27 @@ export function MarketCard({ r, now, ts, admin, th }: { r: GridRow; now: number;
   // the distance slot fits a 1% move from the price to beat; a bigger move (rare) widens it rather than clipping it
   const wide = `−${num(Math.max(1, Number(r.price_to_beat ?? r.index_value ?? 1) * 0.01))}`.replace(/\d/g, "8");
   return (
-    <Link to={`/market/${r.slug}`} className={clsx("card block transition hover:border-info", r.state === "LOCKED" && "border-lock/60", r.state === "HALTED" && "border-down/50")}>
+    <Link to={`/market/${r.slug}`} className={clsx("card group block transition hover:border-line2 hover:bg-panel", r.state === "LOCKED" && "border-lock/40", r.state === "HALTED" && "border-down/40")}>
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="text-sm font-semibold uppercase">{r.asset} <span className="font-normal normal-case text-muted">· {HORIZON_LABEL[r.horizon] ?? r.horizon}</span></div>
-          <div className="num text-xs text-muted">{pre ? `opens in ${countdown((r.window_start_ms - now) / 1000)}` : `${countdown(left)} left`}</div>
+          <div className="flex items-baseline gap-2 whitespace-nowrap">
+            <span className="text-[19px] font-medium uppercase leading-none tracking-[-0.02em]">{r.asset}</span>
+            <span className="eyebrow">{HORIZON_LABEL[r.horizon] ?? r.horizon}</span>
+          </div>
+          <div className="num mt-1.5 text-[11px] text-muted">{pre ? `opens in ${countdown((r.window_start_ms - now) / 1000)}` : `${countdown(left)} left`}</div>
         </div>
         <div className="flex flex-col items-end gap-1">
           <StateBadge fixed state={r.blocked && r.call_state ? r.call_state : r.state} side={r.side} />
           {/* the slot is always there, so a pause never changes the card's height (mobile jitter) */}
           <span title={r.blocked ? `Trading paused: ${r.blocked}. The call still stands and is graded.` : undefined} aria-hidden={!r.blocked}
-                className={clsx("rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[10px] font-semibold text-warn", !r.blocked && "invisible")}>TRADE PAUSED</span>
+                className={clsx("rounded-full border border-warn/30 px-2 py-[3px] font-mono text-[9.5px] uppercase leading-none tracking-[0.08em] text-warn", !r.blocked && "invisible")}>Trade paused</span>
         </div>
       </div>
-      <div className="mt-2 h-1 overflow-hidden rounded bg-panel2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-info/60" style={{ width: `${elapsed * 100}%` }} /></div>
+      <div className="mt-3 h-px overflow-hidden bg-line2" title={`${(elapsed * 100).toFixed(0)}% of the window gone`}><div className="h-full bg-fg/70" style={{ width: `${elapsed * 100}%` }} /></div>
       <CallPanel state={r.state} side={r.side} confidence={r.confidence} pUp={r.p_up} firstCall={r.first_call} callState={r.call_state} blockedWhy={r.blocked} />
       <div className="h-5 overflow-hidden">{!pre && <FlipWatchLine f={r.flip} />}</div>
       <div className="mt-1 h-[60px] overflow-hidden"><MarketGauges r={r} th={th} size={56} compact /></div>
-      <dl className="num mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 whitespace-nowrap text-xs [&>dd]:truncate">
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 whitespace-nowrap text-[12px] [&>dd]:num [&>dd]:truncate [&>dt]:text-[11.5px]">
         <dt className="text-muted">Price to beat</dt><dd className="text-right">{r.price_to_beat ? num(r.price_to_beat) : "waiting"}</dd>
         <dt className="text-muted" title="The live index price, estimated from Coinbase, Kraken, Bitstamp, Gemini and Crypto.com">Price now (live)</dt>
         <dd className="text-right">{d.live != null ? num(r.live_value) : "—"} <Signed v={d.live} widest={wide} /><Fit widest={["(+8.8σ)"]} className="invisible ml-1"> </Fit></dd>
@@ -77,9 +80,9 @@ export function MarketCard({ r, now, ts, admin, th }: { r: GridRow; now: number;
       <p className="mt-1 h-8 overflow-hidden text-[11px] leading-4 text-muted line-clamp-2" title={r.reason || undefined}>{r.reason}</p>
       <div className="h-7 overflow-hidden"><LastWindow p={r.previous} /></div>
       <div className="mt-1 flex h-5 flex-nowrap gap-1 overflow-hidden text-[10px]">
-        {r.traded ? <span className="rounded bg-info/10 px-1.5 py-0.5 text-info">bot window</span> : <span className="rounded bg-panel2 px-1.5 py-0.5 text-muted">watch only</span>}
-        {r.rule !== "RECOGNIZED" && <span className="rounded bg-warn/15 px-1.5 py-0.5 text-warn">rule {r.rule.toLowerCase()} → no trade</span>}
-        {admin && r.size && <span className="rounded bg-lock/15 px-1.5 py-0.5 text-lock" title={r.size.why}>size ${num(r.size.usd)}</span>}
+        {r.traded ? <span className="tag text-fg/80">bot window</span> : <span className="tag text-muted">watch only</span>}
+        {r.rule !== "RECOGNIZED" && <span className="tag border-warn/30 text-warn">rule {r.rule.toLowerCase()} → no trade</span>}
+        {admin && r.size && <span className="tag border-lock/30 text-lock" title={r.size.why}>size ${num(r.size.usd)}</span>}
       </div>
     </Link>
   );
@@ -98,10 +101,10 @@ export function EnsemblePanel({ v, status, pre }: { v: EnsembleVote | null; stat
   }
   const side = v.weight_side ?? null;
   return (
-    <div className="mt-2 rounded border border-line bg-panel2/50 p-1.5 text-[11px]" title="Algorithm ensemble — research stage, paper only. Graded on the Calls page beside the model and the price.">
+    <div className="mt-2 rounded-md border border-line bg-panel2/30 px-2 py-1.5 text-[11px]" title="Algorithm ensemble — research stage, paper only. Graded on the Calls page beside the model and the price.">
       {/* fixed columns, each as wide as its widest value: nothing moves when the vote changes */}
       <div className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-2">
-        <span className="text-muted">Algos</span>
+        <span className="eyebrow text-[9.5px]">Algos</span>
         <Fit widest={["▼ DOWN 100%"]} className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}</Fit>
         <Fit widest={[`${v.algos.length}/${v.algos.length} agree`]} align="right" className="num text-muted">
           <span title={side == null ? "Algos with enough inputs that point this way" : `${pct(side, 0)} of the vote's weight is on this side; the bar below shows each algo's share`}>{v.agree}/{v.voting} agree</span>
@@ -208,7 +211,7 @@ export function FlipWatchLine({ f }: { f: FlipWatch | null | undefined }) {
   return (
     <p className={clsx("mt-1 text-[11px]", f.level === "behind" ? "text-down" : f.level === "high" ? "text-warn" : "text-muted")}
        title="Chance the call's side is behind the price to beat at some point before the close: 2 × (1 − confidence), the chance of touching the line for a random walk. Checked against the recording (Edge research, dips mode, flip check).">
-      <span className={clsx("mr-1 rounded px-1 py-0.5 text-center text-[10px] font-semibold", f.level === "behind" ? "bg-down/15" : f.level === "high" ? "bg-warn/15" : "bg-panel2")}>
+      <span className={clsx("tag mr-1.5 justify-center", f.level === "behind" ? "border-down/35" : f.level === "high" ? "border-warn/35" : "border-line2")}>
         <Fit widest={["BEHIND NOW", "FLIP RISK"]} align="center">{badge}</Fit>
       </span>
       {f.level === "behind" ? `${f.side} is behind the price to beat now` : `Flip chance ${pct(f.chance, 0)} before the close`}{heading}
@@ -229,7 +232,7 @@ export function LastWindow({ p }: { p: GridRow["previous"] }) {
   const called = p.side && p.call !== "WATCHING" && p.call !== "UNDECIDED" && p.call !== "LEAN";
   const verdict = p.result ? resultLabel(p.result, p.reversed ? "the first side" : null, p.side) : null;
   return (
-    <p className="mt-2 border-t border-line pt-1.5 text-[11px] text-muted" title={verdict?.title || undefined}>
+    <p className="mt-1 truncate border-t border-line pt-1.5 text-[11px] text-muted" title={verdict?.title || undefined}>
       Last window ({clock(p.window_end_ms, false)}):{" "}
       <Fit widest={["▼ DOWN", "no call"]}>{called ? <span className={p.side === "UP" ? "text-up" : "text-down"}>{p.side === "UP" ? "▲" : "▼"} {p.side}</span> : "no call"}</Fit>
       {p.result == null ? <span> · settling…</span> : called && verdict ? (
@@ -302,17 +305,17 @@ export default function GridPage() {
           <strong>Welcome to PolyCracker.</strong> Each card is one live Polymarket US Up/Down market. The badge is the model's call; LOCKED means it reached its strictest bar (≥97% and ≥3σ). Calls can still lose — see Performance for honest results with sample sizes.
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-lg font-semibold">Live markets</h1>
-        <select aria-label="Coin" className="input w-auto" value={asset} onChange={(e) => set("asset", e.target.value)}>
-          <option value="all">All coins</option>
-          {assets.map((a) => <option key={a} value={a}>{a.toUpperCase()}</option>)}
-        </select>
-        <select aria-label="Window" className="input w-auto" value={horizon} onChange={(e) => set("h", e.target.value)}>
-          <option value="all">All windows</option>
-          {horizons.map((h) => <option key={h} value={h}>{HORIZON_LABEL[h] ?? h}</option>)}
-        </select>
-      </div>
+      <PageHeader index="01" label="Live" title="Live markets" sub="Every crypto Up/Down window, called as it happens."
+        actions={<>
+          <select aria-label="Coin" className="input w-auto rounded-full py-1.5 font-mono text-[11px] uppercase tracking-[0.06em]" value={asset} onChange={(e) => set("asset", e.target.value)}>
+            <option value="all">All coins</option>
+            {assets.map((a) => <option key={a} value={a}>{a.toUpperCase()}</option>)}
+          </select>
+          <select aria-label="Window" className="input w-auto rounded-full py-1.5 font-mono text-[11px] uppercase tracking-[0.06em]" value={horizon} onChange={(e) => set("h", e.target.value)}>
+            <option value="all">All windows</option>
+            {horizons.map((h) => <option key={h} value={h}>{HORIZON_LABEL[h] ?? h}</option>)}
+          </select>
+        </>} />
       <TodayTally t={tally} assets={assets} horizons={horizons} />
       {grid?.delayed_s ? <div className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs text-warn">Free plan: this view is {grid.delayed_s} s behind real time. <Link className="underline" to="/plans">See plans</Link>.</div> : null}
       {!grid ? <div className="flex justify-center p-10"><Spinner /></div> : rows.length === 0 ? (
@@ -330,8 +333,8 @@ export default function GridPage() {
               {signals.map((s, i) => (
                 <li key={`${s.slug}-${s.at}-${i}`} className={clsx("flex items-center gap-2", s.state === "RESOLVED" && s.result && "border-l-2 pl-1.5",
                     s.state === "RESOLVED" && s.result && (feedMark(s) === "win" ? "border-up" : feedMark(s) === "flipped" ? "border-warn" : feedMark(s) === "loss" ? "border-down" : "border-line"))}>
-                  <span className="num text-muted">{clock(s.at)}</span>
-                  <Link className="font-medium uppercase" to={`/market/${s.slug}`}>{s.asset} {s.horizon}</Link>
+                  <span className="num text-[11px] text-faint">{clock(s.at)}</span>
+                  <Link className="font-mono text-[11px] uppercase tracking-[0.04em]" to={`/market/${s.slug}`}>{s.asset} {s.horizon}</Link>
                   <StateBadge state={s.state} side={s.side} />
                   {s.state === "RESOLVED" && s.result ? (
                     <span className={clsx("font-semibold", { win: "text-up", flipped: "text-warn", loss: "text-down", void: "text-muted" }[feedMark(s)])}

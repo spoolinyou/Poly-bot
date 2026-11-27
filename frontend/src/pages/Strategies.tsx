@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { useState } from "react";
-import { Card, Confirm, Empty, ErrorBox, Honest, ModeTag, Spinner } from "../components/ui";
+import { Card, Confirm, Empty, ErrorBox, Honest, ModeTag, Spinner, TitleBlock } from "../components/ui";
 import { post } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { ago, ci, num, pct, usd } from "../lib/format";
@@ -62,8 +62,8 @@ export default function StrategiesPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-lg font-semibold">Strategies</h1>
+      <div className="flex flex-wrap items-end gap-2">
+        <TitleBlock index="06" label="Strategies" title="Strategies" sub="Backtest → paper → live, each step through its gates." />
         {admin && <button className="btn-ghost" disabled={busy || data.running} onClick={async () => {
           setBusy(true);
           try { await post("/api/research/run", {}); setMsg("Research run queued. It backfills settled markets, re-tests every strategy and updates the gates (a few minutes)."); reload(); }

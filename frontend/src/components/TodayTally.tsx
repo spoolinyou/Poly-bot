@@ -20,10 +20,10 @@ export function rateTone(acc: number | null, n: number): "good" | "ok" | "bad" |
 }
 
 const TONE = {
-  good: "border-up/50 bg-up/10 text-up",
-  ok: "border-warn/50 bg-warn/10 text-warn",
-  bad: "border-down/50 bg-down/10 text-down",
-  none: "border-line bg-panel2 text-muted",
+  good: "border-up/30 bg-up/[0.05] text-up",
+  ok: "border-warn/30 bg-warn/[0.05] text-warn",
+  bad: "border-down/30 bg-down/[0.05] text-down",
+  none: "border-line2 text-muted",
 };
 
 function viewerZone(): string {
@@ -66,21 +66,21 @@ export function TodayTally({ t, assets = [], horizons = [] }: { t: Tally | null;
   return (
     <div className="card" aria-label="Today's signal calls">
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <span className="whitespace-nowrap text-[11px] uppercase text-muted">Today's calls</span>
-        <span className="truncate text-[10px] text-muted" title={t?.rule}>since 12 am · a flip counts as wrong</span>
+        <span className="eyebrow flex items-center gap-2 whitespace-nowrap"><span aria-hidden className="h-1 w-1 rounded-full bg-fg/70" />Today's calls</span>
+        <span className="caption truncate" title={t?.rule}>since 12 am · a flip counts as wrong</span>
       </div>
       {as.length === 0 || hs.length === 0 ? <p className="text-xs text-muted">No called signal has settled yet today.</p> : (
-        <table className="num w-full text-xs">
-          <thead><tr><th className="py-0.5 text-left font-normal text-muted" />{hs.map((h) => <th key={h} className="py-0.5 text-center font-normal text-muted">{HORIZON_LABEL[h] ?? h}</th>)}</tr></thead>
+        <table className="num mt-1 w-full text-xs">
+          <thead><tr><th className="py-1 text-left" />{hs.map((h) => <th key={h} className="py-1 text-center font-mono text-[10px] font-normal uppercase tracking-[0.08em] text-muted">{HORIZON_LABEL[h] ?? h}</th>)}</tr></thead>
           <tbody>
             {as.map((a) => (
               <tr key={a}>
-                <td className="py-0.5 pr-2 font-semibold uppercase">{a}</td>
+                <td className="border-t border-line py-1.5 pr-2 font-sans text-[13px] font-medium uppercase">{a}</td>
                 {hs.map((h) => {
                   const c = cell(a, h);
                   return (
-                    <td key={h} className="px-0.5 py-0.5 text-center">
-                      {c ? <span className={clsx("inline-block min-w-[12.5ch] rounded border px-1.5", TONE[rateTone(c.accuracy, c.n)])} title={c.flipped ? `${c.flipped} flipped (counted wrong)` : undefined}>
+                    <td key={h} className="border-t border-line px-0.5 py-1.5 text-center">
+                      {c ? <span className={clsx("inline-block min-w-[12.5ch] rounded-full border px-2 py-[2px] text-[11px]", TONE[rateTone(c.accuracy, c.n)])} title={c.flipped ? `${c.flipped} flipped (counted wrong)` : undefined}>
                         {c.right}/{c.n} · {c.accuracy == null ? "—" : pct(c.accuracy, 0)}
                       </span> : <span className="text-muted">—</span>}
                     </td>

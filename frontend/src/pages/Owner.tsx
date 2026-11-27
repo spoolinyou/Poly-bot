@@ -116,7 +116,7 @@ export default function OwnerPage() {
       <div className="flex items-center gap-3">
         <Logo kind="captain-polly" size={72} decorative className="ring-1 ring-gold/40" />
         <div>
-        <h1 className="text-lg font-semibold">Site settings <span className="text-sm font-normal text-gold">· Captain Polly</span></h1>
+        <h1 className="page-title">Site settings <span className="text-sm font-normal text-gold">· Captain Polly</span></h1>
         <p className="text-xs text-muted">Everything the site needs from you as the owner: keys, plans and prices, and site switches. Every change asks for a fresh 2FA code and is written to the log. Trading settings live on <Link className="text-info underline" to="/settings">Settings</Link>; servers and deploys on <Link className="text-info underline" to="/admin">Admin → Setup &amp; Ops</Link>.</p>
         </div>
       </div>
