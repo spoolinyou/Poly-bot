@@ -106,6 +106,8 @@ jobs:
           psql_q "SELECT coalesce(value->>'value','unset'), to_timestamp((value->>'at_ms')::bigint/1000.0), coalesce(value->>'method','-') FROM control_state WHERE key='no_side_convention'" 2
           echo "Last NO-side probe events:"
           psql_q "SELECT ts, severity, $(one summary 90), $(one "coalesce(data->>'detail', data::text)" 220) FROM events WHERE summary LIKE '%NO-side order format%' ORDER BY ts DESC LIMIT 3" 3
+          echo "API slow requests and event-loop stalls, last 24 h (D51): time | what | detail"
+          psql_q "SELECT ts, $(one summary 90), $(one "coalesce(data->>'in_flight', data->>'path', '')" 240) FROM events WHERE ts > now() - interval '24 hours' AND category='SYSTEM' AND (summary LIKE 'API slow request%' OR summary LIKE 'API event loop blocked%') ORDER BY ts DESC LIMIT 10" 10
           echo "ERROR/CRITICAL events, last 24 h: category | severity | count"
           psql_q "SELECT category, severity, count(*) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') GROUP BY 1,2 ORDER BY 3 DESC" 6
           echo "Latest ERROR/CRITICAL events:"

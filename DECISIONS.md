@@ -773,3 +773,10 @@ keys, subscription pricing and so on.
   LOCKED. Light mode uses darker versions of the same hues so text on white stays readable. A faint
   violet and lime glow sits behind the dark page.
 - Checked in Chromium (dark and light): header, buttons, logos, a CALLED and a LOCKED card.
+
+## D51 — API watch: slow requests and event-loop stalls (2026-11-27)
+
+The E2E runs after the logo deploy saw `/api/auth/me` not answer for up to a minute while static files
+loaded in ~50 ms. The API now records any request over 3 s (method, path, duration; once per path per 10
+min) and any event-loop stall over 1 s with the requests in flight (once a minute) as SYSTEM WARN
+events; 5 · Health check prints them. Instrumentation first, then the fix (docs/failures.md).
