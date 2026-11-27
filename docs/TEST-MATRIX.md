@@ -205,3 +205,13 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Board graphs: known types only, at most 4, add / retype / remove; a line with its last value | `frontend/tests/tilegraphs.test.tsx`; `tests/api/test_api.py::test_board_layout_is_per_account_and_validated` | Unit + API |
 | The merged branch's settings all have help; its migration sits after 0007 (one head) | `tests/test_settings_help.py`; alembic heads = 0008 | Unit |
 
+## Owner's site settings (D48)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Members can't open it; key status never contains any part of a key; trading keys not listed; mode mismatch and missing webhook flagged | `tests/api/test_site.py::test_members_cannot_see_or_change_site_settings`, `test_key_status_never_shows_a_value_and_flags_mismatched_modes` | API |
+| A price change makes a new Stripe price on the same product and archives the old; other edits leave Stripe alone; 2FA required; free stays free; bad values refused | `test_a_price_change_makes_a_new_stripe_price_and_archives_the_old` | API |
+| Without Stripe a changed paid plan can't be bought at the old price | `test_without_stripe_a_changed_price_cannot_be_bought_at_the_old_price` | API |
+| Apply re-deploys the running commit, not main's head; without a token it says what to do | `test_apply_redeploys_the_running_commit` | API |
+| The page shows status and links, has nowhere to paste a key, edits plans and switches | `frontend/tests/owner.test.tsx` | Unit |
+

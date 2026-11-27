@@ -10,6 +10,7 @@ const Grid = lazy(() => import("./pages/Grid"));
 const Board = lazy(() => import("./pages/Board"));
 const Market = lazy(() => import("./pages/Market"));
 const Bot = lazy(() => import("./pages/Bot"));
+const Owner = lazy(() => import("./pages/Owner"));
 const Strategies = lazy(() => import("./pages/Strategies"));
 const Calls = lazy(() => import("./pages/Calls"));
 const Review = lazy(() => import("./pages/Review"));
@@ -54,6 +55,7 @@ export default function App() {
       <Route path="/account" element={<Guard><Account /></Guard>} />
       <Route path="/plans" element={<Guard><Plans /></Guard>} />
       <Route path="/bot" element={<Guard role="admin"><Bot /></Guard>} />
+      <Route path="/owner" element={<Guard role="admin"><Owner /></Guard>} />
       <Route path="/settings" element={<Guard role="admin"><Settings /></Guard>} />
       <Route path="/admin/*" element={<Guard role="moderator"><Admin /></Guard>} />
       <Route path="*" element={<Navigate to="/grid" replace />} />

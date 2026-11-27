@@ -19,6 +19,7 @@ const NAV: { to: string; label: string; role?: "moderator" | "admin" }[] = [
   { to: "/chat", label: "Chat" },
   { to: "/bot", label: "Bot", role: "admin" },
   { to: "/settings", label: "Settings", role: "admin" },
+  { to: "/owner", label: "Owner", role: "admin" },
   { to: "/backtest", label: "Backtest", role: "admin" },
   { to: "/admin", label: "Admin", role: "moderator" },
 ];

@@ -709,3 +709,29 @@ graded from the first called signal; a call that flips is not a win even if it c
   schema: known types only, at most 4). Each graph covers the window from its open: the recorded
   history is fetched once per window and the live feed extends it. Board tiles now show the live price
   and the 60 s average (D40).
+
+## D48 — Owner's site settings page (2026-11-27, owner's request)
+
+Owner: a switch on the front end to edit everything the site needs updating — Stripe keys, AI API
+keys, subscription pricing and so on.
+
+- **Chosen (owner picked "Status + Apply"):** an owner-only page, **Owner** in the menu (admin, 2FA;
+  every change asks for a fresh code and is logged):
+  - **Keys** — Stripe secret, publishable and webhook keys, the AI (Anthropic) key and the GitHub
+    button token: set or missing, Stripe test/live mode from the key's own prefix, warnings (modes
+    don't match; webhook secret missing), links to where each key comes from and to its GitHub secret.
+    **Apply** re-deploys the commit that is running (not `main`), which copies the GitHub secrets to
+    the server and restarts; the code doesn't change. Keys never pass through the site, so the hard
+    rule ("secrets never in the frontend") stands. Trading (Polymarket) keys are not listed at all.
+  - **Plans and prices** — name, price, monthly/yearly, trial days, features, signal delay, shown or
+    hidden, order; new plans. A changed price creates a new Stripe price on the same product and
+    archives the old one (members already subscribed keep their price — Stripe's rule). Without
+    Stripe a changed paid plan has no price id, so it can't be bought at an outdated price. The free
+    plan stays free.
+  - **Site switches** — paid plans on/off, AI monthly cap and models, saved as a settings version.
+- Alternatives offered: a write-only key box on the page writing to AWS SSM (rejected by the owner:
+  it changes the hard rule and lets a stolen admin session swap the Stripe or AI key); no keys on the
+  page at all.
+- Known: the dashboard's existing Setup & Ops deploy buttons run `main`, which is older than this
+  branch; a migration check makes such a deploy roll back by itself, but merging this branch into
+  `main` (a PR, owner's call) removes the trap.

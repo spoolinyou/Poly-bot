@@ -135,3 +135,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Merged the other session's branch; fixed card heights; chart chips; stacked tables; board graphs
 - [x] Deployed (ff8e9ab: HEALTH_OK, Engine ensemble ok, migration 0008 applied); [ ] owner checks the site on a phone
 - [ ] Ask the owner to stop deploying from `claude/wizardly-lamport-fls0fj` (it would replace the site again)
+
+## 22. Owner's site settings (D48)
+- [x] Keys status + Apply, plans and prices with Stripe sync, site switches; tests
+- [ ] Deployed and verified
+- [ ] Owner: merge this branch into main by PR when ready (removes the stale-main deploy trap)
