@@ -144,6 +144,28 @@ async def compute_signal_accuracy(session: AsyncSession, days: int) -> dict[str,
     return {"days": days, "states": states, "calibration": {"bins": bins, "brier": brier, "n": total}}
 
 
+async def warm_signal_accuracy(days: int = 30) -> None:
+    """Keep the Performance page's default answer fresh in the background (D51): the query takes ~25 s on
+    production data, so no viewer should be the one who waits for it."""
+    from ticklock.db.session import session_scope
+    lock = _signals_locks.setdefault(days, asyncio.Lock())
+    async with lock, session_scope() as session:
+        out = await compute_signal_accuracy(session, days)
+    with contextlib.suppress(Exception):
+        await redis().set(f"ticklock:perf:signals:{days}", json.dumps(out), ex=SIGNALS_CACHE_S * 2)
+
+
+async def signal_accuracy_warmer(every_s: float = 240.0) -> None:
+    import logging
+    log = logging.getLogger("ticklock.api")
+    while True:
+        try:
+            await warm_signal_accuracy()
+        except Exception:
+            log.exception("warming signal accuracy failed (the page computes it on demand)")
+        await asyncio.sleep(every_s)
+
+
 @router.get("/signals")
 async def signal_accuracy(days: int = Query(30, ge=1, le=3650), auth: Auth = Depends(require_user),
                           session: AsyncSession = Depends(db)) -> dict[str, Any]:

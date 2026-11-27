@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -43,6 +44,10 @@ async def _rows(session: AsyncSession, days: int, horizon: str | None, asset: st
     if bot_windows_only:
         q = q.where(m.CallRecord.traded_window.is_(True))
     res = (await session.execute(q.order_by(desc(m.CallRecord.window_end)).limit(60_000))).scalars().all()
+    return await asyncio.to_thread(_as_dicts, res)    # tens of thousands of rows: off the event loop (D51)
+
+
+def _as_dicts(res: Any) -> list[dict[str, Any]]:
     return [{"slug": r.slug, "asset": r.asset, "horizon": r.horizon, "window_end": r.window_end.isoformat(),
              "outcome": r.outcome, "result": r.result, "final_side": r.final_side, "final_state": r.final_state,
              "flips": r.flips, "source": r.source, "reads": r.reads or {}} for r in res]
@@ -53,7 +58,7 @@ async def summary(days: int = Query(30, ge=1, le=90), horizon: str | None = None
                   source: Literal["all", "live", "history"] = "all", bot_windows_only: bool = False,
                   auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, Any]:
     rows = await _rows(session, days, horizon, asset, source, bot_windows_only)
-    out = rc.summarize(rows)
+    out = await asyncio.to_thread(rc.summarize, rows)
     return {**out, "days": days, "filters": {"horizon": horizon, "asset": asset, "source": source,
                                              "bot_windows_only": bot_windows_only},
             "label": "live calls graded against the official settlement (not a backtest)", "explain": EXPLAIN}
@@ -64,7 +69,7 @@ async def recent(limit: int = Query(100, ge=1, le=500), days: int = Query(7, ge=
                  asset: str | None = None, source: Literal["all", "live", "history"] = "all",
                  auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, Any]:
     rows = await _rows(session, days, horizon, asset, source, False)
-    return {"calls": rc.recent(rows, limit)}
+    return {"calls": await asyncio.to_thread(rc.recent, rows, limit)}
 
 
 DEFAULT_TZ = "America/Indiana/Indianapolis"      # the owner's clock; the dashboard sends the viewer's own

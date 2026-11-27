@@ -385,5 +385,8 @@ ROOT CAUSE:     found with the API watch (D51), next E2E run: GET /api/performan
 FIX:            counted in the database (last call per market with DISTINCT ON; ten probability bins and the
                 Brier sum with GROUP BY), cached 5 minutes in Redis, one computation at a time per period.
                 Test: the SQL result equals the old Python count on the same rows.
+                After deploy (E2E 20/20; no stall, auth/me fast) the uncached query still took 25.7 s in the
+                database, so the API now refreshes the default (30-day) answer every 4 min in the background.
+                The Calls page's counting (1.0 s stall seen once) now runs on a worker thread.
 GENERALIZES TO: when one request "never answers", record what the server was doing at that moment
                 before guessing.

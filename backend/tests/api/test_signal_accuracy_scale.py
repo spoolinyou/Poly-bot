@@ -108,3 +108,25 @@ async def test_counting_in_the_database_matches_the_old_python_count(client: Any
     old_bins = [(b["bin_lo"], b["n"], round(b["predicted"], 9), round(b["observed"], 9)) for b in rs.reliability(probs, outs)]
     new_bins = [(b["lo"], b["n"], round(b["predicted"], 9), round(b["observed"], 9)) for b in new["calibration"]["bins"]]
     assert new_bins == old_bins
+
+
+async def test_a_warmed_answer_is_served_without_recomputing(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D51: the background warmer stores the default answer; a viewer then never waits for the query."""
+    from ticklock.api.routes import performance as perf
+    from ticklock.api.state import redis
+    for pattern in ("ticklock:rl:*", "ticklock:perf:signals:*"):
+        for key in await redis().keys(pattern):
+            await redis().delete(key)
+    calls = {"n": 0}
+    real = perf.compute_signal_accuracy
+
+    async def counting(session: Any, days: int) -> dict[str, Any]:
+        calls["n"] += 1
+        return await real(session, days)
+    monkeypatch.setattr(perf, "compute_signal_accuracy", counting)
+    await perf.warm_signal_accuracy(30)
+    assert calls["n"] == 1
+    await make_user("warm@example.com")
+    await login(client, "warm@example.com")
+    r = await client.get("/api/performance/signals?days=30")
+    assert r.status_code == 200 and calls["n"] == 1            # served from the warmed cache
