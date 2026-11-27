@@ -921,3 +921,17 @@ equal columns. The full per-algo table stays on the market page.
   chart library's attribution logo (its licence asks for it).
 - Alternatives: a component library (Radix/shadcn) — more dependencies for the same look; a full
   monochrome palette — loses the meaning of colour on calls.
+
+## D59 — GitHub Actions minutes: CI split so a dashboard change runs only the dashboard's tests (2026-11-27)
+- The repository is private, so Actions is billed: GitHub Free includes $12 of compute a month
+  (≈ 2,000 minutes at $0.006/min on the standard Linux runner; docs.github.com "GitHub Actions
+  billing", read 2026-11-27). Nov 1–27 used 2,045 billable minutes (≈ $12.27): CI 1,420, edge research
+  204, health checks 137, deploys 112, E2E 59, others ~110. GitHub then stopped starting jobs
+  ("recent account payments have failed or your spending limit needs to be increased").
+- A CI run averaged ~11.4 billable minutes (backend 4.4, compose smoke 2.9, infra 2.1, frontend 1.0,
+  gitleaks 1.0), for every push that wasn't docs/ops-only, including dashboard-only pushes.
+- Now: `CI` skips pushes that only change frontend/; `CI · frontend` (frontend tests + gitleaks) runs
+  when frontend/ changes. Pull requests run both. A dashboard-only push: ~11 → ~2 minutes. Ask Claude
+  also watches the new workflow's failures.
+- Not done: making the repository public (Actions would be free, but the code, research and
+  infrastructure would be public) — the owner's call.

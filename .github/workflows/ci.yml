@@ -1,15 +1,17 @@
 name: CI
 
-# Every pull request and every push to main or a claude/* branch: lint, types, tests
-# (with real TimescaleDB and Redis), frontend build, workflow lint, template lint,
-# installer idempotency in a clean Ubuntu container, an offline compose smoke test on
-# recorded venue data (VENUE_MODE=fixtures), and secret scanning.
+# Every pull request and every push to main or a claude/* branch that changes more than the
+# dashboard: lint, types, tests (with real TimescaleDB and Redis), workflow lint, template lint,
+# installer idempotency in a clean Ubuntu container, an offline compose smoke test on recorded
+# venue data (VENUE_MODE=fixtures), and secret scanning. The dashboard's own tests and build are
+# in ci-frontend.yml, which runs when frontend/ changes (D59: a dashboard-only push used to run
+# all ~11 minutes of this; GitHub Actions minutes are billed on a private repository).
 
 on:
   pull_request:
   push:
     branches: [main, "claude/**"]
-    paths-ignore: ["ops/requests/**", "docs/**", "**/*.md"]
+    paths-ignore: ["ops/requests/**", "docs/**", "**/*.md", "frontend/**"]
   workflow_dispatch:
 
 permissions:
@@ -68,24 +70,6 @@ jobs:
       - name: Edge research button only accepts its fixed options
         working-directory: .
         run: bash infra/tests/edge_job_test.sh
-
-  frontend:
-    name: Frontend (vitest, typecheck, build)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install (locked, integrity-checked)
-        run: node --version && npm ci --no-audit --no-fund
-      - name: Unit tests
-        run: npm test
-      - name: Typecheck and build
-        run: npm run build
 
   infra:
     name: Infra (workflows, template, installer)
