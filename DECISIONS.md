@@ -889,3 +889,17 @@ equal columns. The full per-algo table stays on the market page.
   (final call graded wrong when it ended on the other side) and sets result LOSS then. Idempotent.
 - Alternatives: dropping late-joined windows from the tally (hides real calls); persisting the ledger
   on every tick (more writes for the same information the signal log already holds).
+
+## D57 — Algos bar: every algo shown; combiner weights never negative (2026-11-27, owner's questions)
+- "Only 10 slots on the algos bar, shouldn't there be 13": the bar hid algos with under 0.5% of the
+  weight. Now every algo has a segment; near-zero weight is a thin grey sliver (E2E: 13 per live bar).
+- "If it says 13/13 agree DOWN, why is there green on the bar": "agree" counts each algo's own call;
+  the colour is the direction it pushes the combined vote (combiner weight × its call). The live model
+  had negative weights (5 min: fast trend −0.19, breakout −0.15, higher timeframes −0.05, order flow
+  −0.05, momentum −0.03; "position in the window" +1.01): the 13 algos read overlapping price data, so
+  the free fit cancelled double counting with negative weights and an algo calling DOWN pushed UP.
+- Fix: the combiner is fitted with non-negative weights (stacking with non-negative weights, Breiman
+  1996): the most negative algo is dropped and the rest refitted until none is negative; a dropped
+  algo weighs 0. MODEL_VERSION 5; a model with any negative weight is refused. Research stage, paper
+  only; the refit's "algos" section judges it like any change.
+- Alternative not taken: colour the bar by each algo's own call (hides how the vote is really made).
