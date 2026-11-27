@@ -782,3 +782,12 @@ min) and any event-loop stall over 1 s with the requests in flight (once a minut
 events; 5 · Health check prints them. Instrumentation first, then the fix (docs/failures.md).
 - Finding (same day): `/api/performance/signals` took 36.6 s and stalled the loop. It is now counted in
   the database, cached for 5 minutes and computed once at a time (docs/failures.md, 2026-11-27).
+
+## D52 — Back to the compact algos panel, with the weight as a strip (2026-11-27, owner's request)
+
+Owner: the original algos panel was cleaner; the D41 version (weight text line, "Biggest pulls" line) was
+crowded; only the weight of each vote needed to be more visible. Now: the original header line (side and
+%, plus "NN% of the weight" for that side instead of the head count, and the edge) and one slim bar with
+a segment per algo — width = its share of the combined vote, colour = the side it pulls to, UP segments
+first — with the algo's name and share on hover/tap. Models without weights fall back to the original
+equal columns. The full per-algo table stays on the market page.

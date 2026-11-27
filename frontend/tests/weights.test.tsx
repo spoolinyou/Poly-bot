@@ -21,12 +21,15 @@ describe("vote weights", () => {
     expect(screen.getByText(/DOWN 85%/)).toBeTruthy();
     expect(screen.getByText(/3 algos/)).toBeTruthy();
   });
-  it("lists the biggest pulls with their direction and share", () => {
+  it("draws one segment per algo, as wide as its share, coloured by the side it pulls to", () => {
     const { container } = render(<EnsemblePanel v={vote} status="ok" />);
-    expect(container.textContent).toContain("Biggest pulls");
-    expect(container.textContent).toMatch(/Crowd drift ▼55%/);
-    expect(container.textContent).toMatch(/Position ▼30%/);
-    expect(container.textContent).not.toContain("agree");
+    expect(screen.getByText("85% of the weight")).toBeTruthy();
+    const segs = [...container.querySelectorAll("[role=img] > div")] as HTMLElement[];
+    expect(segs.length).toBe(5);
+    expect(segs.slice(0, 3).every((d) => d.className.includes("bg-up"))).toBe(true);           // UP segments first
+    expect(segs[4].style.flexGrow).toBe("0.55");                                               // the 55% DOWN algo, last and widest
+    expect(segs[4].getAttribute("title")).toMatch(/Crowd drift: pulls DOWN with 55% of the weight/);
+    expect(container.textContent).not.toContain("Biggest pulls");
   });
 });
 

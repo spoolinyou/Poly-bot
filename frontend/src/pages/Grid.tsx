@@ -66,7 +66,7 @@ export function MarketCard({ r, now, ts, admin, th }: { r: GridRow; now: number;
         <dt className="text-muted">Market (bid/ask)</dt><dd className="text-right">{r.bid ?? "—"} / {r.ask ?? "—"}{mid != null && <span className="text-muted"> · {pct(mid, 0)}</span>}</dd>
         <dt className="text-muted">Edge after fees</dt><dd className={clsx("text-right", r.edge != null && r.edge > 0 && "text-up")}>{cents(r.edge)}</dd>
       </dl>
-      <div className="h-[88px] overflow-hidden"><EnsemblePanel v={r.ensemble ?? null} status={r.ensemble_status} pre={pre} /></div>
+      <div className="h-[56px] overflow-hidden"><EnsemblePanel v={r.ensemble ?? null} status={r.ensemble_status} pre={pre} /></div>
       <p className="mt-1 h-8 overflow-hidden text-[11px] leading-4 text-muted line-clamp-2" title={r.reason || undefined}>{r.reason}</p>
       <div className="h-7 overflow-hidden"><LastWindow p={r.previous} /></div>
       <div className="mt-1 flex h-5 flex-nowrap gap-1 overflow-hidden text-[10px]">
@@ -89,31 +89,51 @@ export function EnsemblePanel({ v, status, pre }: { v: EnsembleVote | null; stat
   if (v.usable === false) {
     return <p className="mt-2 text-[11px] text-muted" title="Algorithm ensemble — not counted until it has enough data">Algos: {v.why_not ?? "not enough data yet"}</p>;
   }
-  const wUp = v.weight_up ?? null;
-  const top = [...v.algos].filter((a) => (a.share ?? 0) > 0).sort((a, b) => (b.share ?? 0) - (a.share ?? 0)).slice(0, 4);
+  const side = v.weight_side ?? null;
   return (
     <div className="mt-2 rounded border border-line bg-panel2/50 p-1.5 text-[11px]" title="Algorithm ensemble — research stage, paper only. Graded on the Calls page beside the model and the price.">
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">Algos</span>
-        <span className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}
-          {v.trend_30s != null && Math.abs(v.trend_30s) >= 0.02 && <span className="font-normal text-muted"> {v.trend_30s > 0 ? "firming" : "weakening"}</span>}
-        </span>
+        <span className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}</span>
+        <span className="num text-muted" title="Share of the combined vote's weight on this side">{side == null ? `${v.agree}/${v.voting} agree` : `${pct(side, 0)} of the weight`}</span>
         <span className={clsx("num", v.edge != null && v.edge > 0 ? "text-up" : "text-muted")} title="Edge after fees and 1¢ slippage at the price to buy this side">{v.edge == null ? "—" : cents(v.edge)}</span>
       </div>
-      {wUp != null && <WeightBar wUp={wUp} nUp={v.pulling_up ?? 0} nDown={v.pulling_down ?? 0} />}
-      {top.length > 0 && (
-        <p className="mt-1 truncate text-muted" title={v.algos.map((a) => `${a.label}: ${pullText(a)}`).join("\n")}>
-          Biggest pulls: {top.map((a, i) => (
-            <span key={a.name}>{i > 0 && " · "}{a.label} <span className={a.toward === "UP" ? "text-up" : "text-down"}>{a.toward === "UP" ? "▲" : "▼"}{pct(a.share ?? 0, 0)}</span></span>
-          ))}
-        </p>
-      )}
+      <VoteStrip algos={v.algos} />
+    </div>
+  );
+}
+
+/** One slim bar, one segment per algo: its width is that algo's share of the combined vote, its colour
+ *  the side it pulls to (UP segments first). Hover or tap a segment for the algo's name and share. */
+export function VoteStrip({ algos }: { algos: AlgoVote[] }) {
+  const sized = algos.filter((a) => (a.share ?? 0) > 0.005);
+  if (sized.length === 0) {
+    // an older model without weights: the original equal columns, height = how sure each algo is
+    return (
+      <div className="mt-1 grid gap-0.5" style={{ gridTemplateColumns: `repeat(${algos.length}, minmax(0, 1fr))` }} aria-label="Each algorithm's P(Up)">
+        {algos.map((a) => (
+          <div key={a.name} title={`${a.label}: P(Up) ${pct(a.p_up, 0)}`} className="flex h-4 flex-col justify-end overflow-hidden rounded-sm bg-panel2">
+            <div className={clsx("w-full", !a.inputs ? "bg-line" : a.p_up >= 0.5 ? "bg-up/70" : "bg-down/70")} style={{ height: `${Math.max(8, Math.abs(a.p_up - 0.5) * 200)}%` }} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const ordered = [...sized.filter((a) => a.toward === "UP").sort((a, b) => (b.share ?? 0) - (a.share ?? 0)),
+                   ...sized.filter((a) => a.toward !== "UP").sort((a, b) => (a.share ?? 0) - (b.share ?? 0))];
+  return (
+    <div className="mt-1 flex h-2.5 gap-px overflow-hidden rounded-sm" role="img"
+         aria-label={`Vote weight: ${ordered.map((a) => `${a.label} ${a.toward ?? ""} ${pct(a.share ?? 0, 0)}`).join(", ")}`}>
+      {ordered.map((a) => (
+        <div key={a.name} title={`${a.label}: ${pullText(a)}`} style={{ flexGrow: a.share ?? 0, flexBasis: 0, minWidth: 2 }}
+             className={clsx(a.votes === false ? "bg-line" : a.toward === "UP" ? "bg-up/80" : "bg-down/80")} />
+      ))}
     </div>
   );
 }
 
 function pullText(a: AlgoVote): string {
-  if (a.votes === false) return `too few inputs (${a.inputs}/${a.of}), ${pct(a.share ?? 0, 0)} of the pull`;
+  if (a.votes === false) return `too few inputs (${a.inputs}/${a.of}), ${pct(a.share ?? 0, 0)} of the weight`;
   return `${a.toward === "UP" ? "pulls UP" : a.toward === "DOWN" ? "pulls DOWN" : "no pull"} with ${pct(a.share ?? 0, 0)} of the weight (its own P(Up) ${pct(a.p_up, 0)})`;
 }
 
