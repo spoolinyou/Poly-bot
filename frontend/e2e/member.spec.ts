@@ -84,3 +84,13 @@ test("no page is wider than the screen, and live cards keep their size as data c
   await page.waitForTimeout(8000);           // several live updates
   expect(await sizes()).toEqual(first);
 });
+
+test("every live algos bar has one segment per algo (13)", async ({ page }) => {
+  await openAs(page);
+  await page.goto("/grid");
+  await expect(page.locator('a[href^="/market/"]').first()).toBeVisible({ timeout: 20_000 });
+  const bars = page.locator('[role=img][aria-label^="Vote weight"]');
+  if (!(await bars.count())) test.skip(true, "no algos vote on screen right now");
+  const counts = await bars.evaluateAll((els) => els.map((e) => e.children.length));
+  expect(counts.every((n) => n === 13), `segments per bar: ${counts.join(", ")}`).toBe(true);
+});
