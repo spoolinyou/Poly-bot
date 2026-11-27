@@ -866,6 +866,8 @@ equal columns. The full per-algo table stays on the market page.
   over 32,767 values (~3,300 spot rows, e.g. a backlog after a stall) Postgres refused the batch and
   those rows were lost (test reproduces it). Now `execute(stmt, rows)`: one cached statement, rows in
   pages; 25–37 ms for 2,000 rows; at most 2,000 rows per table per flush.
+- **Verified (restart 12:32 UTC):** loop-lag max since start 25.2 ms, no stall recorded, recorder
+  errors 0 (before: 1,391 ms at 11:39).
 - **Measured locally** (3 h × 4 coins × 5 exchanges in Postgres, loop doing feed-like work): loop lag
   max 206–226 ms → 8–20 ms; ticks over 100 ms 3–4 → 0; seeding time unchanged (3.1–4.0 s).
 - Alternatives: `sys.setswitchinterval` (shrinks each wait, not the contention); a worker thread
