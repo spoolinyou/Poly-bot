@@ -27,7 +27,7 @@ from ticklock.research.edge import features
 from ticklock.research.edge.dataset import assign_split
 from ticklock.research.edge.stats import cluster_mean, fit_logit, logloss, pnl_per_contract, share_ci, sigmoid
 
-MODEL_VERSION = 3
+MODEL_VERSION = 4
 # The Engine applies a model only if the code that fitted it computes features and votes exactly as
 # the Engine's own deployed code does (same files, byte for byte), and only while it is fresh.
 CODE_FILES = ("features.py", "series.py", "dataset.py", "livedata.py", "ensemble.py", "config.py")
@@ -36,7 +36,7 @@ MIN_SD = 1e-6                     # a scale this small (or coefficients this lar
 MAX_COEF = 1e3
 # An algo "votes" only with at least half of its inputs; the ensemble votes only with enough algos.
 MIN_INPUT_SHARE = 0.5
-MIN_VOTING = 6
+MIN_VOTING = 7
 MIN_COVERAGE = 0.9               # share of the last 3 h of spot data the store must hold
 
 
@@ -85,7 +85,15 @@ ALGOS: tuple[Algo, ...] = (
          ("pm_mid_ret_open", "pm_range_pos", "pm_mid_dev_120s")),
     Algo("futures", "Futures", "Kraken perpetual future: premium over spot vs its last hour, and its lead over spot",
          ("dv_basis_dev", "dv_perp_lead")),
+    # scalping algos (D53): the indicators scalpers use most, on 15-second and 1-minute bars
+    Algo("fast_trend", "Fast trend", "EMA 9/21 on 15-second bars, Hull MA slope, Supertrend, Parabolic SAR",
+         ("sc_ema9_21_15s", "sc_hma_slope", "sc_supertrend", "sc_psar")),
+    Algo("fast_osc", "Fast oscillators", "Stochastic RSI, Williams %R and RSI on 15-second bars, Fisher transform",
+         ("sc_stochrsi", "sc_willr_15s", "sc_rsi_15s", "sc_fisher")),
+    Algo("breakout", "Breakout & squeeze", "Opening-range breakout, Bollinger squeeze, 5-minute Donchian, VWAP since the open",
+         ("sc_orb", "sc_squeeze", "sc_donchian5", "sc_avwap_open")),
 )
+assert len(ALGOS) % 2 == 1, "an odd number of algos, so a vote can't tie (owner's request, D53)"
 ALGO_NAMES = tuple(a.name for a in ALGOS)
 HORIZONS = tuple(cfg.HORIZON_S)
 MIN_ROWS_PER_HORIZON = 1500

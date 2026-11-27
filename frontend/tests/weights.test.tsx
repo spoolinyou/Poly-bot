@@ -23,7 +23,7 @@ describe("vote weights", () => {
   });
   it("draws one segment per algo, as wide as its share, coloured by the side it pulls to", () => {
     const { container } = render(<EnsemblePanel v={vote} status="ok" />);
-    expect(screen.getByText("85% of the weight")).toBeTruthy();
+    expect(screen.getByText("2/5 agree")).toBeTruthy();
     const segs = [...container.querySelectorAll("[role=img] > div")] as HTMLElement[];
     expect(segs.length).toBe(5);
     expect(segs.slice(0, 3).every((d) => d.className.includes("bg-up"))).toBe(true);           // UP segments first

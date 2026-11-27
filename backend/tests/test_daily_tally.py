@@ -31,6 +31,8 @@ def test_counts_first_calls_and_any_flip_is_not_a_win() -> None:
     assert (t["n"], t["right"], t["flipped"]) == (5, 2, 2) and t["accuracy"] == 0.4
     assert [c["slug"] for c in t["calls"]] == ["m0", "m3", "m4", "m5", "m6"]             # oldest first
     assert [c["win"] for c in t["calls"]] == [True, False, False, False, True]
+    mk = {(x["asset"], x["horizon"]): (x["n"], x["right"]) for x in t["markets"]}
+    assert mk == {("btc", "5m"): (4, 1), ("btc", "15m"): (1, 1)}
     h = {x["horizon"]: x for x in t["horizons"]}
     assert (h["5m"]["n"], h["5m"]["right"]) == (4, 1) and (h["15m"]["n"], h["15m"]["right"]) == (1, 1)
 

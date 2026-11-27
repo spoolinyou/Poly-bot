@@ -95,7 +95,7 @@ export function EnsemblePanel({ v, status, pre }: { v: EnsembleVote | null; stat
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">Algos</span>
         <span className={clsx("num font-semibold", up ? "text-up" : "text-down")}>{up ? "▲" : "▼"} {v.side} {pct(v.conf, 0)}</span>
-        <span className="num text-muted" title="Share of the combined vote's weight on this side">{side == null ? `${v.agree}/${v.voting} agree` : `${pct(side, 0)} of the weight`}</span>
+        <span className="num text-muted" title={side == null ? "Algos with enough inputs that point this way" : `${pct(side, 0)} of the vote's weight is on this side; the bar below shows each algo's share`}>{v.agree}/{v.voting} agree</span>
         <span className={clsx("num", v.edge != null && v.edge > 0 ? "text-up" : "text-muted")} title="Edge after fees and 1¢ slippage at the price to buy this side">{v.edge == null ? "—" : cents(v.edge)}</span>
       </div>
       <VoteStrip algos={v.algos} />

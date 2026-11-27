@@ -791,3 +791,20 @@ crowded; only the weight of each vote needed to be more visible. Now: the origin
 a segment per algo — width = its share of the combined vote, colour = the side it pulls to, UP segments
 first — with the algo's name and share on hover/tap. Models without weights fall back to the original
 equal columns. The full per-algo table stays on the market page.
+
+## D53 — Thirteen algos (scalping indicators), "x/y agree", Today as a coin × timeframe table (2026-11-27, owner's requests)
+
+- **Odd number of algos (13)** so a vote can't tie (asserted in code). Three scalping algos, chosen from
+  what scalping guides use most on 1- and 5-minute charts (EMA, RSI, Stochastic RSI, Williams %R, VWAP,
+  Bollinger, ATR) and from the research evidence (short moving-average trend signals carry information
+  in crypto — JFQA CTREND, Glasgow trading-rule tests; order-flow imbalance is the strongest short-term
+  signal and is already the Order-flow algo; no study found on opening-range breakouts or squeezes):
+  - *Fast trend*: EMA 9/21 on 15-second bars, Hull MA (21) slope, Supertrend (10, 3), Parabolic SAR.
+  - *Fast oscillators*: Stochastic RSI (14, 14), Williams %R and RSI (14) on 15-second bars, Fisher (10).
+  - *Breakout & squeeze*: first-minute opening-range breakout, Bollinger squeeze × side, 5-minute
+    Donchian position, VWAP anchored at the window's open.
+  All computed identically live and in research (parity test over all 112 indicators). A vote needs 7
+  algos with inputs. FEATURE_VERSION 6, model 4: the algos stop voting until the next research run refits.
+- **Card header** says "x/y agree" again; the weight share is in its tooltip and the weight strip stays.
+- **Today's calls** is one record per coin and timeframe (right/called · %, coloured), no marks, no
+  combined total; flips still count as wrong (D42).
