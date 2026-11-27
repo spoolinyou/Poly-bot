@@ -5,16 +5,20 @@ Every rate carries n and a 95% Wilson interval; P&L and EV are after fees and sl
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
 import math
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import desc, select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticklock.api.deps import Auth, db, require_user
+from ticklock.api.state import redis
 from ticklock.db import models as m
 from ticklock.research import stats as rs
 from ticklock.strategies import CANDIDATES
@@ -100,42 +104,65 @@ async def performance(mode: str = Query("paper", pattern="^(paper|live|backtest)
     }
 
 
+SIGNALS_CACHE_S = 300
+_signals_locks: dict[int, asyncio.Lock] = {}
+
+# Everything is counted in the database (D51): the last call per settled market and its result, and the
+# model's probability in ten bins. Loading every signal event into Python took 36 s on production data
+# and held up every other request.
+_LAST_CALLS = text("""
+    WITH last AS (
+      SELECT DISTINCT ON (se.slug) se.state, se.side, mk.outcome
+      FROM signal_events se JOIN markets mk ON mk.slug = se.slug
+      WHERE mk.outcome IN ('UP', 'DOWN') AND mk.window_end >= :since AND se.ts <= mk.window_end
+        AND se.state = ANY(:states)
+      ORDER BY se.slug, se.ts DESC)
+    SELECT state, count(*) AS n, count(*) FILTER (WHERE side = outcome) AS correct
+    FROM last WHERE side IN ('UP', 'DOWN') GROUP BY state""")
+_CALIBRATION = text("""
+    SELECT least(floor(se.fair_up * 10), 9)::int AS b, count(*) AS n, avg(se.fair_up)::float8 AS predicted,
+           avg(CASE WHEN mk.outcome = 'UP' THEN 1.0 ELSE 0.0 END)::float8 AS observed,
+           sum(power(se.fair_up - CASE WHEN mk.outcome = 'UP' THEN 1 ELSE 0 END, 2))::float8 AS sq
+    FROM signal_events se JOIN markets mk ON mk.slug = se.slug
+    WHERE mk.outcome IN ('UP', 'DOWN') AND mk.window_end >= :since AND se.ts <= mk.window_end
+      AND se.fair_up IS NOT NULL
+    GROUP BY 1 ORDER BY 1""")
+
+
+async def compute_signal_accuracy(session: AsyncSession, days: int) -> dict[str, Any]:
+    since = datetime.now(UTC) - timedelta(days=days)
+    rows = (await session.execute(_LAST_CALLS, {"since": since, "states": list(CALL_STATES)})).all()
+    states = [{"state": st, "n": int(n), "correct": int(c), "rate": int(c) / int(n) if n else None,
+               "ci": list(rs.wilson(int(c), int(n))) if n else None} for st, n, c in rows]
+    order = {s: i for i, s in enumerate(("LOCKED", "LOCKED_AT_RISK", "CALLED", "FLIPPED", "LEAN"))}
+    states.sort(key=lambda x: order.get(str(x["state"]), 9))
+    cal = (await session.execute(_CALIBRATION, {"since": since})).all()
+    total = sum(int(r.n) for r in cal)
+    bins = [{"lo": r.b / 10, "hi": (r.b + 1) / 10, "predicted": r.predicted, "observed": r.observed, "n": int(r.n)}
+            for r in cal]
+    brier = sum(float(r.sq) for r in cal) / total if total else None
+    return {"days": days, "states": states, "calibration": {"bins": bins, "brier": brier, "n": total}}
+
+
 @router.get("/signals")
 async def signal_accuracy(days: int = Query(30, ge=1, le=3650), auth: Auth = Depends(require_user),
                           session: AsyncSession = Depends(db)) -> dict[str, Any]:
-    """Was the last call before the close right? Graded against the official settlement."""
-    since = datetime.now(UTC) - timedelta(days=days)
-    # One join, so the settled slugs never travel as a parameter list (an IN list of every slug
-    # passed asyncpg's 32,767-argument limit on production data and returned a 500).
-    sigs = (await session.execute(
-        select(m.SignalEvent.slug, m.SignalEvent.state, m.SignalEvent.side, m.SignalEvent.fair_up, m.Market.outcome)
-        .join(m.Market, m.Market.slug == m.SignalEvent.slug)
-        .where(m.Market.outcome.in_(("UP", "DOWN")), m.Market.window_end >= since,
-               m.SignalEvent.ts <= m.Market.window_end)
-        .order_by(m.SignalEvent.slug, desc(m.SignalEvent.ts)))).all()
-    if not sigs:
-        return {"days": days, "states": [], "calibration": {"bins": [], "brier": None, "n": 0}}
-    outcome: dict[str, str] = {}
-    last: dict[str, tuple[str, str | None]] = {}
-    probs: list[float] = []
-    outs: list[int] = []
-    for slug, state, side, fair, res in sigs:
-        outcome[slug] = res or ""          # filtered to UP|DOWN by the query
-        if slug not in last and state in CALL_STATES:
-            last[slug] = (state, side)
-        if fair is not None:
-            probs.append(float(fair))
-            outs.append(1 if res == "UP" else 0)
-    tally: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for slug, (state, side) in last.items():
-        if side not in ("UP", "DOWN"):
-            continue
-        tally[state][0] += 1
-        tally[state][1] += int(side == outcome[slug])
-    states = [{"state": s, "n": n, "correct": c, "rate": c / n if n else None, "ci": list(rs.wilson(c, n)) if n else None}
-              for s, (n, c) in tally.items()]
-    order = {s: i for i, s in enumerate(("LOCKED", "LOCKED_AT_RISK", "CALLED", "FLIPPED", "LEAN"))}
-    states.sort(key=lambda x: order.get(str(x["state"]), 9))
-    bins = [{"lo": b["bin_lo"], "hi": b["bin_hi"], "predicted": b["predicted"], "observed": b["observed"], "n": b["n"]}
-            for b in rs.reliability(probs, outs)]
-    return {"days": days, "states": states, "calibration": {"bins": bins, "brier": rs.brier(probs, outs), "n": len(probs)}}
+    """Was the last call before the close right? Graded against the official settlement. Cached for
+    5 minutes (it only changes as markets settle), and computed once at a time per period."""
+    key = f"ticklock:perf:signals:{days}"
+    try:
+        hit = await redis().get(key)
+        if hit:
+            return json.loads(hit)        # type: ignore[no-any-return]
+    except Exception:
+        hit = None
+    lock = _signals_locks.setdefault(days, asyncio.Lock())
+    async with lock:                      # a second viewer waits for the first answer instead of recomputing
+        with contextlib.suppress(Exception):
+            hit = await redis().get(key)
+            if hit:
+                return json.loads(hit)    # type: ignore[no-any-return]
+        out = await compute_signal_accuracy(session, days)
+        with contextlib.suppress(Exception):
+            await redis().set(key, json.dumps(out), ex=SIGNALS_CACHE_S)
+        return out

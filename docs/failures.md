@@ -378,10 +378,12 @@ TRIED:          E2E after the logo deploy (frontend only).
 OBSERVED:       run 1: two desktop tests waited 15 s for the sign-in redirect / "no access" text, and the
                 security-header test took 1.2 min; run 2: the phone member test stuck on "Loading" twice.
                 The trace shows every static file in ~50 ms and `/api/auth/me` never answering.
-ROOT CAUSE:     not yet known. The API is one uvicorn process with one event loop, so a handler doing heavy
-                work without awaiting would stop every request; a slow query holding the database pool would
-                look the same from outside.
-FIX:            first, instrumentation (D51): slow requests (> 3 s) and event-loop stalls (> 1 s, with the
-                requests in flight) become events, printed by 5 · Health check. Root cause and fix follow.
+ROOT CAUSE:     found with the API watch (D51), next E2E run: GET /api/performance/signals took 36.6 s; with two
+                at once the event loop stalled 1.1 s and /api/auth/me took 10.1 s. The endpoint loaded every
+                signal event of 30 days (hundreds of thousands of rows) into Python and counted them there.
+                (The earlier 500 fix, 07a8922, made it a join but still loaded every row.)
+FIX:            counted in the database (last call per market with DISTINCT ON; ten probability bins and the
+                Brier sum with GROUP BY), cached 5 minutes in Redis, one computation at a time per period.
+                Test: the SQL result equals the old Python count on the same rows.
 GENERALIZES TO: when one request "never answers", record what the server was doing at that moment
                 before guessing.

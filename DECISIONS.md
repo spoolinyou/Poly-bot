@@ -780,3 +780,5 @@ The E2E runs after the logo deploy saw `/api/auth/me` not answer for up to a min
 loaded in ~50 ms. The API now records any request over 3 s (method, path, duration; once per path per 10
 min) and any event-loop stall over 1 s with the requests in flight (once a minute) as SYSTEM WARN
 events; 5 · Health check prints them. Instrumentation first, then the fix (docs/failures.md).
+- Finding (same day): `/api/performance/signals` took 36.6 s and stalled the loop. It is now counted in
+  the database, cached for 5 minutes and computed once at a time (docs/failures.md, 2026-11-27).

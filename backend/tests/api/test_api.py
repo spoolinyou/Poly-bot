@@ -188,6 +188,9 @@ async def test_performance_and_markets_endpoints_answer_honestly_when_empty(clie
     await login(client, "viewer@example.com")
     p = (await client.get("/api/performance", params={"mode": "paper"})).json()
     assert p["stats"]["n"] == 0 and p["stats"]["win_rate"] is None and p["stats"]["win_ci"] is None
+    from ticklock.api.state import redis
+    for key in await redis().keys("ticklock:perf:signals:*"):
+        await redis().delete(key)
     assert (await client.get("/api/performance/signals")).json()["calibration"]["n"] == 0
     assert (await client.get("/api/markets/no-such-market")).status_code == 404
 
