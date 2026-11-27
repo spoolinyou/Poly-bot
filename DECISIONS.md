@@ -829,3 +829,26 @@ equal columns. The full per-algo table stays on the market page.
   text everywhere (uglier; ch widths are only exact for digits).
 - E2E: a tile's graphs draw inside it; no page is wider than the screen; live card heights don't change
   over 8 s of updates.
+
+## D55 — Engine loop stalls after restarts: found with a stall watch, fixed by seeding in a child process (2026-11-27)
+- **Symptom:** the Engine's loop-lag max after each restart grew 199 → 717 → 1,208 → 1,391 ms (the
+  stale-feed slack is 500 ms; an `engine:loop` sample over it also makes research drop that minute).
+- **Finding it:** `engine/stallwatch.py` re-arms `faulthandler.dump_traceback_later` every 0.1 s; if
+  the loop doesn't return within 0.4 s, faulthandler's C watchdog (works even while another thread
+  holds the GIL) dumps every thread's stack, repeating every 0.4 s. Each stall is recorded as an
+  event with the stacks, each thread's CPU time during the stall (/proc/self/task) and the host's
+  busy/steal % (/proc/stat). The health check prints them, plus a 24 h timeline of slow loop samples.
+- **Evidence (server, restart at 11:45:54):** 0.59 s stall; the seeding thread (asyncpg decoding three
+  hours of recorded rows) used 280 ms of CPU, the loop thread 240 ms, together one core: the GIL.
+  The loop's own start-up work (opening feed connections) ran at half speed. The seed grows with the
+  recording, hence the growth per restart. Host 87% busy, 0% steal (t3.medium, unlimited credits).
+- **Fix:** `engine/seed.py` reads the recording in a short-lived spawned child process (own GIL,
+  `nice 10`) and returns compact numpy arrays; the Engine turns them into rows one minute at a time on
+  the loop, yielding between slices. Rows are identical to before (test). Hashed research files are
+  untouched, so the fitted model stays valid.
+- **Measured locally** (3 h × 4 coins × 5 exchanges in Postgres, loop doing feed-like work): loop lag
+  max 206–226 ms → 8–20 ms; ticks over 100 ms 3–4 → 0; seeding time unchanged (3.1–4.0 s).
+- Alternatives: `sys.setswitchinterval` (shrinks each wait, not the contention); a worker thread
+  with smaller batches (the GIL is still shared); seeding nothing (algos warm up for 3 h).
+- Not this: the 5–15 s stalls of 11-26 22:58 – 11-27 06:33 (minutes after start, alongside the API's
+  25–37 s Performance query, fixed by D51). None since; the health check timeline keeps watch.

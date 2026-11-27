@@ -155,7 +155,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] API watch; Performance signal accuracy in SQL + cache + background warm; Calls counting off the loop
 - [x] Deployed (0a68cea): E2E 20/20; no slow request or stall recorded after the deploy
 - [x] Compact algos panel with a weight strip; logo with candles (deployed, E2E passed)
-- [ ] Engine loop-lag max after restarts (199 → 717 → 1,208 ms on 11-27 11:30): still to find
+- [x] Engine loop-lag max after restarts (199 → 717 → 1,208 ms): found (GIL shared with the start-up seed) and fixed, D55
 
 ## 26. Thirteen algos (D53)
 - [x] Scalping algos, "x/y agree", Today per coin and timeframe; deployed (1e3d028)
@@ -167,3 +167,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Page was 554 px wide on a 360 px phone (feeds table): cards min-width 0; fixed-width slots (`Fit`) for every changing text
 - [x] Frontend deployed; E2E 22 passed (page width + card size checks on phone and desktop)
 - [x] Backend deployed (algos history); E2E 24/24 incl. board graphs on desktop and phone; HEALTH_OK
+
+## 28. Engine loop stalls (D55)
+- [x] Stall watch (stacks, CPU per thread, host CPU) in events + health check; 24 h timeline of slow loop samples
+- [x] Seed in a child process, rows a minute at a time: local loop lag max 206–226 → 8–20 ms
+- [ ] Deployed; no stall recorded at the restart; loop_lag_max_ms under 500 ms

@@ -164,22 +164,6 @@ async def test_provisional_results_come_from_the_settlement_index(tmp_path: Path
         await eng.client.close()
 
 
-async def test_seeding_feeds_rows_in_small_batches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
-    try:
-        ts = datetime.fromtimestamp(1_794_000_000, UTC)
-        rows = [{"asset": "btc", "ts": ts, "value": 1.0, "received_ms": 0}] * 9_000
-        monkeypatch.setattr(eng, "_seed_rows_blocking", lambda: (rows, [], [("btc", "5m", 1_794_000_000, "UP")]))
-        sizes: list[int] = []
-        real = eng.live_store.on_rows
-        monkeypatch.setattr(eng.live_store, "on_rows", lambda k, r: (sizes.append(len(r)), real(k, r)))
-        await eng._seed_live_store()
-        assert max(sizes) <= 2_000 and sum(sizes) == 9_000
-        assert eng.live_store.has_result("btc", "5m", 1_794_000_000)
-    finally:
-        await eng.client.close()
-
-
 def test_the_strategy_is_listed_as_research_stage_and_paper_only() -> None:
     assert SPEC.params["min_agree"] == 6 and SPEC.params["min_weight"] == 0.65 and "paper" in SPEC.description
     assert dataclasses.is_dataclass(strategies.Intent)

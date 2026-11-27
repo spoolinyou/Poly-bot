@@ -39,6 +39,8 @@ from ticklock.engine.live import (
     LiveBus,
 )
 from ticklock.engine.recorder import Recorder
+from ticklock.engine.seed import SEED_SLICE_S, SeedArrays
+from ticklock.engine.seed import fetch_in_child as seed_fetch_in_child
 from ticklock.engine.stallwatch import StallWatch
 from ticklock.eventsink import store_and_notify
 from ticklock.execution.brokers import PROBE_METHOD, Entry, FillReport, LiveBroker, PaperBroker, stored_convention_ok
@@ -52,8 +54,7 @@ from ticklock.model.fairvalue import FairValue, FairValueInputs, fair_value
 from ticklock.model.rawindex import RawIndexEstimator, raw_from_a
 from ticklock.model.vol import IndexVol
 from ticklock.research.edge import ensemble as ensemble_mod
-from ticklock.research.edge.livedata import SPAN_S as LIVE_SPAN_S
-from ticklock.research.edge.livedata import LiveStore, seed_rows_from_asset
+from ticklock.research.edge.livedata import LiveStore
 from ticklock.risk.engine import (
     BreakerState,
     ClosedTrade,
@@ -97,7 +98,6 @@ UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37
 ENSEMBLE_EVERY_S = 5.0
 PERP_EVERY_S = 30.0          # Kraken perpetual candles for the futures algo
 ENSEMBLE_LATE_MS = 10_000    # a checkpoint read may come at most this long after the checkpoint
-SEED_BATCH = 2_000
 EDGE_SLIPPAGE = 0.01         # as in the research (edge config SLIPPAGE)     # how often the algorithm ensemble re-votes on each open market (D38)
 
 
@@ -594,42 +594,29 @@ class Engine:
 
     async def _seed_live_store(self) -> None:
         """Fill the ensemble's live inputs from the recording, so it doesn't need three hours after a
-        restart before the slow indicators have history. Read-only. The database read and the row
-        building run in a worker thread; the rows are then fed in small batches so the event loop never
-        stalls (a stall would trip the stale-feed halt). Until the store has three hours of data the
-        algos' votes are shown as warming up and are neither graded nor traded."""
+        restart before the slow indicators have history. Read-only. The database read runs in a child
+        process (engine/seed.py: a worker thread here held the interpreter lock and stalled the loop,
+        D55); its arrays become rows a minute at a time, yielding to the loop between slices.
+        Until the store has three hours of data the algos' votes are shown as warming up and are
+        neither graded nor traded."""
         try:
-            idx, spot, results = await asyncio.to_thread(self._seed_rows_blocking)
-            for kind, rows in (("index", idx), ("spot", spot)):
-                for k in range(0, len(rows), SEED_BATCH):
-                    self.live_store.on_rows(kind, rows[k:k + SEED_BATCH])
+            arrays, results = await self._seed_fetch()
+            n_idx = n_spot = 0
+            for arr in arrays:
+                for lo in range(0, arr.n, SEED_SLICE_S):
+                    idx, spot = arr.rows(lo, min(arr.n, lo + SEED_SLICE_S))
+                    self.live_store.on_rows("index", idx)
+                    self.live_store.on_rows("spot", spot)
+                    n_idx, n_spot = n_idx + len(idx), n_spot + len(spot)
                     await asyncio.sleep(0)
             for a, hz, tc, outcome in results:
                 self.live_store.result(a, hz, tc, outcome)
-            log.info("ensemble inputs seeded from the recording (%d index, %d spot rows)", len(idx), len(spot))
+            log.info("ensemble inputs seeded from the recording (%d index, %d spot rows)", n_idx, n_spot)
         except Exception:
             log.exception("seeding the ensemble's inputs failed (the algos warm up over three hours)")
 
-    def _seed_rows_blocking(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
-        from ticklock.research.edge import loader as edge_loader
-
-        async def fetch() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
-            now = now_ms() // 1000
-            eng = edge_loader.read_only_engine(self.s.database_url)
-            idx: list[dict[str, Any]] = []
-            spot: list[dict[str, Any]] = []
-            try:
-                async with eng.connect() as conn:
-                    for a in ("btc", "eth", "sol", "xrp"):
-                        i, sp = seed_rows_from_asset(await edge_loader.load_asset(conn, a, now - LIVE_SPAN_S + 60, now - 5))
-                        idx += i
-                        spot += sp
-                    res = [(m["asset"], m["horizon"], int(m["t_close"]), m["outcome"])
-                           for m in await edge_loader.list_markets(conn, now - 6 * 3600, now)]
-            finally:
-                await eng.dispose()
-            return idx, spot, res
-        return asyncio.run(fetch())
+    async def _seed_fetch(self) -> tuple[list[SeedArrays], list[tuple[str, str, int, str]]]:
+        return await seed_fetch_in_child(self.s.database_url, now_ms() // 1000)
 
     def _sibling_of(self, ctx: MarketCtx) -> tuple[str, str, int] | None:
         mk = ctx.market
