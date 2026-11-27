@@ -149,4 +149,4 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 24. Logos and colours (D50)
 - [x] Logos in header, sign-in, Bot, Owner, chat; app icons; palette from the logos (dark + light)
-- [ ] Deployed and verified
+- [x] Deployed (frontend); health check OK; E2E passed (desktop + phone)
