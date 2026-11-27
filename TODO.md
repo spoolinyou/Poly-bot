@@ -155,15 +155,15 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] API watch; Performance signal accuracy in SQL + cache + background warm; Calls counting off the loop
 - [x] Deployed (0a68cea): E2E 20/20; no slow request or stall recorded after the deploy
 - [x] Compact algos panel with a weight strip; logo with candles (deployed, E2E passed)
-- [ ] Engine loop-lag max after restarts (199 → 717 ms): still to find
+- [ ] Engine loop-lag max after restarts (199 → 717 → 1,208 ms on 11-27 11:30): still to find
 
 ## 26. Thirteen algos (D53)
 - [x] Scalping algos, "x/y agree", Today per coin and timeframe; deployed (1e3d028)
 - [x] Refit (run 45985048078, 13 algos): ensemble 70.1% vs price 69.7%, gain −0.1 (CI ±48): none beats the price
-- [ ] Heartbeat `ensemble: ok` on the 13-algo model after the D54 backend deploy
+- [x] Heartbeat `ensemble: ok` (80.8 ms) on the 13-algo model after the D54 backend deploy
 
 ## 27. Board graphs and phone jitter (D54)
 - [x] Graphs were drawn but clipped under the tile body: tiles are flex columns; values in the legend; algos history in the series
 - [x] Page was 554 px wide on a 360 px phone (feeds table): cards min-width 0; fixed-width slots (`Fit`) for every changing text
 - [x] Frontend deployed; E2E 22 passed (page width + card size checks on phone and desktop)
-- [ ] Backend deployed (algos history); board-graph E2E passes (was skipped: it didn't wait for the board)
+- [x] Backend deployed (algos history); E2E 24/24 incl. board graphs on desktop and phone; HEALTH_OK
