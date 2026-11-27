@@ -178,3 +178,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Engine restores a late-joined window's first call from the signal log; start-up repair of 2 days of records
 - [x] Deployed: BTC 15 min 12:00 now first CALLED DOWN (10%) → counted wrong; 163 records repaired
 - [ ] Check `called_edge` paper result (+4.22 ± 0.89 ¢/contract/trade, n = 1,223, 866 closed before settlement): verify paper exit fills before trusting it
+
+## 30. Algos bar and combiner (D57)
+- [x] Every algo has a segment (E2E: 13 per live bar, desktop + phone)
+- [x] Non-negative combiner; refit 46006596459: ensemble 70.0% vs price 69.7% (no gain); Engine ensemble ok, all weights ≥ 0

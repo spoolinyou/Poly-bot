@@ -41,6 +41,13 @@ Each algo alone is worse than the price except "position in the window" (+20.2, 
 ensemble is essentially that algo. Backtest on recorded live data, fee Θ = 0.095 and 1¢ slippage.
 The Engine loaded the model (heartbeat `ensemble: ok`, 80 ms a vote round; CPU 31%).
 
+**Non-negative combiner (D57, run 2026-11-27 13:23 UTC, Actions run 46006596459):** same data split
+(33,080 older rows, 11,168 newest). Ensemble right 70.0% (68.3–71.6) vs the price 69.7% (68.1–71.3);
+log-loss gain −8.7 ×1e-4 (−52.6…+35.2): still the same as the price. Following its side: EV −1.9¢
+(−3.4…−0.5). Call rules ≥ 60…80% (1,830–2,748 calls): all break-even, e.g. ≥ 70% → right 79.1% at
+77.3¢, EV −0.6¢ (−2.4…+1.1). Weights (5 min): position 0.91, futures 0.33, streak 0.30, custom 0.14,
+crowd drift 0.11, the other 8 algos 0. Backtest on recorded live data, fee Θ = 0.095, 1¢ slippage.
+
 **Thirteen algos (D53, run 2026-11-27 11:11 UTC, Actions run 45985048078, report code 6-5f606da7):**
 the three scalping algos (fast trend: EMA 9/21, Hull slope, Supertrend, Parabolic SAR; fast
 oscillators: Stoch RSI, Williams %R, RSI-15s, Fisher; breakout: opening range, squeeze, Donchian,
