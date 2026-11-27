@@ -139,10 +139,10 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 22. Owner's site settings (D48)
 - [x] Keys status + Apply, plans and prices with Stripe sync, site switches; tests
 - [x] Deployed (c6b3230, HEALTH_OK); [ ] owner opens Owner and checks keys/plans
-- [ ] Engine loop lag max 559 ms since the restart (was 199-386 ms): find the spike (seeding? vote round 132 ms)
+- [ ] Engine loop lag max after each restart keeps rising: 199, 269, 386, 559, 717 ms (limit 500): find the spike (start-up seeding? first vote round?)
 - [ ] Owner: merge this branch into main by PR when ready (removes the stale-main deploy trap)
 
 ## 23. New names (D49)
 - [x] PolyCracker / CrackerBot / Captain Polly everywhere people see them; reserved names; tests
-- [ ] Deployed and verified (health check reads "PolyCracker" on the app page)
+- [x] Deployed (4a5beca): HEALTH_OK; E2E 20/20 on desktop and phone (home-screen name PolyCracker, Bot page heading CrackerBot, Performance page loads)
 - [ ] Optional: a polycracker custom domain (owner registers it; button 4 · Connect domain)
