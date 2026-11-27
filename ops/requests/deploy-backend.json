@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "Performance signal accuracy in SQL (API stalls); D52 (2026-11-27)"
+  "reason": "warm the Performance answer; Calls counting off the event loop (2026-11-27)"
 }
