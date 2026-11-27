@@ -105,21 +105,22 @@ async def signal_accuracy(days: int = Query(30, ge=1, le=3650), auth: Auth = Dep
                           session: AsyncSession = Depends(db)) -> dict[str, Any]:
     """Was the last call before the close right? Graded against the official settlement."""
     since = datetime.now(UTC) - timedelta(days=days)
-    markets = (await session.execute(select(m.Market.slug, m.Market.outcome, m.Market.window_end).where(
-        m.Market.outcome.in_(("UP", "DOWN")), m.Market.window_end >= since))).all()
-    if not markets:
+    # One join, so the settled slugs never travel as a parameter list (an IN list of every slug
+    # passed asyncpg's 32,767-argument limit on production data and returned a 500).
+    sigs = (await session.execute(
+        select(m.SignalEvent.slug, m.SignalEvent.state, m.SignalEvent.side, m.SignalEvent.fair_up, m.Market.outcome)
+        .join(m.Market, m.Market.slug == m.SignalEvent.slug)
+        .where(m.Market.outcome.in_(("UP", "DOWN")), m.Market.window_end >= since,
+               m.SignalEvent.ts <= m.Market.window_end)
+        .order_by(m.SignalEvent.slug, desc(m.SignalEvent.ts)))).all()
+    if not sigs:
         return {"days": days, "states": [], "calibration": {"bins": [], "brier": None, "n": 0}}
-    outcome = {s: (o, end) for s, o, end in markets}
-    sigs = (await session.execute(select(m.SignalEvent.slug, m.SignalEvent.ts, m.SignalEvent.state, m.SignalEvent.side,
-                                         m.SignalEvent.fair_up).where(m.SignalEvent.slug.in_(list(outcome)))
-                                  .order_by(m.SignalEvent.slug, desc(m.SignalEvent.ts)))).all()
+    outcome: dict[str, str] = {}
     last: dict[str, tuple[str, str | None]] = {}
     probs: list[float] = []
     outs: list[int] = []
-    for slug, ts, state, side, fair in sigs:
-        res, end = outcome[slug]
-        if ts > end:
-            continue
+    for slug, state, side, fair, res in sigs:
+        outcome[slug] = res or ""          # filtered to UP|DOWN by the query
         if slug not in last and state in CALL_STATES:
             last[slug] = (state, side)
         if fair is not None:
@@ -130,7 +131,7 @@ async def signal_accuracy(days: int = Query(30, ge=1, le=3650), auth: Auth = Dep
         if side not in ("UP", "DOWN"):
             continue
         tally[state][0] += 1
-        tally[state][1] += int(side == outcome[slug][0])
+        tally[state][1] += int(side == outcome[slug])
     states = [{"state": s, "n": n, "correct": c, "rate": c / n if n else None, "ci": list(rs.wilson(c, n)) if n else None}
               for s, (n, c) in tally.items()]
     order = {s: i for i, s in enumerate(("LOCKED", "LOCKED_AT_RISK", "CALLED", "FLIPPED", "LEAN"))}
