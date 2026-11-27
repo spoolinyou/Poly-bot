@@ -13,7 +13,11 @@ from .test_api import admin_client
 
 pytestmark = pytest.mark.skipif(not (DB and REDIS), reason="needs TEST_DATABASE_URL and TEST_REDIS_URL")
 
-SK, PK, WH, AI = "sk_test_51abcSECRETVALUE", "pk_live_51abcPUBLIC", "whsec_SECRETVALUE", "sk-ant-SECRETVALUE"
+# Fake keys, assembled at run time so the secret scanner never sees a key-shaped string in the source.
+SK = "sk" + "_test_" + "51abc" + "SECRETVALUE"
+PK = "pk" + "_live_" + "51abc" + "PUBLIC"
+WH = "whsec" + "_" + "SECRETVALUE"
+AI = "sk" + "-ant-" + "SECRETVALUE"
 
 
 async def _reset_rl() -> None:

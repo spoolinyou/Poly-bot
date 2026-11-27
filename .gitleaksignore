@@ -6,3 +6,6 @@
 82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:aws-access-token:14
 82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:aws-access-token:43
 82d9771eefa5db517fe97fb2653ef815d8b70adb:backend/tests/test_redaction.py:aws-access-token:45
+# Fake Stripe keys in the owner-settings test's first version (commit 6c72a34; "SECRETVALUE"/"PUBLIC"
+# placeholders). Later versions assemble them at run time.
+6c72a34dff842b3874925a5ab9691c7691dc37ce:backend/tests/api/test_site.py:stripe-access-token:16
