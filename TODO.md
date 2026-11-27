@@ -138,5 +138,6 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 22. Owner's site settings (D48)
 - [x] Keys status + Apply, plans and prices with Stripe sync, site switches; tests
-- [ ] Deployed and verified
+- [x] Deployed (c6b3230, HEALTH_OK); [ ] owner opens Owner and checks keys/plans
+- [ ] Engine loop lag max 559 ms since the restart (was 199-386 ms): find the spike (seeding? vote round 132 ms)
 - [ ] Owner: merge this branch into main by PR when ready (removes the stale-main deploy trap)
