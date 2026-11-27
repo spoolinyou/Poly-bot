@@ -39,6 +39,7 @@ from ticklock.engine.live import (
     LiveBus,
 )
 from ticklock.engine.recorder import Recorder
+from ticklock.engine.stallwatch import StallWatch
 from ticklock.eventsink import store_and_notify
 from ticklock.execution.brokers import PROBE_METHOD, Entry, FillReport, LiveBroker, PaperBroker, stored_convention_ok
 from ticklock.execution.patient import RestingOrder, cancel_reason, fast_move, limit_for, paper_fills
@@ -238,6 +239,7 @@ class Engine:
         self.loop_lag_ms: float | None = None
         self.loop_lag_max_ms = 0.0
         self._lag_window_max_ms = 0.0     # worst lag since the last feed-health sample
+        self.stallwatch = StallWatch(events.emit)   # what was running when the loop stalled
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
         self.recent_signals: deque[dict[str, Any]] = deque(maxlen=40)   # the dashboard's signal feed
@@ -278,7 +280,8 @@ class Engine:
                  self._seed_live_store(),
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
-                 self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands()]
+                 self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands(),
+                 self.stallwatch.run()]
         self._tasks = [asyncio.create_task(c) for c in coros]
         await self._stop.wait()
         for t in self._tasks:
@@ -1542,6 +1545,7 @@ class Engine:
                                             "recorder_errors": self.recorder.write_errors,
                                             "loop_lag_ms": round(self.loop_lag_ms or 0.0, 1),
                                             "loop_lag_max_ms": round(self.loop_lag_max_ms, 1),
+                                            "stalls": self.stallwatch.stalls,
                                             "spoof_state": self.spoof.size(),
                                             "ensemble": self.ensemble_status, "ensemble_ms": self.ensemble_ms,
                                             **self._gate_counts(),

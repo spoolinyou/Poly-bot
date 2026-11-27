@@ -108,6 +108,14 @@ jobs:
           psql_q "SELECT ts, severity, $(one summary 90), $(one "coalesce(data->>'detail', data::text)" 220) FROM events WHERE summary LIKE '%NO-side order format%' ORDER BY ts DESC LIMIT 3" 3
           echo "API slow requests and event-loop stalls, last 24 h (D51): time | what | detail"
           psql_q "SELECT ts, $(one summary 90), $(one "coalesce(data->>'in_flight', data->>'path', '')" 240) FROM events WHERE ts > now() - interval '24 hours' AND category='SYSTEM' AND (summary LIKE 'API slow request%' OR summary LIKE 'API event loop blocked%') ORDER BY ts DESC LIMIT 10" 10
+          echo "Engine loop stalls, last 24 h (D55): time | stall s | busy threads' newest ticklock frame | not reported since previous"
+          psql_q "SELECT ts, data->>'stall_s', $(one "(SELECT string_agg(coalesce(t->'ticklock'->>0, t->'frames'->>0), ' ; ') FROM jsonb_array_elements(data->'threads') t)" 300), data->>'not_reported_since_last' FROM events WHERE ts > now() - interval '24 hours' AND summary LIKE 'Engine event loop blocked%' ORDER BY ts DESC LIMIT 12" 12
+          echo "Newest Engine loop stall, every busy thread's stack:"
+          psql_q "SELECT $(one "(data->'threads')::text" 1500) FROM events WHERE summary LIKE 'Engine event loop blocked%' ORDER BY ts DESC LIMIT 1" 1
+          echo "Engine loop samples over 250 ms, last 24 h: hour | samples | worst ms (Engine starts in that hour)"
+          psql_q "SELECT date_trunc('hour', h.ts) AS hr, count(*), round(max(h.latency_ms)::numeric), (SELECT count(*) FROM events e WHERE e.summary LIKE '% starting in % mode%' AND date_trunc('hour', e.ts) = date_trunc('hour', max(h.ts))) FROM feed_health h WHERE h.feed='engine:loop' AND h.ts > now() - interval '24 hours' AND h.latency_ms > 250 GROUP BY 1 ORDER BY 1 DESC" 24
+          echo "Worst Engine loop samples, last 24 h: time | ms | seconds after the Engine started"
+          psql_q "SELECT h.ts, round(h.latency_ms::numeric), round(extract(epoch FROM h.ts - (SELECT max(e.ts) FROM events e WHERE e.summary LIKE '% starting in % mode%' AND e.ts <= h.ts))) FROM feed_health h WHERE h.feed='engine:loop' AND h.ts > now() - interval '24 hours' ORDER BY h.latency_ms DESC LIMIT 12" 12
           echo "ERROR/CRITICAL events, last 24 h: category | severity | count"
           psql_q "SELECT category, severity, count(*) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') GROUP BY 1,2 ORDER BY 3 DESC" 6
           echo "Latest ERROR/CRITICAL events:"
