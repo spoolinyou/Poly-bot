@@ -48,7 +48,8 @@ html.dark body {
 }
 body { padding-bottom: env(safe-area-inset-bottom); }
 .num { font-variant-numeric: tabular-nums; }
-@utility card { @apply rounded-xl border border-line bg-panel p-3 sm:p-4; }
+/* min-w-0: a card in a grid never grows past its column to fit a wide table (the table scrolls inside it instead) */
+@utility card { @apply min-w-0 rounded-xl border border-line bg-panel p-3 sm:p-4; }
 @utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50; }
 @utility btn-primary { @apply btn bg-info text-white shadow-[0_0_0_1px_rgb(152_78_244/0.4)] hover:brightness-110; }
 @utility btn-danger { @apply btn bg-down text-white hover:brightness-110; }
@@ -110,3 +111,7 @@ body { padding-bottom: env(safe-area-inset-bottom); }
   table.rt td[data-label=""]::before { content: none; }
   table.rt td > * { max-width: 70%; }
 }
+
+/* Fit (components/ui.tsx): reserves the width of its widest text without adding any text */
+.fit-sizer { visibility: hidden; height: 0; overflow: visible; pointer-events: none; }
+.fit-sizer::before { content: attr(data-fit); }

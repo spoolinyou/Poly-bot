@@ -25,7 +25,7 @@ KEY_MARKET = "ticklock:live:market:{slug}"
 KEY_SIGNALS = "ticklock:live:signals"     # the newest signal-feed entries, for a page load (D37)
 KEY_HEARTBEAT = "ticklock:engine:heartbeat"
 KEY_STATUS = "ticklock:engine:status"
-KEY_FAIR_SERIES = "ticklock:fv:{slug}"     # list of "[ms, p_up, mid]", one per second, for the market charts
+KEY_FAIR_SERIES = "ticklock:fv:{slug}"     # list of "[ms, p_up, mid, algos_p_up]", one per second, for the market charts
 FAIR_SERIES_MAX = 5000
 
 

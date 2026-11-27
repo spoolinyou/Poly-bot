@@ -1648,6 +1648,21 @@ class Engine:
             rows.append(row)
         return rows
 
+    def _series_points(self, at: int) -> dict[str, list[Any]]:
+        """One chart point per open market: [ms, model P(Up), market mid, algos' P(Up)]. The algos' value is
+        there only while their vote is fresh and usable (board tile graphs, D47)."""
+        pts: dict[str, list[Any]] = {}
+        for c in list(self.markets.values()):
+            if c.graded or c.fv is None or c.fv.p_up is None:
+                continue
+            bid = c.book.best_bid if c.book else None
+            ask = c.book.best_ask if c.book else None
+            mid = float((bid + ask) / 2) if bid is not None and ask is not None else None
+            ens = c.ensemble if c.ensemble and at - c.ensemble["at"] <= 3 * ENSEMBLE_EVERY_S * 1000 else None
+            algo = round(float(ens["p_up"]), 5) if ens and ens.get("usable") and ens.get("p_up") is not None else None
+            pts[c.slug] = [at, round(c.fv.p_up, 5), mid, algo]
+        return pts
+
     async def _publish(self) -> None:
         at = now_ms()
         rows = self._slot_rows(at)
@@ -1680,15 +1695,7 @@ class Engine:
         sec = at // 1000
         if sec != self._last_series_sec:
             self._last_series_sec = sec
-            pts: dict[str, list[Any]] = {}
-            for c in list(self.markets.values()):
-                if c.graded or c.fv is None or c.fv.p_up is None:
-                    continue
-                bid = c.book.best_bid if c.book else None
-                ask = c.book.best_ask if c.book else None
-                mid = float((bid + ask) / 2) if bid is not None and ask is not None else None
-                pts[c.slug] = [at, round(c.fv.p_up, 5), mid]
-            await self.bus.append_series(pts)
+            await self.bus.append_series(self._series_points(at))
 
     def _bot_snapshot(self, at: int) -> dict[str, Any]:
         now = datetime.now(UTC)

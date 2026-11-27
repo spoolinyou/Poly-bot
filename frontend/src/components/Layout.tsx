@@ -6,6 +6,7 @@ import { useAuth } from "../lib/auth";
 import { useApi, useLive, useWsStatus } from "../lib/hooks";
 import { live } from "../lib/ws";
 import { Wordmark } from "./Brand";
+import { Fit } from "./ui";
 
 type Feeds = { feeds: { feed: string; status: string; required: boolean; age_ms: number | null; latency_ms: number | null }[] };
 type Notif = { id: number; ts: string; kind: string; title: string; body: string; link: string; read: boolean };
@@ -35,7 +36,7 @@ function FeedPill() {
     <Link to="/grid#feeds" title={bad.length ? `Stale: ${bad.map((f) => f.feed).join(", ")}` : "All required feeds live"}
       className={clsx("flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs", ok ? "border-up/40 text-up" : "border-warn/50 text-warn")}>
       <span className={clsx("h-2 w-2 rounded-full", ok ? "bg-up" : "bg-warn animate-pulse")} />
-      {ws !== "open" ? "reconnecting" : ok ? "live" : `${bad.length} feed${bad.length === 1 ? "" : "s"} stale`}
+      <Fit widest={["reconnecting", "8 feeds stale"]}>{ws !== "open" ? "reconnecting" : ok ? "live" : `${bad.length} feed${bad.length === 1 ? "" : "s"} stale`}</Fit>
     </Link>
   );
 }

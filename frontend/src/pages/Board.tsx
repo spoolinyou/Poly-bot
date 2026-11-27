@@ -156,7 +156,7 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
     const sigma = sideSigma(r);
     const prog = lockProgress(conf, sigma, r.state, th);
     return (
-      <div className="flex h-full flex-col gap-1.5">
+      <div className="flex flex-1 flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <StateBadge state={r.state} side={r.side} />
           <span className="num whitespace-nowrap text-[11px] text-muted">{when}</span>
@@ -174,10 +174,10 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
   }
   const compact = density === "compact";
   return (
-    <div className="flex h-full flex-col gap-2">
+    <div className="flex flex-1 flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="num text-xs text-muted">{when}</span>
-        <StateBadge state={r.state} side={r.side} />
+        <StateBadge fixed state={r.state} side={r.side} />
       </div>
       <MarketGauges r={r} th={th} size={compact ? 92 : 132} compact={compact} />
       <dl className={clsx("num grid grid-cols-2 gap-x-3 gap-y-0.5", compact ? "text-[11px]" : "text-xs")}>
@@ -332,14 +332,14 @@ export default function BoardPage() {
               </div>
             );
             const graphs = r && (t.graphs ?? []).length > 0 && (
-              <div className={clsx("mt-2 grid gap-2 border-t border-line pt-2", (t.graphs ?? []).length > 1 && t.w > 1 && "sm:grid-cols-2")}>
+              <div className={clsx("mt-2 grid shrink-0 gap-2 border-t border-line pt-2", (t.graphs ?? []).length > 1 && t.w > 1 && "sm:grid-cols-2")}>
                 {(t.graphs ?? []).map((g, k) => <TileGraph key={k} r={r} kind={g} height={density === "mini" ? 44 : 64} />)}
               </div>
             );
             const body = r ? <><TileBody r={r} density={density} now={now} ts={grid.ts} th={th} />{graphs}</>
               : <p className="text-xs text-muted">No open {t.asset.toUpperCase()} {HORIZON_LABEL[t.horizon] ?? t.horizon} window right now — the next one appears here automatically.</p>;
             const style = { gridColumn: `span ${t.w}`, gridRow: `span ${t.h}` };
-            const cls = clsx("card overflow-hidden", density === "mini" && "p-2.5", r?.state === "LOCKED" && "border-lock/60", r?.state === "HALTED" && "border-down/50");
+            const cls = clsx("card flex flex-col overflow-hidden", density === "mini" && "p-2.5", r?.state === "LOCKED" && "border-lock/60", r?.state === "HALTED" && "border-down/50");
             if (editing) {
               return (
                 <div key={t.id} style={style} className={clsx(cls, "border-dashed border-info/60")}>
@@ -350,7 +350,7 @@ export default function BoardPage() {
               );
             }
             return r ? (
-              <Link key={t.id} to={`/market/${r.slug}`} style={style} className={clsx(cls, "block transition hover:border-info")}>{head}{body}</Link>
+              <Link key={t.id} to={`/market/${r.slug}`} style={style} className={clsx(cls, "transition hover:border-info")}>{head}{body}</Link>
             ) : <div key={t.id} style={style} className={cls}>{head}{body}</div>;
           })}
           {editing && (

@@ -40,6 +40,12 @@ describe("today's tally", () => {
     render(<TodayTally t={withMarkets} />);
     expect(screen.getByText("5/10 · 50%").className).toContain("text-down");
   });
+  it("keeps every coin and timeframe on screen from the first paint, so the box never grows", () => {
+    const { container } = render(<TodayTally t={null} assets={["eth", "btc"]} horizons={["15m", "5m"]} />);
+    expect(container.querySelectorAll("tbody tr").length).toBe(2);
+    expect(container.querySelectorAll("thead th").length).toBe(3);
+    expect(container.querySelectorAll("tbody td span.text-muted").length).toBe(4);   // a dash in every cell
+  });
   it("says so when nothing has settled yet today", () => {
     render(<TodayTally t={{ ...tally, n: 0, right: 0, accuracy: null, ci: null, flipped: 0, horizons: [], markets: [], calls: [] }} />);
     expect(screen.getByText(/No called signal has settled yet today/)).toBeTruthy();

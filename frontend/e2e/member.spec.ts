@@ -47,3 +47,38 @@ test("chat posts, blocks seed phrases and lets you delete your own message", asy
   await msg.getByRole("button", { name: "Delete" }).click();
   await expect(page.locator("li", { hasText: text })).toHaveCount(0);
 });
+
+test("board tile graphs draw inside their tile", async ({ page }) => {
+  // The layout is served to this page only (nothing is saved to the account), so parallel runs can't clash.
+  const layout = { cols: 2, rows: 2, tiles: [{ id: "e2e", asset: "btc", horizon: "5m", w: 1, h: 1, graphs: ["price", "pup", "sides", "algos"] }] };
+  await page.route("**/api/me/prefs/board", (r) => r.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ key: "board", value: layout }) }));
+  await openAs(page);
+  await page.goto("/board");
+  const tile = page.locator('a[href^="/market/"]').first();
+  if (!(await tile.count())) test.skip(true, "no open BTC 5 min window right now");
+  await expect(tile.getByText("Price vs price to beat")).toBeVisible();
+  await expect(tile.locator("polyline").first()).toBeAttached({ timeout: 20_000 });
+  const box = (await tile.boundingBox())!;
+  for (const name of ["Price vs price to beat", "Algos' P(Up)"]) {
+    const g = (await tile.getByText(name).boundingBox())!;
+    expect(g.y + g.height, `${name} is inside the tile, not clipped`).toBeLessThanOrEqual(box.y + box.height);
+  }
+});
+
+test("no page is wider than the screen, and live cards keep their size as data changes", async ({ page }) => {
+  await openAs(page);
+  for (const path of ["/grid", "/calls", "/review", "/board", "/performance"]) {
+    await page.goto(path);
+    await page.waitForTimeout(1500);
+    const [sw, vw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    expect(sw, `${path} is ${sw}px wide on a ${vw}px screen`).toBeLessThanOrEqual(vw);
+  }
+  await page.goto("/grid");
+  const cards = page.locator('a[href^="/market/"]');
+  if (!(await cards.count())) return;
+  const sizes = () => cards.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+  const first = await sizes();
+  await page.waitForTimeout(8000);           // several live updates
+  expect(await sizes()).toEqual(first);
+});

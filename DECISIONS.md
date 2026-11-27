@@ -808,3 +808,24 @@ equal columns. The full per-algo table stays on the market page.
 - **Card header** says "x/y agree" again; the weight share is in its tooltip and the weight strip stays.
 - **Today's calls** is one record per coin and timeframe (right/called · %, coloured), no marks, no
   combined total; flips still count as wrong (D42).
+
+## D54 — Board graphs visible; nothing on a phone resizes as data changes (2026-11-27, owner's report)
+- **Board graphs** were drawn but hidden: the tile body was `h-full`, so it filled the tile and the graphs
+  sat below it, clipped by `overflow-hidden`. Tiles are now flex columns (body grows, graphs keep their
+  height). Each graph's latest values moved into its legend (they were printed over the lines). The
+  "Algos' P(Up)" graph now has history from the window's open: the per-second chart series carries the
+  vote's P(Up) as a 4th value, only while the vote is fresh and usable (`Engine._series_points`).
+- **Mobile jitter**, two causes found by measuring the Live page at 360 px in five states:
+  1. The page was 554 px wide on a 360 px screen: the Data feeds table (min 520 px) stretched its grid
+     column. Every `card` now has `min-width: 0`, so a wide table scrolls inside its card.
+  2. Text that changes length moved what sat beside it. A `Fit` helper reserves the width of the widest
+     value a slot can show (drawn by CSS, so it adds no text): card badge (widest state + side), call
+     side and %, algos header (side, "13/13 agree", edge in fixed columns), distance and σ slots, bid/ask
+     %, flip tag (a "STEADY" tag when risk is low instead of none), last-window side, connection pill.
+     Today's calls shows every coin and timeframe on screen from the first paint (a dash until settled),
+     so it never grows and pushes the cards down.
+  Card height was already constant (538 px in every state); now positions are too.
+- Alternatives: `overflow-x: hidden` on the body (hides the symptom, leaves content cut off); monospace
+  text everywhere (uglier; ch widths are only exact for digits).
+- E2E: a tile's graphs draw inside it; no page is wider than the screen; live card heights don't change
+  over 8 s of updates.

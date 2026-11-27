@@ -51,20 +51,25 @@ export function useTodayTally(): Tally | null {
 const H_ORDER = ["5m", "15m", "1h", "4h", "1d"];
 const A_ORDER = ["btc", "eth", "sol", "xrp"];
 
-/** Today's signal calls: one simple record per coin and timeframe — right / called and the % (D53). */
-export function TodayTally({ t }: { t: Tally | null; open?: number }) {
-  if (!t) return null;
-  const recs = t.markets ?? [];
-  const hs = H_ORDER.filter((h) => recs.some((r) => r.horizon === h)).concat([...new Set(recs.map((r) => r.horizon))].filter((h) => !H_ORDER.includes(h)));
-  const as = A_ORDER.filter((a) => recs.some((r) => r.asset === a)).concat([...new Set(recs.map((r) => r.asset))].filter((a) => !A_ORDER.includes(a)));
+const ordered = (want: string[], order: string[]) =>
+  order.filter((x) => want.includes(x)).concat([...new Set(want)].filter((x) => !order.includes(x)));
+
+/** Today's signal calls: one simple record per coin and timeframe — right / called and the % (D53).
+ *  Given the coins and timeframes on screen, every row and column is there from the first paint (a dash
+ *  until something settles), so the box never grows and pushes the cards below it down (mobile jitter). */
+export function TodayTally({ t, assets = [], horizons = [] }: { t: Tally | null; open?: number; assets?: string[]; horizons?: string[] }) {
+  const recs = t?.markets ?? [];
+  if (!t && assets.length === 0) return null;
+  const hs = ordered([...horizons, ...recs.map((r) => r.horizon)], H_ORDER);
+  const as = ordered([...assets, ...recs.map((r) => r.asset)], A_ORDER);
   const cell = (a: string, h: string) => recs.find((r) => r.asset === a && r.horizon === h);
   return (
     <div className="card" aria-label="Today's signal calls">
       <div className="mb-1 flex items-baseline justify-between gap-2">
         <span className="whitespace-nowrap text-[11px] uppercase text-muted">Today's calls</span>
-        <span className="truncate text-[10px] text-muted" title={t.rule}>since 12 am · a flip counts as wrong</span>
+        <span className="truncate text-[10px] text-muted" title={t?.rule}>since 12 am · a flip counts as wrong</span>
       </div>
-      {recs.length === 0 ? <p className="text-xs text-muted">No called signal has settled yet today.</p> : (
+      {as.length === 0 || hs.length === 0 ? <p className="text-xs text-muted">No called signal has settled yet today.</p> : (
         <table className="num w-full text-xs">
           <thead><tr><th className="py-0.5 text-left font-normal text-muted" />{hs.map((h) => <th key={h} className="py-0.5 text-center font-normal text-muted">{HORIZON_LABEL[h] ?? h}</th>)}</tr></thead>
           <tbody>
@@ -75,7 +80,7 @@ export function TodayTally({ t }: { t: Tally | null; open?: number }) {
                   const c = cell(a, h);
                   return (
                     <td key={h} className="px-0.5 py-0.5 text-center">
-                      {c ? <span className={clsx("inline-block rounded border px-1.5", TONE[rateTone(c.accuracy, c.n)])} title={c.flipped ? `${c.flipped} flipped (counted wrong)` : undefined}>
+                      {c ? <span className={clsx("inline-block min-w-[12.5ch] rounded border px-1.5", TONE[rateTone(c.accuracy, c.n)])} title={c.flipped ? `${c.flipped} flipped (counted wrong)` : undefined}>
                         {c.right}/{c.n} · {c.accuracy == null ? "—" : pct(c.accuracy, 0)}
                       </span> : <span className="text-muted">—</span>}
                     </td>

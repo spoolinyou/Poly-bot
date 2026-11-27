@@ -2,14 +2,38 @@ import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
 import { STATE_STYLE } from "../lib/states";
 
-export function StateBadge({ state, side }: { state: string; side?: string | null }) {
-  const s = STATE_STYLE[state] ?? STATE_STYLE.WATCHING;
+/**
+ * Holds the width of the widest text it could show, so a value that changes length never moves or
+ * resizes anything around it (mobile jitter). The candidates share its grid cell, drawn invisibly by CSS.
+ */
+export function Fit({ widest, children, align = "left", className }: { widest: string[]; children: ReactNode; align?: "left" | "right" | "center"; className?: string }) {
+  const place = align === "right" ? "justify-self-end" : align === "center" ? "justify-self-center" : "justify-self-start";
   return (
-    <span title={s.help} className={clsx("inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold tracking-wide", s.cls)}>
+    <span className={clsx("inline-grid whitespace-nowrap", className)}>
+      {/* drawn by CSS only: it takes up width but adds no text for readers, copy-paste or search */}
+      {widest.map((w, i) => <span key={i} aria-hidden data-fit={w} className="fit-sizer col-start-1 row-start-1" />)}
+      <span className={clsx("col-start-1 row-start-1", place)}>{children}</span>
+    </span>
+  );
+}
+
+const SIDED = ["CALLED", "LOCKED", "LOCKED_AT_RISK", "FLIPPED", "LEAN", "RESOLVED"];
+const BADGE_WIDEST = Object.entries(STATE_STYLE).map(([k, v]) => `${v.label}${SIDED.includes(k) ? " ▼ DOWN" : ""}`);
+
+/** `fixed`: always as wide as the widest state, for places that update in place (cards, tiles). */
+export function StateBadge({ state, side, fixed }: { state: string; side?: string | null; fixed?: boolean }) {
+  const s = STATE_STYLE[state] ?? STATE_STYLE.WATCHING;
+  const body = (
+    <>
       {s.label}
-      {side && ["CALLED", "LOCKED", "LOCKED_AT_RISK", "FLIPPED", "LEAN", "RESOLVED"].includes(state) && (
+      {side && SIDED.includes(state) && (
         <span className={side === "UP" ? "text-up" : "text-down"}>{side === "UP" ? "▲ UP" : "▼ DOWN"}</span>
       )}
+    </>
+  );
+  return (
+    <span title={s.help} className={clsx("inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold tracking-wide", s.cls, fixed && "justify-center")}>
+      {fixed ? <Fit widest={BADGE_WIDEST} align="center"><span className="inline-flex items-center gap-1">{body}</span></Fit> : body}
     </span>
   );
 }
@@ -35,10 +59,10 @@ export function CallPanel({ state, side, confidence, pUp, firstCall, callState, 
   return (
     <div className={clsx("mt-2 rounded-lg border px-3 py-2", committed ? (leanSide === "UP" ? "border-up/50 bg-panel2" : "border-down/50 bg-panel2") : "border-line", tone)} data-testid="call-panel">
       <div className="flex items-baseline justify-between gap-2">
-        <span className={clsx("text-xl font-bold tracking-wide", !committed && "opacity-70")}>
+        <Fit widest={["▼ DOWN"]} className={clsx("text-xl font-bold tracking-wide", !committed && "opacity-70")}>
           {leanSide == null ? "—" : leanSide === "UP" ? "▲ UP" : "▼ DOWN"}
-        </span>
-        <span className="num text-xl font-bold">{conf == null ? "—" : `${(conf * 100).toFixed(0)}%`}</span>
+        </Fit>
+        <Fit widest={["100%"]} align="right" className="num text-xl font-bold">{conf == null ? "—" : `${(conf * 100).toFixed(0)}%`}</Fit>
       </div>
       <div className="mt-1 h-1.5 overflow-hidden rounded bg-ink/60" aria-hidden>
         {conf != null && <div className={clsx("h-full", bar)} style={{ width: `${Math.max(0, (conf - 0.5) / 0.5) * 100}%` }} />}
