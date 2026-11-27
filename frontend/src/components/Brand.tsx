@@ -17,13 +17,13 @@ export function Logo({ kind, size, className, decorative = false }: { kind: Logo
   );
 }
 
-/** The parrot mark and the wordmark in the logo's colours: Poly (white), C (lime), racker (violet). */
+/** The parrot mark and the wordmark in the logo's colours: Poly (lime), Cracker (cyan). */
 export function Wordmark({ size = 28, className }: { size?: number; className?: string }) {
   return (
     <span className={clsx("flex items-center gap-2 font-extrabold tracking-tight", className)}>
       <img src="/brand/mark-128.png" alt="" width={size} height={size} className="rounded-lg" style={{ width: size, height: size }} />
       <span aria-label="PolyCracker">
-        <span className="text-fg">Poly</span><span className="text-up">C</span><span className="text-info">racker</span>
+        <span className="text-up">Poly</span><span className="text-cyan">Cracker</span>
       </span>
     </span>
   );

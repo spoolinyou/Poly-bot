@@ -13,7 +13,7 @@ function Shell({ title, children, footer }: { title: string; children: ReactNode
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
       <Link to="/grid" className="mb-4 block" aria-label="PolyCracker home">
-        <Logo kind="polycracker" size={220} className="shadow-[0_0_60px_-10px_rgb(152_78_244/0.55)]" />
+        <Logo kind="polycracker" size={220} className="shadow-[0_0_60px_-10px_rgb(19_238_246/0.45)] ring-1 ring-info/40" />
       </Link>
       <div className="card w-full max-w-sm">
         <h1 className="mb-4 text-base font-semibold">{title}</h1>
