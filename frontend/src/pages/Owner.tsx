@@ -85,7 +85,7 @@ export default function OwnerPage() {
   const [adding, setAdding] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [sw, setSw] = useState<SettingsResp["settings"] | null>(null);
-  useEffect(() => { document.title = "Site settings · TickLock"; }, []);
+  useEffect(() => { document.title = "Site settings · PolyCracker"; }, []);
   useEffect(() => { if (cfg.data) setSw(cfg.data.settings); }, [cfg.data]);
 
   const act = async (code: string, reason: string) => {

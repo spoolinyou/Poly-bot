@@ -58,7 +58,7 @@ export default function BotPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold">TickLock Engine</h1>
+        <h1 className="text-lg font-semibold">CrackerBot</h1>
         <ModeTag mode={liveSw.enabled ? "live" : "paper"} />
         <span className={clsx("text-xs", hb != null && hb < 5000 ? "text-up" : "text-down")}>heartbeat {hb == null ? "missing" : `${(hb / 1000).toFixed(1)} s ago`}</span>
         <span className="text-xs text-muted">settings v{snap?.settings_version ?? "—"} · config {snap?.config_hash ?? "—"}</span>

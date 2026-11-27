@@ -260,7 +260,7 @@ export default function GridPage() {
     <div className="space-y-4">
       {params.get("welcome") && (
         <div className="card border-info/50 text-sm">
-          <strong>Welcome to TickLock.</strong> Each card is one live Polymarket US Up/Down market. The badge is the model's call; LOCKED means it reached its strictest bar (≥97% and ≥3σ). Calls can still lose — see Performance for honest results with sample sizes.
+          <strong>Welcome to PolyCracker.</strong> Each card is one live Polymarket US Up/Down market. The badge is the model's call; LOCKED means it reached its strictest bar (≥97% and ≥3σ). Calls can still lose — see Performance for honest results with sample sizes.
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">

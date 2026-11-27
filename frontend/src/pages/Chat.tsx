@@ -197,7 +197,7 @@ export default function ChatPage() {
                     {m.reply_to && <div className="mb-0.5 truncate text-[11px] text-muted">↪ {m.reply_to.user}: {m.reply_to.body}</div>}
                     <div className="flex items-baseline gap-2">
                       <span className="text-sm font-semibold">{m.user.name}</span>
-                      {m.user.staff_badge && <span title="Verified TickLock staff" className="text-info">✔</span>}
+                      {m.user.staff_badge && <span title="Verified PolyCracker staff" className="text-info">✔</span>}
                       <RoleTag a={m.user} />
                       <span className="text-[11px] text-muted">{new Date(m.created_at).toLocaleString(undefined, { hour12: true })}{m.edited_at && " (edited)"}</span>
                     </div>

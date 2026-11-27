@@ -1,4 +1,4 @@
-/* TickLock service worker: app-shell cache for the home-screen app. API and live data are never cached. */
+/* PolyCracker service worker: app-shell cache for the home-screen app. API and live data are never cached. */
 const CACHE = "ticklock-shell-v1";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png"];
 self.addEventListener("install", (e) => {

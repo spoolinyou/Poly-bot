@@ -215,3 +215,10 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | Apply re-deploys the running commit, not main's head; without a token it says what to do | `test_apply_redeploys_the_running_commit` | API |
 | The page shows status and links, has nowhere to paste a key, edits plans and switches | `frontend/tests/owner.test.tsx` | Unit |
 
+## Names (D49)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Default names are PolyCracker / CrackerBot / Captain Polly; the names (old one too) and staff words are reserved | `tests/api/test_names.py::test_the_site_bot_and_owner_names_are_reserved` | Unit |
+| The owner account shows as Captain Polly (once, logged); members can't take the names | `test_the_owner_shows_as_captain_polly_and_members_cannot_take_the_names` | API |
+

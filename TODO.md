@@ -141,3 +141,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Deployed (c6b3230, HEALTH_OK); [ ] owner opens Owner and checks keys/plans
 - [ ] Engine loop lag max 559 ms since the restart (was 199-386 ms): find the spike (seeding? vote round 132 ms)
 - [ ] Owner: merge this branch into main by PR when ready (removes the stale-main deploy trap)
+
+## 23. New names (D49)
+- [x] PolyCracker / CrackerBot / Captain Polly everywhere people see them; reserved names; tests
+- [ ] Deployed and verified (health check reads "PolyCracker" on the app page)
+- [ ] Optional: a polycracker custom domain (owner registers it; button 4 · Connect domain)

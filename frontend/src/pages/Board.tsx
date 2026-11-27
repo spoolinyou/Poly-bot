@@ -267,7 +267,7 @@ export default function BoardPage() {
   const { user } = useAuth();
   const { layout, setLayout, sync, err } = useAccountLayout(user?.id);
   const [editing, setEditing] = useState(false);
-  useEffect(() => { document.title = "My board · TickLock"; }, []);
+  useEffect(() => { document.title = "My board · PolyCracker"; }, []);
 
   const th = grid?.thresholds ?? DEFAULT_THRESHOLDS;
   const rows = grid?.markets ?? [];

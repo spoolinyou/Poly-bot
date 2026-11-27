@@ -15,7 +15,7 @@ test("kill switch drill: stop all trading, then restart, each with a fresh 2FA c
   const totp = new Totp(admin.totp_secret!);
   await openAs(page);
   await page.goto("/bot");
-  await expect(page.getByRole("heading", { name: "TickLock Engine" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "CrackerBot" })).toBeVisible();
   await page.getByRole("button", { name: "Stop all trading now" }).click();
   await confirm(page, totp, "e2e drill");
   await expect(page.getByText("Kill switch ON")).toBeVisible();

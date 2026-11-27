@@ -1,6 +1,6 @@
 {
-  "name": "TickLock",
-  "short_name": "TickLock",
+  "name": "PolyCracker",
+  "short_name": "PolyCracker",
   "description": "Signals, charts and results for Polymarket US crypto Up/Down markets",
   "start_url": "/",
   "scope": "/",

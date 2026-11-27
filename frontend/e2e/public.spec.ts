@@ -17,7 +17,7 @@ test("legal pages and the app manifest are public", async ({ page, request }) =>
   }
   const manifest = await request.get("/manifest.webmanifest");
   expect(manifest.ok()).toBeTruthy();
-  expect((await manifest.json()).name).toBe("TickLock");
+  expect((await manifest.json()).name).toBe("PolyCracker");
 });
 
 test("security headers are set on the app and the API refuses anonymous access", async ({ request, baseURL }) => {

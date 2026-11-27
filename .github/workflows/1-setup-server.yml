@@ -105,7 +105,7 @@ jobs:
             sleep 10
           done
           echo "::error::The server didn't come online in Systems Manager within 10 minutes."; exit 1
-      - name: Install TickLock on the server
+      - name: Install PolyCracker on the server
         env:
           GH_TOKEN_FOR_SERVER: ${{ github.token }}
           REF: ${{ inputs.ref || github.sha }}

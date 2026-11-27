@@ -25,8 +25,8 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 admin = require_role("admin")
 
 BUTTONS = [
-    ("check-setup", "0-check-setup.yml", "0 · Check my setup", "Checks every key and account TickLock uses and explains anything missing.", False),
-    ("setup-server", "1-setup-server.yml", "1 · Set up server", "Creates or repairs the AWS server and reinstalls TickLock on it. Data is kept.", True),
+    ("check-setup", "0-check-setup.yml", "0 · Check my setup", "Checks every key and account PolyCracker uses and explains anything missing.", False),
+    ("setup-server", "1-setup-server.yml", "1 · Set up server", "Creates or repairs the AWS server and reinstalls PolyCracker on it. Data is kept.", True),
     ("deploy-backend", "2-deploy-backend.yml", "2 · Deploy backend", "Ships the latest backend; rolls back by itself if the new version fails its health check.", False),
     ("deploy-frontend", "3-deploy-frontend.yml", "3 · Deploy frontend", "Builds and publishes the dashboard to Cloudflare.", False),
     ("connect-domain", "4-connect-domain.yml", "4 · Connect domain", "Points your own domain at the dashboard (needs CUSTOM_DOMAIN).", False),
@@ -197,7 +197,7 @@ def _gh() -> httpx.AsyncClient | None:
         return None
     return httpx.AsyncClient(base_url="https://api.github.com", timeout=15, headers={
         "Authorization": f"Bearer {tok.get_secret_value()}", "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "TickLock"})
+        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "PolyCracker"})
 
 
 @router.get("/ops")

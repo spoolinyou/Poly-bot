@@ -18,8 +18,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="", env_file=None, extra="ignore")
 
-    app_name: str = Field("TickLock", alias="APP_NAME")
-    engine_name: str = Field("TickLock Engine", alias="ENGINE_NAME")
+    # Names people see (D49). Internal identifiers (package, env vars, paths, keys) keep "ticklock".
+    app_name: str = Field("PolyCracker", alias="APP_NAME")
+    engine_name: str = Field("CrackerBot", alias="ENGINE_NAME")
+    owner_name: str = Field("Captain Polly", alias="OWNER_NAME")
     environment: str = Field("dev", alias="TICKLOCK_ENV")          # dev | test | prod
     git_commit: str = Field("unknown", alias="TICKLOCK_GIT_COMMIT")
     repo_url: str = Field("https://github.com/spoolinyou/Poly-bot", alias="TICKLOCK_REPO_URL")

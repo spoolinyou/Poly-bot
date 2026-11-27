@@ -64,7 +64,7 @@ jobs:
           if not url:
               print("| ❌ | Public address | not set — run '1 · Set up server' |")
               raise SystemExit(0)
-          check("App page loads", "/", lambda c, b: c == 200 and "TickLock" in b)
+          check("App page loads", "/", lambda c, b: c == 200 and ("PolyCracker" in b or "TickLock" in b))
           check("API through the edge", "/api/health", lambda c, b: c == 200 and '"ok":true' in b.replace(" ", ""))
           d = check("Engine and database", "/api/health/details", lambda c, b: c == 200 and '"engine":"ok"' in b.replace(" ", ""))
           check("Sign-in page answers", "/api/auth/setup-owner/status", lambda c, b: c == 200)

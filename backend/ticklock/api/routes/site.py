@@ -36,7 +36,7 @@ KEYS = [
      "https://dashboard.stripe.com/apikeys"),
     ("STRIPE_PUBLISHABLE_KEY", "Stripe publishable key", "Shown to the browser at checkout (not secret, kept with the others).",
      "https://dashboard.stripe.com/apikeys"),
-    ("STRIPE_WEBHOOK_SECRET", "Stripe webhook signing secret", "Lets TickLock trust Stripe's subscription updates.",
+    ("STRIPE_WEBHOOK_SECRET", "Stripe webhook signing secret", "Lets PolyCracker trust Stripe's subscription updates.",
      "https://dashboard.stripe.com/webhooks"),
     ("ANTHROPIC_API_KEY", "AI API key (Anthropic)", "The AI helpers (explain, troubleshoot).",
      "https://console.anthropic.com/settings/keys"),
@@ -128,7 +128,7 @@ async def sync_stripe_price(plan: m.Plan, old_price_id: str | None) -> tuple[str
         except Exception:
             product = None
     if product is None:
-        prod = await client.v1.products.create_async(params={"name": f"TickLock {plan.name}", "metadata": {"plan": plan.id}})
+        prod = await client.v1.products.create_async(params={"name": f"{get_settings().app_name} {plan.name}", "metadata": {"plan": plan.id}})
         product = prod.id
     params: dict[str, Any] = {"product": product, "unit_amount": plan.price_cents, "currency": "usd",
                               "recurring": {"interval": plan.interval}, "metadata": {"plan": plan.id}}

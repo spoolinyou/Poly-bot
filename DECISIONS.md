@@ -735,3 +735,23 @@ keys, subscription pricing and so on.
 - Known: the dashboard's existing Setup & Ops deploy buttons run `main`, which is older than this
   branch; a migration check makes such a deploy roll back by itself, but merging this branch into
   `main` (a PR, owner's call) removes the trap.
+
+## D49 — New names: PolyCracker, CrackerBot, Captain Polly (2026-11-27, owner's request)
+
+- **Renamed (everything people see):** the site is **PolyCracker**, the bot **CrackerBot**, the owner
+  **Captain Polly**. Pages, page titles, the home-screen app name, the edge Worker's messages, emails,
+  the 2FA app label and passkey name, chat (the bot's posts are signed CrackerBot; default channel
+  descriptions are refreshed if they still say TickLock), the Stripe product name for new prices, the
+  legal pages ("run by its owner, Captain Polly"), the AI prompts, GitHub Actions step text, README
+  and CLAUDE.md. Settings `APP_NAME`, `ENGINE_NAME`, `OWNER_NAME` hold the names (defaults set to the
+  new ones). At start-up the owner account's display name follows `OWNER_NAME` (logged).
+- **Reserved:** members can't sign up as, or rename themselves to, anything containing the site, bot
+  or owner name (old name included), or the staff words. Sign-up didn't check this before; now it does.
+- **Kept (internal; renaming would break the running server, its data or its keys):** the Python
+  package `ticklock`, `TICKLOCK_*` variables and the `X-TickLock-Origin` header, database and role
+  names, server paths (`/opt/ticklock`), SSM parameters (`/ticklock/...`), Redis keys, Docker names,
+  AWS tags (backups find snapshots by them) and the Worker name, so the address stays
+  `ticklock.<subdomain>.workers.dev`. A new address is better done with a custom domain (button
+  4 · Connect domain, `CUSTOM_DOMAIN`), e.g. a polycracker domain the owner registers.
+- The health check accepts either name on the app page, so a check during the switch doesn't fail.
+- Note: "PolyCracker" contains "Poly"; the terms already say the site isn't affiliated with Polymarket.

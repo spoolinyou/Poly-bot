@@ -126,7 +126,7 @@ async def serialize(session: AsyncSession, msgs: list[m.ChatMessage], me: int) -
     for x in msgs:
         u = users.get(x.user_id) if x.user_id else None
         author = {"id": u.id, "name": u.display_name, "role": u.role, "staff_badge": u.staff_badge} if u else \
-            {"id": 0, "name": "TickLock", "role": "bot", "staff_badge": True}
+            {"id": 0, "name": get_settings().engine_name, "role": "bot", "staff_badge": True}
         p = parents.get(x.reply_to) if x.reply_to else None
         verdict = chat_safety.check(x.body) if not x.deleted else None
         up = uploads.get(x.image_id) if x.image_id else None
@@ -134,7 +134,7 @@ async def serialize(session: AsyncSession, msgs: list[m.ChatMessage], me: int) -
             "id": x.id, "channel": chans.get(x.channel_id, ""), "user": author,
             "body": "" if x.deleted else x.body, "created_at": x.created_at.isoformat(),
             "edited_at": x.edited_at.isoformat() if x.edited_at else None, "deleted": x.deleted, "pinned": x.pinned,
-            "reply_to": {"id": p.id, "user": pusers[p.user_id].display_name if p.user_id in pusers else "TickLock",
+            "reply_to": {"id": p.id, "user": pusers[p.user_id].display_name if p.user_id in pusers else get_settings().engine_name,
                          "body": "(deleted)" if p.deleted else p.body[:140]} if p else None,
             "reactions": [{"emoji": e, "count": len(us), "me": me in us} for e, us in reacts[x.id].items()],
             "attachments": [{"id": up.id, "url": f"/api/chat/uploads/{up.id}", "w": up.width, "h": up.height}]
@@ -432,7 +432,7 @@ async def reports(status: str = "open", auth: Auth = Depends(mod_only), session:
         out.append({"id": r.id, "created_at": r.created_at.isoformat(), "reason": r.reason,
                     "reporter": reporter.display_name if reporter else "system", "auto": r.reason.startswith("auto:"),
                     "status": r.resolution or "open",
-                    "message": {"id": msg.id, "channel": ch.slug if ch else "", "author": author.display_name if author else "TickLock",
+                    "message": {"id": msg.id, "channel": ch.slug if ch else "", "author": author.display_name if author else get_settings().engine_name,
                                 "author_id": msg.user_id or 0, "body": msg.body, "deleted": msg.deleted}})
     return {"reports": out}
 

@@ -86,7 +86,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-line bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-3 py-2">
           <Link to="/grid" className="flex items-center gap-2 font-bold tracking-tight">
-            <img src="/icons/icon.svg" alt="" className="h-7 w-7" /> TickLock
+            <img src="/icons/icon.svg" alt="" className="h-7 w-7" /> PolyCracker
           </Link>
           <nav className="hidden gap-1 md:flex" aria-label="Main">
             {nav.map((n) => (
@@ -127,7 +127,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </header>
       <main className="mx-auto max-w-7xl px-2 py-3 sm:px-4 sm:py-4">{children}</main>
       <footer className="mx-auto max-w-7xl px-4 pb-8 pt-4 text-xs text-muted">
-        Not financial advice; past performance doesn't guarantee results. TickLock never trades members' money.{" "}
+        Not financial advice; past performance doesn't guarantee results. PolyCracker never trades members' money.{" "}
         <Link className="underline" to="/legal/terms">Terms</Link> · <Link className="underline" to="/legal/privacy">Privacy</Link> ·{" "}
         <Link className="underline" to="/legal/disclaimer">Disclaimer</Link>
       </footer>
