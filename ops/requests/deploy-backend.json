@@ -1,4 +1,4 @@
 {
   "ref": "",
-  "reason": "D51: API watch to find what freezes /api/auth/me (2026-11-27)"
+  "reason": "Performance signal accuracy in SQL (API stalls); D52 (2026-11-27)"
 }
