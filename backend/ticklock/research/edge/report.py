@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ticklock.research.edge import config as cfg
+from ticklock.research.edge.ensemble import ALGOS
 
 SECTIONS = ("summary", "coverage", "baselines", "lag", "rank_all", "rank_5m", "rank_15m", "rank_1h",
             "fifths", "models", "rules", "cheap", "algos", "gaps")
@@ -118,7 +119,7 @@ def summary(rep: dict[str, Any]) -> list[str]:
     ev = rep.get("ensemble_eval") or {}
     if ev.get("status") == "ok":
         e, pr = ev["ensemble"], ev["price"]
-        out.append(f"Algorithm ensemble (7 algos, no price input), newest slice: right {_f(e['right'], 1, True)}% "
+        out.append(f"Algorithm ensemble ({len(ALGOS)} algos, no price input), newest slice: right {_f(e['right'], 1, True)}% "
                    f"(CI {_f(e['right_lo'], 1, True)}–{_f(e['right_hi'], 1, True)}) vs the price "
                    f"{_f(pr['right'], 1, True)}% (CI {_f(pr['right_lo'], 1, True)}–{_f(pr['right_hi'], 1, True)}); "
                    f"following its side: EV {_c(e['ev'])}c (CI {_c(e['ev_lo'])}…{_c(e['ev_hi'])}c).")

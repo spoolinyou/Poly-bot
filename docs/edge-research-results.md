@@ -41,6 +41,18 @@ Each algo alone is worse than the price except "position in the window" (+20.2, 
 ensemble is essentially that algo. Backtest on recorded live data, fee Θ = 0.095 and 1¢ slippage.
 The Engine loaded the model (heartbeat `ensemble: ok`, 80 ms a vote round; CPU 31%).
 
+**Thirteen algos (D53, run 2026-11-27 11:11 UTC, Actions run 45985048078, report code 6-5f606da7):**
+the three scalping algos (fast trend: EMA 9/21, Hull slope, Supertrend, Parabolic SAR; fast
+oscillators: Stoch RSI, Williams %R, RSI-15s, Fisher; breakout: opening range, squeeze, Donchian,
+anchored VWAP) changed nothing. Fitted on 33,080 older rows, judged on the newest 11,058: ensemble
+right 70.1% (68.5–71.7) vs the price 69.7% (68.1–71.3); log-loss gain over the price −0.1 ×1e-4
+(−48.0…+47.8): the same as the price. Following its side: EV −1.7¢ (−3.1…−0.3), loses money. Call
+rules ≥ 60…80% sure by half-way (1,823–2,750 calls): all break-even, e.g. ≥ 75% → right 82.7%
+(80.6–84.6) at 81.4¢, EV −1.0¢ (−3.0…+0.9). Each new algo alone is worse than the price (right
+64.9–66.1%); only "position in the window" ties it (+9.8, −38…+58). Backtest on recorded live data,
+fee Θ = 0.095 (the API taker fee is 0.0695 since 2026-11-25, which would lift every EV by about
+0.6¢ at these prices: still inside zero) and 1¢ slippage.
+
 Everything here is a **backtest on recorded live data** (not paper, not live). "Final slice" numbers
 are out of sample. Profit figures include the taker fee at Θ = 0.095 and 1¢ slippage, held to
 settlement. Method: [`edge-research.md`](edge-research.md). Full tables: the run pages of the

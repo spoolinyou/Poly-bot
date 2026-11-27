@@ -56,6 +56,8 @@ test("board tile graphs draw inside their tile", async ({ page }) => {
   await openAs(page);
   await page.goto("/board");
   const tile = page.locator('a[href^="/market/"]').first();
+  // wait for the board to load: either the tile or its "no open window" note
+  await expect(tile.or(page.getByText(/No open BTC/))).toBeVisible({ timeout: 20_000 });
   if (!(await tile.count())) test.skip(true, "no open BTC 5 min window right now");
   await expect(tile.getByText("Price vs price to beat")).toBeVisible();
   await expect(tile.locator("polyline").first()).toBeAttached({ timeout: 20_000 });
