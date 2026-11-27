@@ -143,3 +143,82 @@ Pixel 7). **Live** = a workflow run against the deployed system. Results: [TEST-
 | An opened window is checked directly until the venue says open, then no more | `test_an_opened_window_is_checked_directly_until_the_venue_says_open` | Unit |
 | The signal feed keeps its newest 40 entries for a page load | `test_the_signal_feed_keeps_its_newest_entries_for_a_page_load`; `GET /api/live/signals` | Unit |
 | The card's last-window line: right / wrong (flipped) / settling / no call | `frontend/tests/lastwindow.test.tsx` | Unit |
+
+## Algorithm ensemble (D38)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Every one of the 92 features computed live from recorder rows equals the research value | `tests/test_ensemble.py::test_live_features_equal_the_features_the_algos_were_fitted_on` | Unit |
+| The cached spot composite equals one built from scratch | `test_the_live_stores_cached_composite_equals_a_fresh_one` | Unit |
+| In an efficient market the algos don't beat the price; with a planted 20 s lag the momentum algo and the ensemble find it | `test_in_an_efficient_market_the_algos_do_not_beat_the_price`, `test_when_the_price_is_stale_the_momentum_algo_and_the_ensemble_see_it` | Unit |
+| The model file round-trips; a damaged or foreign file is refused (8 cases) | `test_the_model_file_round_trips_and_applies`, `test_a_damaged_or_foreign_model_file_is_refused` | Unit |
+| The research job writes the model and the "algos" report section | `test_the_research_job_writes_the_model_and_the_report_section` | Unit |
+| The Engine votes only on open windows, shows the vote on the grid, grades it, refuses a damaged file and keeps the last good one; no file → no vote and says why | `tests/test_ensemble_engine.py::test_the_engine_votes_on_open_markets_from_a_valid_model_file`, `test_no_model_file_means_no_vote_and_says_so` | Unit |
+| The paper strategy buys the ensemble's side, keeps its own bars (confidence, edge, agreement, age, half-way) and every risk block stops it | `test_the_ensemble_strategy_buys_the_ensembles_side_not_the_models`, `test_the_ensemble_strategy_keeps_its_own_bars`, `test_every_risk_block_still_stops_the_ensemble_strategy` | Unit |
+| The ensemble's reads are graded next to the model's and never backdated | `test_the_ensembles_reads_are_graded_next_to_the_models` | Unit |
+| The card shows side, %, agreement and one bar per algo; says why when there is no vote | `frontend/tests/ensemble.test.tsx` | Unit |
+| A model fitted by other code, of another feature version, older than 4 days, or with absurd scales or coefficients is refused | `test_a_damaged_or_foreign_model_file_is_refused` (13 cases), `test_an_old_model_is_refused` | Unit |
+| A refused or removed model file stops the votes | `test_the_engine_votes_on_open_markets_from_a_valid_model_file` | Unit |
+| Too few algos with inputs, or a store still warming up: the vote is shown but not graded or traded; a NaN vote is no vote | `test_the_model_file_round_trips_and_applies`, `test_the_ensemble_strategy_keeps_its_own_bars`, `frontend/tests/ensemble.test.tsx` | Unit |
+| No streak rather than a shifted one; the Engine's index reading of a result is replaced by the venue's | `test_no_streak_rather_than_a_shifted_one_when_the_last_window_is_not_known`, `test_provisional_results_come_from_the_settlement_index` | Unit |
+| A second that changes while a vote computes is not cached stale; the first index tick of a second wins | `test_a_second_that_changes_while_a_vote_computes_is_not_cached_stale`, `test_the_first_index_tick_of_a_second_wins_as_in_the_database` | Unit |
+| Start-up seeding feeds rows in batches (the event loop never stalls) | `test_seeding_feeds_rows_in_small_batches` | Unit |
+| `exit_if_better` never sells an ensemble position on the model's view | `test_exit_if_better_never_sells_the_ensembles_position_on_the_models_view` | Unit |
+| Late checkpoint reads are not counted as on time | `test_the_ensembles_reads_are_graded_next_to_the_models` | Unit |
+
+## Cheaper entries after a call (D39)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Lowest later price of the called side, from the second after the call to 3 s before the close; DOWN priced from the bid | `tests/test_dips.py` (first four tests) | Unit |
+| Dips on losing calls are reported as such (right-given-dip), resting-limit EV with touch and strict fills | `test_dips_on_losing_calls_are_reported_as_what_they_are`, `test_a_cheaper_entry_on_calls_that_still_win_shows_up_as_profit` | Unit |
+| The SQL reads books and calls on a read-only session and finds the lowest price inside a second, ignoring crossed books | `tests/api/test_dips_db.py` | API (Postgres) |
+| The button's dips options are a fixed list | `infra/tests/edge_job_test.sh` | CI |
+
+## Ten algos, weights, flip watch (D41)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| The new indicators (higher timeframes, crowd drift) and the futures inputs are computed live exactly as in research | `test_live_features_equal_the_features_the_algos_were_fitted_on`, `test_the_futures_inputs_live_equal_research_once_the_engine_has_the_candles` | Unit |
+| Each algo's share of the pull adds to 1; the side holding most of the pull is the vote's side | `test_the_model_file_round_trips_and_applies` | Unit |
+| The paper strategy needs 65% of the pull and 6 algos | `test_the_ensemble_strategy_keeps_its_own_bars` | Unit |
+| Flip chance, trend, time to the line, DOWN calls, behind now, too little history | `tests/test_flipwatch.py` | Unit |
+| The card carries the flip watch | `test_the_card_carries_the_flip_watch` | Unit |
+| The research prints the flip estimate beside what happened | `test_the_flip_check_sets_the_estimate_beside_what_happened` | Unit |
+| The card shows the weight split and biggest pulls, and the flip badges | `frontend/tests/weights.test.tsx`, `frontend/tests/ensemble.test.tsx` | Unit |
+
+## Today's tally (D42)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| First CALLED (or first LOCKED) side graded; any flip is wrong; LEAN-only and void windows not counted; per window | `tests/test_daily_tally.py` | Unit |
+| Resets at midnight in the viewer's time zone; unknown zones fall back to Indianapolis | `tests/api/test_api.py::test_todays_tally_resets_at_midnight_in_the_viewers_time_zone` | API (Postgres) |
+| The feed's result carries the flip | `tests/test_call_ledger.py` (grading test) | Unit |
+| X/Y, %, colours, one mark per call, still-open count; feed marks | `frontend/tests/tally.test.tsx` | Unit |
+
+## Mobile, charts, board graphs (D47)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| A live card keeps the same height in every state (no jitter) | Chromium at 390 px, 8 states, all 578 px (manual check, D47) | Manual |
+| Wide tables stack on phones: headers copied onto cells, following column spans | `frontend/tests/stackTables.test.ts`; Chromium at 390 px: 0 px sideways scroll | Unit + manual |
+| Board graphs: known types only, at most 4, add / retype / remove; a line with its last value | `frontend/tests/tilegraphs.test.tsx`; `tests/api/test_api.py::test_board_layout_is_per_account_and_validated` | Unit + API |
+| The merged branch's settings all have help; its migration sits after 0007 (one head) | `tests/test_settings_help.py`; alembic heads = 0008 | Unit |
+
+## Owner's site settings (D48)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Members can't open it; key status never contains any part of a key; trading keys not listed; mode mismatch and missing webhook flagged | `tests/api/test_site.py::test_members_cannot_see_or_change_site_settings`, `test_key_status_never_shows_a_value_and_flags_mismatched_modes` | API |
+| A price change makes a new Stripe price on the same product and archives the old; other edits leave Stripe alone; 2FA required; free stays free; bad values refused | `test_a_price_change_makes_a_new_stripe_price_and_archives_the_old` | API |
+| Without Stripe a changed paid plan can't be bought at the old price | `test_without_stripe_a_changed_price_cannot_be_bought_at_the_old_price` | API |
+| Apply re-deploys the running commit, not main's head; without a token it says what to do | `test_apply_redeploys_the_running_commit` | API |
+| The page shows status and links, has nowhere to paste a key, edits plans and switches | `frontend/tests/owner.test.tsx` | Unit |
+
+## Names (D49)
+
+| Behaviour | Proof | Kind |
+|---|---|---|
+| Default names are PolyCracker / CrackerBot / Captain Polly; the names (old one too) and staff words are reserved | `tests/api/test_names.py::test_the_site_bot_and_owner_names_are_reserved` | Unit |
+| The owner account shows as Captain Polly (once, logged); members can't take the names | `test_the_owner_shows_as_captain_polly_and_members_cannot_take_the_names` | API |
+

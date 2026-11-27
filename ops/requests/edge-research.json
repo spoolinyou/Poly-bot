@@ -1,5 +1,5 @@
 {
-  "reason": "second run: hourly clusters, model chosen walk-forward, extra hours of data (2026-11-13 02:40)",
+  "reason": "refit the ensemble with ten algos on the deployed code (D41, 2026-11-26)",
   "mode": "run",
   "days": 45,
   "rebuild": false

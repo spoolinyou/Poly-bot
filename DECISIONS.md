@@ -496,3 +496,298 @@ a quote at 5% of the window.
 - Alternatives offered: hold the last call until the new window has a read; show an "up next" card a
   minute early. Not chosen.
 - Not changed: the single-market page (its URL is one market; owner did not pick it).
+
+## D38 — Calls from several algorithms over many indicators (2026-11-25, owner's request)
+
+Owner: "signal calls should be made from algos and indicator data, multiple different indicators,
+open to custom indicators, and use multiple custom algos to determine up or down". Flagged once:
+on 15.3 days (10,908 markets) none of the 92 indicators added anything beyond the market price, so an
+ensemble built on them is not expected to beat the price yet. Built anyway, in a way that can be
+measured and can't lose money until it proves itself.
+
+- **Chosen:** seven algorithms, each a ridge-regularised logistic model over one group of indicators
+  (no market price among the inputs, so the vote can be compared with the price): trend (EMA,
+  MACD, ROC, DI, VWAP, OBV, efficiency ratio), oscillators (RSI, stochastic, CCI, Bollinger, Keltner,
+  Donchian, MFI), position in the window, order flow (Polymarket book and trades, spot taker flow),
+  momentum and lead-lag (spot vs the settlement index, BTC leading, short returns, jumps), the custom
+  scores (price lag, pressure, cross-venue agreement, exhaustion, sibling gap, boundary flow) and
+  streaks. A stacker weights them per window length from forward-chained out-of-sample predictions
+  (equal weights when there is too little data). Adding an indicator = add a feature to
+  `features.py` and name it in an algo in `ensemble.py`; the parity test then proves it is computed
+  live exactly as in research.
+- **Fitted by the edge research job** on all trusted history and written to
+  `/data/edge/ensemble-model.json`; the report's new "algos" section judges every algo and the
+  ensemble on the untouched newest 30% (share right with 95% CI, log-loss gain vs the price, EV
+  after fee and slippage, and rules "≥ 60…80% sure by half-way").
+- **Live:** the Engine keeps the last ~4 hours of recorder rows in memory (`livedata.py`), votes
+  every 5 s on every open window, shows the vote on each live card (side, %, how many algos agree,
+  one bar per algo, edge after fees) and grades it on the Calls page beside the model (`e_cp10…`,
+  `e_lean`, `e_called`). A model file that fails validation is refused and the last good one kept;
+  no file means no vote and the card says why.
+- **Trading:** a research-stage paper strategy `algo_ensemble` buys the ensemble's side when it is
+  ≥ 75% sure, ≥ 2¢ edge after fees, ≥ 5 algos agree, the vote is < 15 s old and less than half the
+  window has gone. Every risk block, halt, pause and flip check still applies first. It does **not**
+  replace the model's call or the live strategy; that needs backtest → paper → live gates (≥ 300
+  holdout trades, FDR, deflated Sharpe).
+- **Cost:** one vote round for 12 markets takes ~60 ms (spot composite cached per second; it was
+  225 ms uncached). Reported on the heartbeat as `ensemble_ms`.
+- Alternatives offered: replace the model's call with the ensemble now (refused: the gate rule);
+  a single boosted-tree model over all indicators (already in the research as M2; not readable as
+  "which algos agree").
+- **Addendum (independent review, 2026-11-25).** Fixed before deploy:
+  - A model file applies only if it was fitted by byte-identical feature/vote code (`code` hash of
+    features, series, dataset, livedata, ensemble, config) and the same feature version, and only
+    while it is under 4 days old; a removed, refused or aged-out file stops the votes (no stale model
+    keeps voting). Each vote carries the model id. Sizes and coefficients outside sane bounds are
+    refused, and a non-finite vote is refused at apply time and by the strategy.
+  - An algo votes only with at least half of its inputs; a vote counts (graded, tradeable) only with
+    at least 5 such algos and 90% of the last 3 h of spot data held. Otherwise the card says why.
+  - Streak inputs: the Engine reads the last window's result from the settlement index 2 s after the
+    close (as research counts it); the venue's settlement replaces it. If the last window is still
+    unknown the streak algo has no view rather than a view shifted by one window.
+  - Start-up seeding runs off the event loop and feeds rows in batches of 2,000.
+  - The composite cache can no longer keep a value for a second that changed while a vote computed
+    (lock + per-second version). The first index tick of a second wins, as in the database.
+  - The strategy is priced on the spoof-aged book at entry with the fee and 1¢ slippage; after the
+    entry jitter the whole decision is re-run; `exit_if_better` never sells an ensemble position on
+    the model's view (held to settlement, as researched); checkpoint reads may be at most 10 s late.
+  - The research job keeps its report if fitting the ensemble fails; the algos are fitted once, not 7×.
+  - Listed, not changed: positions record `state_at_entry = CALLED` for ensemble entries; a row the
+    database failed to write exists only live; research loads 15 min of extra spot history before
+    each day (early-day composites differ slightly); spot feeds are not in the halting feed set (the
+    coverage rule above stops the votes instead).
+- **Correction:** an earlier draft of this entry said each algo is offset by the market price. It is
+  not: the algos see indicators only, and the report compares them with the price.
+
+## D39 — Do called sides get cheaper before the close? (2026-11-25, owner's request)
+
+Owner: take calls that are right ≥ 75% of the time (e.g. "UP at 50% of the window") and measure how
+often the called side's price later moves against the call — a cheaper entry — while it still
+settles as called, how cheap it gets, and how often it reaches levels like 50¢.
+
+- **Chosen:** a read-only research mode `dips` (button `Edge research (read-only)`, mode `dips`). For
+  every trusted settled market and every call it read (the model's checkpoint reads, first LEAN /
+  CALLED, LOCKED, the algorithm ensemble's reads, and "follow the price" at 25/50/75/90% as the
+  baseline) it follows the called side's buy price (UP = lowest ask, DOWN = 1 − highest bid in each
+  second; crossed books ignored) from the second after the call to 3 s before the close.
+- Reported per window × call type × confidence ≥ 75/80/90%: right % (95% CI, clock-hour clusters),
+  average entry, EV buying at the call; how often the price later fell ≥ 5/10/20/30¢ — for all calls,
+  for right calls, for wrong calls — and **how often the call was right given that it fell**; how
+  often it reached 50/60/70¢; the median lowest price and when; and a resting buy 5/10/20¢ under the
+  entry: fill rate (touch and 1¢-through), right when filled, EV per fill (maker fee 0, UNVERIFIED;
+  taker-fee figure beside it), EV per call, older vs newer half.
+- Why the conditional number leads: a resting order fills more often on calls going wrong, so
+  "winners dip X% of the time" overstates what a limit order earns.
+- Limits: no queue position (fills optimistic); groups were not chosen in advance, so anything that
+  looks good goes to a fresh slice and paper before it can become a strategy.
+
+## D40 — Show the live price beside the 60-second average (2026-11-26, owner's report)
+
+The card's distance used the venue's 1 s value, which is the 60 s average that settles, and called it
+"Index now"; in a move it trails the live price by ~30 s (owner saw $13 on the card vs > $26 live).
+Chosen: show both, each with its distance from the price to beat — "Price now (live)", the Engine's
+estimate of the live index from the constituent exchanges, and "60 s avg (settles)" with the model's
+σ. Alternative: show only the live price (rejected: the average is what decides the outcome, and the
+gap between the two is useful). The live value is an estimate (tracking error reported on Health).
+
+## D41 — Ten algos, readable vote weights, and a flip watch (2026-11-26, owner's request)
+
+Owner: add more algos; show when a call is about to flip; make the vote weights visible ("3 votes could
+mean 15% and an opposing one 30% while the card still says 4/7 agree").
+
+- **Three more algos (10):** *Higher timeframes* (spot return over 5 min, 15 min, 1 h, 2 h — new),
+  *Crowd drift* (Polymarket mid since the open, its place in the window's range, gap to its 2-minute
+  average — new; the live store keeps best bid/ask since the open for these), *Futures* (Kraken
+  perpetual premium vs its last hour and its lead over spot — researched before but never live; the
+  Engine now fetches the candles every 30 s with the research's own function). Parity tests cover
+  all of them. FEATURE_VERSION 5, model version 3: the next research run refits; until then the
+  algos say the model file was refused.
+- **Weights:** each algo's pull = its combiner weight × its own log-odds; the card shows the share of
+  the total pull on each side ("▲ UP 15% of the weight · 3 algos | 2 algos · ▼ DOWN 85%") and the
+  biggest pulls; the market page lists every algo with its share. The head count stays in the data,
+  not on the card. The paper strategy (v2) now needs ≥ 65% of the pull and ≥ 6 algos on its side.
+- **Flip watch:** on every card, chance the call's side is behind the price to beat at some point
+  before the close ≈ 2 × (1 − confidence) (reflection principle for a driftless walk), the trend over
+  30 s, and seconds to the line at the current pace. Badges: FLIP RISK (≥ 35%, or the line within
+  60 s), WATCH (≥ 20% or heading to the line), BEHIND NOW. The edge research `dips` mode prints a
+  "flip check" of the estimate against how often the side's price really fell to 50¢ or less.
+  Spot check from the 2026-11-25 dips run (5-minute, ≥ 75% sure): model at 25% right 78% → estimate
+  ~44%, really reached 50¢ 40%; at 50%, 86% → ~28% vs 25%; at 75%, 93% → ~14% vs 11%.
+- Alternatives: a fitted flip model from the signal history (later, once the flip check shows the
+  estimate is off); adding hour-of-day as an algo (UNPROVEN until weeks of data).
+
+## D42 — Today's tally of signal calls (2026-11-26, owner's request)
+
+Owner: a daily tally of how many signal calls were right, resetting at 12 am, shown as X/Y and %;
+graded from the first called signal; a call that flips is not a win even if it changed to the winner.
+
+- **Chosen:** `GET /api/calls/today` counts settled windows whose window ended since 12:00 am in the
+  viewer's own time zone (the browser sends it; default America/Indiana/Indianapolis). A window
+  counts when it had a CALLED signal (a LOCKED call counts if it came first); it is right only if that
+  first side won and the call never flipped (any FLIPPED state, a reversal, or a final side different
+  from the first). LEAN-only and void windows are not counted. Live records only.
+- Shown at the top of the Live page and the Calls page: X/Y, the % in a pill (green ≥ 75%, amber ≥ 60%,
+  red below; neutral under 10 calls), the 95% range, per-window chips, a right/wrong/flipped bar, one
+  mark per call (✓ / ✕ / ↺, oldest first, details on hover) and how many calls are still open. The
+  Signal changes feed marks each result the same way (✓ right, ✕ wrong, ↺ flipped) with a coloured edge.
+- **Differs from D36** on purpose: D36 (the Calls page statistics) grades a flip that flips back on its
+  side; this tally counts any flip as wrong, as asked. The two numbers can differ on such windows.
+
+<!-- D43–D46 were written as D24–D27 on branch claude/wizardly-lamport-fls0fj (another session,
+     started from an older copy) and renumbered when it was merged on 2026-11-26. -->
+
+## D43 — Click feedback is global CSS + one listener
+- Every `button`, link, tab, switch, `summary` and `select` gets a pointer cursor, hover
+  lift, press-down and a keyboard focus ring from `index.css`; `lib/clickFx.ts` adds a short
+  pulse ring after a click or Enter/Space. Respects `prefers-reduced-motion`.
+- Alternative: a `<Clickable>` wrapper on each element — rejected, easy to miss new buttons.
+
+## D44 — Live gauges and My board
+- Confidence dial runs 50% → 100% with the CALLED and LOCKED marks; the call-to-lock track
+  is piecewise (0–15% to LEAN, 15–45% to CALLED, 45–100% to LOCKED) and the last leg moves
+  by the weaker of confidence and σ distance, because LOCKED needs both. The Engine now
+  publishes its thresholds with the grid so gauges never drift from the bot's settings.
+- "First call" tick is what this browser saw first (no server history of the first call
+  yet). Alternative: store first-call per market in the Engine — later, if wanted.
+- My board layout is saved to the account (`user_prefs` table, `GET/PUT /api/me/prefs/board`,
+  strict schema, whitelisted keys only) so it follows the user to every signed-in device. A
+  per-account local copy paints instantly and covers outages; the account copy wins, saves are
+  debounced (600 ms) and the board re-pulls on window focus. The first sync uploads any layout
+  the browser already had.
+- Detail level follows tile size: ≤3 across and ≤2 down → full, ≤4/≤3 → compact, else mini.
+
+## D45 — Threshold sweep is research only
+- `ticklock.research.sweep` grid-searches `called`, `min_edge`, `max_spread` and the late
+  window fraction on walk-forward development data, picks per strategy the config with the
+  best *lower* 95% bound on pooled return per $ staked (≥30 trades, fees + slippage in),
+  prefers earlier entries on ties, then scores that config once on the untouched holdout.
+- It never changes live or paper config by itself. A winner goes through the normal
+  backtest → paper → live gates (CLAUDE.md).
+- Data is the venue's 1-minute backfill (no depth): lower fidelity than our own recording.
+
+## D46 — Patient entries (resting limit buy after a call)
+- After a strategy decides to enter, `entry.mode = patient` rests a limit buy at
+  min(ask at the call − discount, price cap, the sizing gate's limit) instead of buying at
+  the ask. If the ask is already at or below that price, it buys at once (IOC), no higher.
+- Cancelled when the call drops below CALLED or flips, a risk or halt condition appears, the
+  index moves > 2σ in 5 s (hard rule FAST_MOVE_CANCEL_SIGMA, now enforced), the wait limit
+  passes (hard cap 15 min), or the window is within `min_seconds_left` (hard floor 10 s).
+- Live orders are GOOD_TILL_DATE (they expire on the venue even if the Engine dies) and
+  post-only (they can never take liquidity). Any order left open from a previous run is
+  canceled at startup; the kill switch and dead-man switch cancel all as before.
+- Paper fills need the ask to trade *through* the limit by ≥ 1¢ (queue-position haircut) and
+  fill at the limit, never better. Maker fills pay no fee (verified on docs.polymarket.us/fees,
+  2026-11-26); the 70% API taker rebate running to 2026-12-31 is ignored (conservative).
+- Ships as `take` (unchanged). The backtest reports missed calls and their win rate, because
+  waiting for a dip selects for calls that are going wrong (adverse selection).
+- Alternatives: chase the price (re-price the order upward) — rejected, it turns into paying
+  the ask late; ladder several limits — later, if the single-limit study shows promise.
+
+## D47 — Mobile layout, chart toggles, board graphs, merge of the other session (2026-11-26, owner's requests)
+
+- **Merge:** another session's branch (`claude/wizardly-lamport-fls0fj`), started from a copy older
+  than D28, deployed its frontend on 2026-11-26 22:01 and 22:17 UTC and so removed the algos, flip
+  watch, live price and tally from the site; its backend deploy failed on a migration-number clash
+  and rolled back. Merged here (D43–D46 above); this branch's deploy restores everything. Its taker
+  fee claim was checked on docs.polymarket.us/fees (effective 2026-11-25 21:45 ET): API taker trades
+  pay a flat Θ = 0.0695 (the app tiers are 0.11/0.10/0.09/0.0695), with a 70% API taker rebate
+  2026-11-21 → 2026-12-31; standard maker fills pay no fee (Tier 1 rebate 0). The Engine keeps using
+  each market's own `feeCoefficient`, the fallback stays 0.095 and research keeps pricing at 0.095:
+  costs are slightly overstated, never understated. The 0.0695 figure is printed beside it already.
+- **Mobile jitter:** every part of a live card that can appear, disappear or change length (TRADE
+  PAUSED badge, call status text, flip line, gauges, algos panel, reason, last window, tags) has a
+  fixed-height slot; long text ends in "…" with the full text on hover. Measured in Chromium at
+  390 px: eight states from WATCHING to paused-with-a-long-reason all render 578 px tall. The tally
+  panel's side notes have fixed slots too.
+- **Review charts:** each chart has a chip per data type (lines, the price to beat, calls, leans,
+  marker labels, 50% lines) to show or hide it; the chips are the legend, the choice is remembered on
+  the device, and markers and reference lines move to the next visible line when theirs is hidden.
+- **Records and performance on phones:** wide tables (`rt`) stack below 640 px — one block per row,
+  each cell as "column: value" — so nothing scrolls sideways; page side padding is smaller on phones.
+- **Board graphs:** each tile carries 0–4 graphs the member picks (price vs price to beat, model vs
+  market P(Up), cost of each side, algos' P(Up)), saved with the layout to the account (server-side
+  schema: known types only, at most 4). Each graph covers the window from its open: the recorded
+  history is fetched once per window and the live feed extends it. Board tiles now show the live price
+  and the 60 s average (D40).
+
+## D48 — Owner's site settings page (2026-11-27, owner's request)
+
+Owner: a switch on the front end to edit everything the site needs updating — Stripe keys, AI API
+keys, subscription pricing and so on.
+
+- **Chosen (owner picked "Status + Apply"):** an owner-only page, **Owner** in the menu (admin, 2FA;
+  every change asks for a fresh code and is logged):
+  - **Keys** — Stripe secret, publishable and webhook keys, the AI (Anthropic) key and the GitHub
+    button token: set or missing, Stripe test/live mode from the key's own prefix, warnings (modes
+    don't match; webhook secret missing), links to where each key comes from and to its GitHub secret.
+    **Apply** re-deploys the commit that is running (not `main`), which copies the GitHub secrets to
+    the server and restarts; the code doesn't change. Keys never pass through the site, so the hard
+    rule ("secrets never in the frontend") stands. Trading (Polymarket) keys are not listed at all.
+  - **Plans and prices** — name, price, monthly/yearly, trial days, features, signal delay, shown or
+    hidden, order; new plans. A changed price creates a new Stripe price on the same product and
+    archives the old one (members already subscribed keep their price — Stripe's rule). Without
+    Stripe a changed paid plan has no price id, so it can't be bought at an outdated price. The free
+    plan stays free.
+  - **Site switches** — paid plans on/off, AI monthly cap and models, saved as a settings version.
+- Alternatives offered: a write-only key box on the page writing to AWS SSM (rejected by the owner:
+  it changes the hard rule and lets a stolen admin session swap the Stripe or AI key); no keys on the
+  page at all.
+- Known: the dashboard's existing Setup & Ops deploy buttons run `main`, which is older than this
+  branch; a migration check makes such a deploy roll back by itself, but merging this branch into
+  `main` (a PR, owner's call) removes the trap.
+
+## D49 — New names: PolyCracker, CrackerBot, Captain Polly (2026-11-27, owner's request)
+
+- **Renamed (everything people see):** the site is **PolyCracker**, the bot **CrackerBot**, the owner
+  **Captain Polly**. Pages, page titles, the home-screen app name, the edge Worker's messages, emails,
+  the 2FA app label and passkey name, chat (the bot's posts are signed CrackerBot; default channel
+  descriptions are refreshed if they still say TickLock), the Stripe product name for new prices, the
+  legal pages ("run by its owner, Captain Polly"), the AI prompts, GitHub Actions step text, README
+  and CLAUDE.md. Settings `APP_NAME`, `ENGINE_NAME`, `OWNER_NAME` hold the names (defaults set to the
+  new ones). At start-up the owner account's display name follows `OWNER_NAME` (logged).
+- **Reserved:** members can't sign up as, or rename themselves to, anything containing the site, bot
+  or owner name (old name included), or the staff words. Sign-up didn't check this before; now it does.
+- **Kept (internal; renaming would break the running server, its data or its keys):** the Python
+  package `ticklock`, `TICKLOCK_*` variables and the `X-TickLock-Origin` header, database and role
+  names, server paths (`/opt/ticklock`), SSM parameters (`/ticklock/...`), Redis keys, Docker names,
+  AWS tags (backups find snapshots by them) and the Worker name, so the address stays
+  `ticklock.<subdomain>.workers.dev`. A new address is better done with a custom domain (button
+  4 · Connect domain, `CUSTOM_DOMAIN`), e.g. a polycracker domain the owner registers.
+- The health check accepts either name on the app page, so a check during the switch doesn't fail.
+- Note: "PolyCracker" contains "Poly"; the terms already say the site isn't affiliated with Polymarket.
+
+## D50 — Logos and colours from the owner's artwork (2026-11-27)
+
+- **Logos** (owner's PolyCracker, CrackerBot and Captain Polly artwork) are served as 256/512 px WebP
+  from `frontend/public/brand/`. Where: the header shows the parrot mark and the wordmark in the logo's
+  colours (Poly lime, Cracker cyan — the owner's second PolyCracker logo, the cyber parrot, replaced
+  the first the same day; the candlestick line from the first logo is blended in under its wordmark); the sign-in pages show the full PolyCracker logo; the
+  Bot page the CrackerBot logo; the Owner page the Captain Polly logo; chat shows the CrackerBot and
+  Captain Polly logos beside their posts. App icons (favicon, home screen, maskable) are the cyber
+  parrot's head with its cracker, cropped from the PolyCracker logo. The home-screen app's cache name changed, so
+  phones pick up the new icons on their next update.
+- **Colours** sampled from the logos: background near-black with a violet tint (#06050d), lime
+  #8fe34c (UP), violet #984ef4 (main accent: buttons, links, charts), cracker gold #f9cb59 (LOCKED),
+  CrackerBot cyan #13eef6, Captain Polly gold #f4dc9a. The logos have no red, but DOWN needs one: coral
+  #ff4d6d (clearly apart from violet). Warnings became orange #ff9f43 so they don't read as gold
+  LOCKED. Light mode uses darker versions of the same hues so text on white stays readable. A faint
+  violet and lime glow sits behind the dark page.
+- Checked in Chromium (dark and light): header, buttons, logos, a CALLED and a LOCKED card.
+
+## D51 — API watch: slow requests and event-loop stalls (2026-11-27)
+
+The E2E runs after the logo deploy saw `/api/auth/me` not answer for up to a minute while static files
+loaded in ~50 ms. The API now records any request over 3 s (method, path, duration; once per path per 10
+min) and any event-loop stall over 1 s with the requests in flight (once a minute) as SYSTEM WARN
+events; 5 · Health check prints them. Instrumentation first, then the fix (docs/failures.md).
+- Finding (same day): `/api/performance/signals` took 36.6 s and stalled the loop. It is now counted in
+  the database, cached for 5 minutes and computed once at a time (docs/failures.md, 2026-11-27).
+
+## D52 — Back to the compact algos panel, with the weight as a strip (2026-11-27, owner's request)
+
+Owner: the original algos panel was cleaner; the D41 version (weight text line, "Biggest pulls" line) was
+crowded; only the weight of each vote needed to be more visible. Now: the original header line (side and
+%, plus "NN% of the weight" for that side instead of the head count, and the edge) and one slim bar with
+a segment per algo — width = its share of the combined vote, colour = the side it pulls to, UP segments
+first — with the algo's name and share on hover/tap. Models without weights fall back to the original
+equal columns. The full per-algo table stays on the market page.

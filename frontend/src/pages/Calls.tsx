@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Card, Empty, ErrorBox, Honest, Spinner } from "../components/ui";
 import { ago, pct } from "../lib/format";
 import { useApi } from "../lib/hooks";
+import { TodayTally, useTodayTally } from "../components/TodayTally";
 import { resultLabel } from "../lib/states";
 
 export type Tally = {
@@ -84,9 +85,11 @@ export default function CallsPage() {
   const [focus, setFocus] = useState("called");
   const types = sum.data?.types ?? [];
   const sel = types.find((t) => t.type === focus) ?? types[0];
+  const tally = useTodayTally();
 
   return (
     <div className="space-y-4">
+      <TodayTally t={tally} />
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-lg font-semibold">Calls — how often the bot is right</h1>
         <select aria-label="Period" className="input w-auto" value={days} onChange={(e) => setDays(e.target.value)}>
@@ -122,7 +125,7 @@ export default function CallsPage() {
         <>
           <Card title="Each type of call: how often it was right, and did it pay?">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px]">
+              <table className="rt w-full min-w-[820px]">
                 <thead><TallyHead first="Call" /></thead>
                 <tbody>
                   {types.map((t) => (
@@ -141,7 +144,7 @@ export default function CallsPage() {
             <div className="grid gap-4">
               <Card title={<>{sel.label}: by confidence</>}>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[640px]"><thead><TallyHead first="Confidence" /></thead>
+                  <table className="rt w-full min-w-[640px]"><thead><TallyHead first="Confidence" /></thead>
                     <tbody>{sel.bands.map((b) => <tr key={b.band} className="border-t border-line"><td className="td num">{b.band}</td><TallyCells t={b} /></tr>)}</tbody>
                   </table>
                 </div>
@@ -149,7 +152,7 @@ export default function CallsPage() {
               </Card>
               <Card title={<>{sel.label}: by window</>}>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[640px]"><thead><TallyHead first="Window" /></thead>
+                  <table className="rt w-full min-w-[640px]"><thead><TallyHead first="Window" /></thead>
                     <tbody>{sel.horizons.map((h) => <tr key={h.horizon} className="border-t border-line"><td className="td">{h.horizon}</td><TallyCells t={h} /></tr>)}</tbody>
                   </table>
                 </div>
@@ -162,7 +165,7 @@ export default function CallsPage() {
       <Card title="Recent calls">
         {!rec.data ? <Spinner /> : rec.data.calls.length === 0 ? <Empty>None yet.</Empty> : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-xs">
+            <table className="rt w-full min-w-[860px] text-xs">
               <thead><tr><th className="th">Settled</th><th className="th">Market</th><th className="th">Early read (25%)</th><th className="th">First call</th><th className="th">LOCKED</th><th className="th">Final call</th><th className="th">Result</th></tr></thead>
               <tbody>
                 {rec.data.calls.map((c) => (

@@ -105,3 +105,54 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Engine pre-lists the next windows, checks them at the open, never trades before the venue says open
 - [x] Grid: one card per coin and window length with the last window's result; signal feed keeps 40 entries
 - [ ] Deployed and verified on the live server (cards roll over at a boundary; 5% checkpoint coverage rises)
+
+## 17. Calls from several algorithms (D38)
+- [x] Seven algos over indicator groups + stacker, fitted and judged by the edge research job (report section "algos")
+- [x] Engine votes live every 5 s from its own in-memory copy of the recorder rows; parity test with research
+- [x] Live cards show the vote; Calls page grades it; paper strategy `algo_ensemble` (research stage)
+- [x] Deployed and verified (commit 68d0b27; heartbeat `ensemble: ok`, 80 ms; model from run 45701236487)
+- [ ] Re-read the "algos" section after each run; the ensemble moves toward live only through the gates
+
+## 18. Cheaper entries after a call (D39)
+- [x] Research mode `dips`: lowest later price of the called side, right-given-dip, resting-limit EV; tests incl. Postgres
+- [x] Run on the server and write the findings into `docs/edge-research-results.md` (run 45685994482)
+- [ ] 1-hour resting-buy pattern (UNPROVEN, < 300 fills): re-run in 2–3 weeks; paper strategy only if it holds
+
+## 19. Ten algos, weights, flip watch (D41)
+- [x] Higher timeframes, crowd drift, futures algos; pull shares; flip watch; flip check in research
+- [x] Deployed, model refitted (run 45901622693: 10 algos, none beats the price), heartbeat ensemble ok; [ ] flip check run
+
+## 20. Today's tally (D42)
+- [x] API, Live and Calls pages, feed marks, tests
+- [x] Deployed (ff8e9ab, HEALTH_OK)
+
+## Research follow-ups (sweep 2026-11-13, docs/research/)
+- [ ] Re-run `ticklock.research.sweep` weekly; target ≥300 holdout trades per strategy.
+- [ ] Run the sweep on recorded tick + book data once ≥2 weeks exist (higher fidelity than backfill).
+- [ ] Watch locked_only paper results against its ~97% break-even win rate.
+
+## 21. Mobile, charts, board graphs, merge (D47)
+- [x] Merged the other session's branch; fixed card heights; chart chips; stacked tables; board graphs
+- [x] Deployed (ff8e9ab: HEALTH_OK, Engine ensemble ok, migration 0008 applied); [ ] owner checks the site on a phone
+- [ ] Ask the owner to stop deploying from `claude/wizardly-lamport-fls0fj` (it would replace the site again)
+
+## 22. Owner's site settings (D48)
+- [x] Keys status + Apply, plans and prices with Stripe sync, site switches; tests
+- [x] Deployed (c6b3230, HEALTH_OK); [ ] owner opens Owner and checks keys/plans
+- [ ] Engine loop lag max after each restart keeps rising: 199, 269, 386, 559, 717 ms (limit 500): find the spike (start-up seeding? first vote round?)
+- [ ] Owner: merge this branch into main by PR when ready (removes the stale-main deploy trap)
+
+## 23. New names (D49)
+- [x] PolyCracker / CrackerBot / Captain Polly everywhere people see them; reserved names; tests
+- [x] Deployed (4a5beca): HEALTH_OK; E2E 20/20 on desktop and phone (home-screen name PolyCracker, Bot page heading CrackerBot, Performance page loads)
+- [ ] Optional: a polycracker custom domain (owner registers it; button 4 · Connect domain)
+
+## 24. Logos and colours (D50)
+- [x] Logos in header, sign-in, Bot, Owner, chat; app icons; palette from the logos (dark + light)
+- [x] Deployed (frontend); health check OK; E2E passed (desktop + phone)
+
+## 25. API stalls (D51) and the algos panel (D52)
+- [x] API watch; Performance signal accuracy in SQL + cache + background warm; Calls counting off the loop
+- [x] Deployed (0a68cea): E2E 20/20; no slow request or stall recorded after the deploy
+- [x] Compact algos panel with a weight strip; logo with candles (deployed, E2E passed)
+- [ ] Engine loop-lag max after restarts (199 → 717 ms): still to find

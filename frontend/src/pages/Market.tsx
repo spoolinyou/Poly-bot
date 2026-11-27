@@ -9,6 +9,7 @@ import { cents, clock, countdown, num, pct, time, usd } from "../lib/format";
 import { useApi, useLive, useNow } from "../lib/hooks";
 import { STATE_STYLE } from "../lib/states";
 import { HORIZON_LABEL, type Grid, type MarketLive } from "../lib/types";
+import { AlgoTable, FlipWatchLine } from "./Grid";
 
 type Meta = {
   market: {
@@ -129,14 +130,17 @@ export default function MarketPage() {
         {row?.blocked && <span title="The call still stands and is graded; only trading is paused." className="rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[11px] font-semibold text-warn">TRADE PAUSED · {row.blocked}</span>}
         <span className="num ml-auto text-sm text-muted">{settled ? `settled ${m.outcome}` : left > 0 ? `${countdown(left)} left` : "settling…"}</span>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <div className="card"><div className="text-[11px] uppercase text-muted">Price to beat</div><div className="num text-lg font-semibold">{ptb ? num(ptb) : "waiting"}</div></div>
-        <div className="card"><div className="text-[11px] uppercase text-muted">{settled ? "Settled at" : "Index now"}</div><div className="num text-lg font-semibold">{num(settled ? m.settlement_price : row?.index_value)}</div></div>
+        {!settled && <div className="card" title="The live index price, estimated from the constituent exchanges"><div className="text-[11px] uppercase text-muted">Price now (live)</div><div className="num text-lg font-semibold">{num(row?.live_value)}</div>{row?.live_value != null && ptb != null && <div className="num text-xs text-muted">{Number(row.live_value) - Number(ptb) >= 0 ? "+" : "−"}{num(Math.abs(Number(row.live_value) - Number(ptb)))} vs price to beat</div>}</div>}
+        <div className="card" title="What settles the market: the average of the last 60 one-second index prints; it trails the live price by about 30 s in a move"><div className="text-[11px] uppercase text-muted">{settled ? "Settled at" : "60 s average (settles)"}</div><div className="num text-lg font-semibold">{num(settled ? m.settlement_price : row?.index_value)}</div>{!settled && row?.index_value != null && ptb != null && <div className="num text-xs text-muted">{Number(row.index_value) - Number(ptb) >= 0 ? "+" : "−"}{num(Math.abs(Number(row.index_value) - Number(ptb)))} vs price to beat</div>}</div>
         <div className="card"><div className="text-[11px] uppercase text-muted">Model P(Up)</div><div className="num text-lg font-semibold">{pct(row?.p_up ?? book?.fair_up)}</div>{book?.sd_close != null && <div className="num text-xs text-muted">close ≈ {num(book.mean_close)} ± {num(book.sd_close)}</div>}</div>
         <div className="card"><div className="text-[11px] uppercase text-muted">Market bid / ask (Up)</div><div className="num text-lg font-semibold">{row?.bid ?? "—"} / {row?.ask ?? "—"}</div></div>
         <div className="card"><div className="text-[11px] uppercase text-muted">Edge after fees</div><div className={clsx("num text-lg font-semibold", (row?.edge ?? 0) > 0 && "text-up")}>{cents(row?.edge)}</div></div>
       </div>
       {row?.reason && <p className="text-sm text-muted">{row.reason}</p>}
+      {row && !settled && <FlipWatchLine f={row.flip} />}
+      {row?.ensemble && row.ensemble.usable !== false && !settled && <AlgoTable v={row.ensemble} />}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="The whole window: price vs price to beat, with every call" className="lg:col-span-2">
           {series.error ? <ErrorBox error={series.error} /> : <LineChart label="Index price chart" lines={priceLines} refs={refs} marks={marks} range={span} height={320} />}
@@ -196,7 +200,7 @@ export default function MarketPage() {
       {can("admin") && meta.data?.trades && (
         <Card title="Bot positions in this market">
           {meta.data.trades.length === 0 ? <p className="text-xs text-muted">None.</p> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[640px]">
+            <div className="overflow-x-auto"><table className="rt w-full min-w-[640px]">
               <thead><tr>{["Opened", "Mode", "Strategy", "Side", "Contracts", "Avg cost", "Fees", "Result", "P&L"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
               <tbody>{meta.data.trades.map((t) => (
                 <tr key={t.id} className="border-t border-line">

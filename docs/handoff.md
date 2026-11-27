@@ -1,5 +1,18 @@
 # Handoff — 2026-11-12 (session 2, continued)
 
+SESSION 3 CLOSE (2026-11-25)
+- D36 (reversed calls are losses, migration 0007), D37 (live view rolls into the next window) and
+  the edge research review fixes are merged (PR #18) and deployed by the owner from main 6cc7c7b on
+  2026-11-15 (runs 43700592739, 43700675894). Health checks HEALTH_OK daily since.
+- Verified: D37 works — five-minute markets quoted at 5% of the window rose from 18% to 52% over the
+  whole period (edge research run 45471479199). NOT verified: that migration 0007 regraded old rows
+  (press Research snapshot, "flips" table: final wrong when flipped should now be the large number).
+- Watch: index-feed stale halts are 150–600/day since 2026-11-19 (were a handful). On 2026-11-20 the
+  server's direct probe saw the venue publish the index 350–860 ms late, so most are venue-side; the
+  halts are the safety rule working. They also cut research coverage (10,908 of 24,920 markets
+  trusted). Engine CPU 30–48% (was ~20% before D37's extra pre-listed markets); not growing.
+- Research (15.3 days): no edge, no rule passed (docs/edge-research-results.md).
+
 SESSION 3 START (2026-11-12, ~21:00 UTC):
 - Work continues on `claude/ticklock-project-setup-58oowt`, fast-forwarded from
   `claude/new-session-j7j0a7` (PR #15, still open — merging is the owner's). No code changed.

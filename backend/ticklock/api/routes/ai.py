@@ -46,14 +46,14 @@ ACTIONS: dict[str, tuple[str, str]] = {   # action -> (model tier, task)
                            "whether anything needs doing now. Cite the entries you rely on by id."),
     "explain": ("routine", "Explain this in plain English for a non-engineer owner: what it means, whether money or "
                            "data is at risk, and what (if anything) they should do. Keep it under 200 words."),
-    "troubleshoot": ("deep", "Give a step-by-step troubleshooting plan: the checks to run (TickLock buttons, dashboard "
+    "troubleshoot": ("deep", "Give a step-by-step troubleshooting plan: the checks to run (PolyCracker buttons, dashboard "
                              "pages, log filters), what each result would mean, and the most likely fix. Point to the "
                              "code location if the cause looks like a bug."),
     "recreate": ("deep", "Describe how to reproduce this deterministically: the inputs and state needed, the steps, "
                          "and a pytest test outline (file, fixtures, assertions) that would fail before a fix."),
 }
 
-SYSTEM = """You help the owner of TickLock, an automated research and paper/live trading system for \
+SYSTEM = """You help the owner of PolyCracker (bot: CrackerBot), an automated research and paper/live trading system for \
 Polymarket US crypto Up/Down markets (FastAPI API, an Engine process, a dead-man watchdog, research \
 jobs, TimescaleDB and Redis on one AWS server; Cloudflare dashboard).
 
@@ -163,7 +163,7 @@ async def fix_with_claude(body: AiIn, auth: Auth = Depends(admin), session: Asyn
     if tok:
         async with httpx.AsyncClient(timeout=15, headers={"Authorization": f"Bearer {tok}",
                                                           "Accept": "application/vnd.github+json",
-                                                          "User-Agent": "TickLock"}) as gh:
+                                                          "User-Agent": "PolyCracker"}) as gh:
             r = await gh.post(f"https://api.github.com/repos/{s.github_repo}/issues",
                               json={"title": title, "body": issue, "labels": ["fix-with-claude"]})
         if r.status_code == 201:

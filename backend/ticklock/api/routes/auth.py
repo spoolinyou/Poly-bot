@@ -151,6 +151,8 @@ async def signup(body: SignupIn, request: Request, response: Response,
     problem = sec.password_problem(body.password, email)
     if problem:
         raise HTTPException(400, problem)
+    if looks_like_staff(body.display_name):
+        raise HTTPException(400, "That name looks like staff — pick another so members aren't misled.")
     role = invite.role if invite and invite.role in ("member", "moderator") else "member"
     user = m.User(email=email, display_name=body.display_name.strip(), role=role,
                   password_hash=sec.hash_password(body.password))
@@ -447,7 +449,7 @@ async def reset_request(body: EmailIn, session: AsyncSession = Depends(db)) -> d
     """Same answer whether or not the account exists (no account discovery)."""
     from ticklock.api.mail import email_enabled, send_reset
     if not email_enabled():
-        return {"message": "Email isn't set up on this TickLock yet. Ask the owner or an admin for a one-time "
+        return {"message": "Email isn't set up on this PolyCracker yet. Ask the owner or an admin for a one-time "
                            "reset link (Admin → Users → Reset link)."}
     user = (await session.execute(select(m.User).where(m.User.email == _norm(body.email)))).scalar_one_or_none()
     if user and user.is_active and not user.banned:
@@ -461,7 +463,7 @@ async def verify_resend(auth: Auth = Depends(require_user), session: AsyncSessio
     if auth.user.email_verified:
         return {"message": "Your email is already verified."}
     if not email_enabled():
-        return {"message": "Email isn't set up on this TickLock yet, so verification emails can't be sent."}
+        return {"message": "Email isn't set up on this PolyCracker yet, so verification emails can't be sent."}
     await send_verification(session, auth.user)
     return {"message": f"Verification email sent to {auth.user.email}."}
 
@@ -484,14 +486,22 @@ async def delete_passkey(pid: int, auth: Auth = Depends(require_user), session: 
     return {"ok": True}
 
 
+def looks_like_staff(name: str) -> bool:
+    """Names members may not take: roles, the site, the bot and the owner (D49), old names included."""
+    cfg = get_settings()
+    words = {"admin", "moderator", "support", "ticklock", "owner", "staff", "polymarket",
+             *(n.lower().replace(" ", "") for n in (cfg.app_name, cfg.engine_name, cfg.owner_name) if n)}
+    flat = name.lower().replace(" ", "")
+    return any(w and w in flat for w in words)
+
+
 @router.put("/profile", dependencies=[Depends(csrf)])
 async def profile(body: ProfileIn, auth: Auth = Depends(require_user)) -> dict[str, Any]:
     from ticklock.chat_safety import clean, domain_problem
     name = clean(body.display_name)
     if len(name) < 2 or "@" in name or "http" in name.lower() or (domain_problem(name) is not None and "." in name):
         raise HTTPException(400, "Pick a plain display name (no links or @).")
-    staffish = {"admin", "moderator", "support", "ticklock", "owner", "staff", "polymarket"}
-    if not auth.user.staff_badge and any(w in name.lower().replace(" ", "") for w in staffish):
+    if not auth.user.staff_badge and auth.user.role != "owner" and looks_like_staff(name):
         raise HTTPException(400, "That name looks like staff — pick another so members aren't misled.")
     auth.user.display_name = name
     return {"user": user_out(auth.user, auth.session)}

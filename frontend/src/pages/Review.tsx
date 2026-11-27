@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { color, LineChart, type Pt } from "../components/Chart";
+import { color, ToggleChart, type ChartItem, type Pt } from "../components/Chart";
 import { buyPrice, SidePrices, type Quote } from "../components/SidePrices";
 import { Card, Empty, ErrorBox, Spinner, StateBadge } from "../components/ui";
 import { callLabel, callMarks, callsOf, type SignalEvent } from "../lib/calls";
@@ -26,7 +26,8 @@ function Snapshot({ slug }: { slug: string }) {
   const series = useApi<Series>(`/api/markets/${slug}/series`, [slug]);
   const m = meta.data?.market;
   const calls = useMemo(() => callsOf(meta.data?.signals ?? []), [meta.data]);
-  const marks = useMemo(() => callMarks(calls), [calls]);
+  const leanMarks = useMemo(() => callMarks(calls.filter((c) => c.call === "LEAN")), [calls]);
+  const callMks = useMemo(() => callMarks(calls.filter((c) => c.call !== "LEAN")), [calls]);
   const lines = useMemo(() => [
     { id: "index", label: "Index (settles)", color: color.info(), data: series.data?.index ?? [] },
     ...(series.data?.spot?.length ? [{ id: "spot", label: "Spot median", color: color.muted(), data: series.data.spot, dashed: true, width: 1 as const }] : []),
@@ -38,7 +39,19 @@ function Snapshot({ slug }: { slug: string }) {
       { id: "mid", label: "Market price (Up)", color: color.info(), data: all.filter((p) => p[2] != null).map((p) => [p[0], p[2] as number] as Pt), width: 1 as const },
     ];
   }, [series.data]);
-  const refs = useMemo(() => (m?.price_to_beat ? [{ price: Number(m.price_to_beat), label: "Price to beat", color: color.warn() }] : []), [m?.price_to_beat]);
+  const priceItems = useMemo<ChartItem[]>(() => [
+    { id: "index", label: "Index (settles)", color: color.info(), kind: "line", line: lines[0] },
+    { id: "spot", label: "Spot median", color: color.muted(), kind: "line", line: lines[1] ?? { id: "spot", label: "Spot median", color: color.muted(), data: [], dashed: true } },
+    ...(m?.price_to_beat ? [{ id: "ptb", label: "Price to beat", color: color.warn(), kind: "ref" as const, price: Number(m.price_to_beat) }] : []),
+    { id: "calls", label: "Calls", color: color.info(), kind: "marks", marks: callMks },
+    { id: "leans", label: "Leans", color: color.muted(), kind: "marks", marks: leanMarks, on: false },
+    { id: "labels", label: "Labels", color: color.muted(), kind: "labels" },
+  ], [lines, m?.price_to_beat, callMks, leanMarks]);
+  const fairItems = useMemo<ChartItem[]>(() => [
+    { id: "fair", label: "Model P(Up)", color: color.lock(), kind: "line", line: fair[0] },
+    { id: "mid", label: "Market price (Up)", color: color.info(), kind: "line", line: fair[1] },
+    { id: "even", label: "50%", color: color.muted(), kind: "ref", price: 0.5, on: false },
+  ], [fair]);
   const span = useMemo<[number, number] | undefined>(() => (m ? [Date.parse(m.window_start) - 15_000, Date.parse(m.window_end) + 5_000] : undefined), [m]);
 
   if (meta.error) return <ErrorBox error={meta.error} />;
@@ -56,19 +69,22 @@ function Snapshot({ slug }: { slug: string }) {
         <div className="rounded-lg border border-line bg-panel2 px-3 py-2"><div className="text-[11px] uppercase text-muted">Move</div><div className={clsx("num font-semibold", moved != null && (moved >= 0 ? "text-up" : "text-down"))}>{moved == null ? "—" : `${moved >= 0 ? "+" : "−"}${num(Math.abs(moved))}`}</div></div>
         <div className="rounded-lg border border-line bg-panel2 px-3 py-2"><div className="text-[11px] uppercase text-muted">Result</div><div className={clsx("font-semibold", m.outcome === "UP" ? "text-up" : m.outcome === "DOWN" ? "text-down" : "text-muted")}>{m.outcome ? (m.outcome === "UP" ? "▲ UP" : "▼ DOWN") : "not settled"}</div></div>
       </div>
-      {series.error ? <ErrorBox error={series.error} /> : <LineChart label="Whole-window price chart" lines={lines} refs={refs} marks={marks} range={span} height={300} />}
-      <p className="text-xs text-muted">Whole window. Blue: the settlement index. Orange dashed: price to beat (above at the end = UP). Dots: leans. Arrows: calls with confidence; ⏸ = trading was paused. Drag the chart to move in time, scroll to zoom.</p>
+      {series.error ? <ErrorBox error={series.error} /> : <ToggleChart storageKey="review-price" label="Whole-window price chart" items={priceItems} range={span} height={280} />}
+      <p className="text-xs text-muted">Whole window. Tap a chip to show or hide that line or marker (remembered on this device). Above the price to beat at the end = UP. Arrows: calls with confidence; ⏸ = trading was paused. Drag to move in time, pinch or scroll to zoom.</p>
       <div>
         <h3 className="mb-1 text-sm font-semibold">What each side cost, start to finish (1¢–99¢)</h3>
-        <SidePrices book={series.data?.book ?? []} calls={calls} outcome={m.outcome} range={span} />
+        <SidePrices book={series.data?.book ?? []} calls={calls} outcome={m.outcome} range={span} storageKey="review-sides" />
         <p className="mt-1 text-xs text-muted">Green: the price to buy UP. Red: the price to buy DOWN. The side that wins ends near 99¢, the other near 1¢. Each arrow is a call with the price you could have bought that side for at that moment, and ✓ or ✗ for whether it was right.</p>
       </div>
-      <LineChart label="Model confidence and market price" lines={fair} percent height={160} range={span} />
+      <div>
+        <h3 className="mb-1 text-sm font-semibold">The model's P(Up) against the market's</h3>
+        <ToggleChart storageKey="review-fair" label="Model confidence and market price" items={fairItems} percent height={170} range={span} />
+      </div>
       <div>
         <h3 className="mb-1 text-sm font-semibold">Every call in this market</h3>
         {calls.length === 0 ? <p className="text-xs text-muted">No lean or call was recorded in this window.</p> : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[520px] text-xs">
+            <table className="rt w-full min-w-[520px] text-xs">
               <thead><tr><th className="th">Time</th><th className="th">Into window</th><th className="th">Call</th><th className="th text-right">Confidence</th><th className="th text-right">Could buy at</th><th className="th">Was it right?</th><th className="th text-right">Per $1 contract</th></tr></thead>
               <tbody>
                 {calls.map((c, i) => {

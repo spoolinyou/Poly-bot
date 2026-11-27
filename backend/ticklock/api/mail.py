@@ -61,7 +61,7 @@ async def send_reset(session: AsyncSession, user: m.User) -> bool:
         return False
     token = await one_time_token(session, "reset", user.email, hours=2)
     url = f"{get_settings().public_url.rstrip('/')}/reset?token={token}"
-    return await send(user.email, "Reset your TickLock password",
-                      f"Someone (hopefully you) asked to reset your TickLock password.\n\n"
+    return await send(user.email, f"Reset your {get_settings().app_name} password",
+                      f"Someone (hopefully you) asked to reset your {get_settings().app_name} password.\n\n"
                       f"Choose a new one here (valid 2 hours):\n{url}\n\n"
                       "If it wasn't you, ignore this email — your password stays the same.")

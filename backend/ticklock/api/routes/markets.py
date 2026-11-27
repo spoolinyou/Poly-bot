@@ -42,7 +42,7 @@ async def recent(asset: str = "", horizon: str = "", limit: int = Query(50, ge=1
 async def market(slug: str, auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, Any]:
     r = await session.get(m.Market, slug)
     if r is None:
-        raise HTTPException(404, "TickLock hasn't seen that market.")
+        raise HTTPException(404, "PolyCracker hasn't seen that market.")
     sigs = (await session.execute(select(m.SignalEvent).where(m.SignalEvent.slug == slug)
                                   .order_by(m.SignalEvent.ts).limit(500))).scalars().all()
     out: dict[str, Any] = {
@@ -70,7 +70,7 @@ async def market(slug: str, auth: Auth = Depends(require_user), session: AsyncSe
 async def series(slug: str, auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, Any]:
     r = await session.get(m.Market, slug)
     if r is None:
-        raise HTTPException(404, "TickLock hasn't seen that market.")
+        raise HTTPException(404, "PolyCracker hasn't seen that market.")
     start = r.window_start - timedelta(minutes=2)
     end = r.window_end + timedelta(seconds=5)
     idx = (await session.execute(select(m.IndexTick.ts, m.IndexTick.value).where(

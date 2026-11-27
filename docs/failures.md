@@ -334,3 +334,59 @@ FIX:            the Engine pre-lists windows opening in the next 3 min (the venu
                 `tests/test_rollover.py`, `frontend/tests/lastwindow.test.tsx`.
 GENERALIZES TO: a poll interval is a latency floor — when the next item's time is known in advance,
                 fetch it in advance and gate the action on the live status instead.
+
+## 2026-11-26 — The card's distance from the price to beat looked half the real one
+TRIED:          owner compared a live card with the live price.
+OBSERVED:       the card said the index was about $13 above the price to beat while the live price
+                was more than $26 above it.
+ROOT CAUSE:     the card showed the venue's 1 s index value as "Index now". That value is the rolling
+                60 s average that settles the market (market-mechanics §3), so in a move it trails the
+                live price by about 30 s. The Engine already estimated the live index price from the
+                five constituent exchanges (`model/rawindex.py`) but never showed it. The model's
+                probability was not affected: it already projects the 60 s average at the close from
+                the live estimate.
+FIX:            cards and the market page show "Price now (live)" with its distance and "60 s avg
+                (settles)" with its distance and σ; a live estimate older than 5 s is hidden (D40).
+                Tests `frontend/tests/distance.test.ts`, `test_the_card_gets_the_live_index_price_beside_the_60s_average`.
+GENERALIZES TO: label a number by what it is (an average that settles), not by what people will
+                assume it is (the price now); when both matter, show both.
+
+## 2026-11-26 — Performance → signal accuracy returned 500 on production data
+- **Symptom:** the live E2E member test (desktop) saw `GET /api/performance/signals?days=30` → 500.
+- **Cause:** the endpoint sent every settled slug of the period as one `IN (...)` parameter list.
+  Thirty days of 5m–1d windows for four coins plus backfilled history passed asyncpg's limit of
+  32,767 query arguments ("the number of query arguments cannot exceed 32767"). Data growth, not
+  a recent change: the query dated from the first version.
+- **Fix:** a single join on `markets`, with calls after the close filtered in SQL. Regression test
+  `tests/api/test_signal_accuracy_scale.py` inserts 33,000 settled markets.
+- **Checked elsewhere:** other slug lists are chunked (`calls_backfill`) or capped below the limit
+  (`research/dataset.load_markets`, 20,000).
+
+## 2026-11-26 — A deploy from a stale branch replaced newer UI, and its backend deploy failed
+- **What happened:** this session's branch was 77 commits behind the deployed code (D28–D41 from
+  another session). Its frontend deploy published the older UI; its backend deploy failed its
+  health check and auto-rolled back (migration revision `0005` existed twice and the server's
+  database was already at `0007`).
+- **Fix:** merged the deployed code and the other branch's newer commits, renumbered the
+  `user_prefs` migration to `0008`, re-tested (305 backend, 58 frontend) and redeployed both.
+- **Prevention:** before pressing a deploy button, check the branch contains the commit the server
+  runs (`git merge-base --is-ancestor <deployed sha> HEAD`) and every newer commit on main and the
+  other active `claude/*` branches.
+
+## 2026-11-27 — The API sometimes doesn't answer for up to a minute (E2E: page stuck on "Loading")
+TRIED:          E2E after the logo deploy (frontend only).
+OBSERVED:       run 1: two desktop tests waited 15 s for the sign-in redirect / "no access" text, and the
+                security-header test took 1.2 min; run 2: the phone member test stuck on "Loading" twice.
+                The trace shows every static file in ~50 ms and `/api/auth/me` never answering.
+ROOT CAUSE:     found with the API watch (D51), next E2E run: GET /api/performance/signals took 36.6 s; with two
+                at once the event loop stalled 1.1 s and /api/auth/me took 10.1 s. The endpoint loaded every
+                signal event of 30 days (hundreds of thousands of rows) into Python and counted them there.
+                (The earlier 500 fix, 07a8922, made it a join but still loaded every row.)
+FIX:            counted in the database (last call per market with DISTINCT ON; ten probability bins and the
+                Brier sum with GROUP BY), cached 5 minutes in Redis, one computation at a time per period.
+                Test: the SQL result equals the old Python count on the same rows.
+                After deploy (E2E 20/20; no stall, auth/me fast) the uncached query still took 25.7 s in the
+                database, so the API now refreshes the default (30-day) answer every 4 min in the background.
+                The Calls page's counting (1.0 s stall seen once) now runs on a worker thread.
+GENERALIZES TO: when one request "never answers", record what the server was doing at that moment
+                before guessing.

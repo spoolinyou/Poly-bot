@@ -1,8 +1,12 @@
-# CLAUDE.md — rules for every session on TickLock
+# CLAUDE.md — rules for every session on PolyCracker
 
-TickLock is Ty's edge-research system, trading bot (TickLock Engine) and members
-dashboard for Polymarket US crypto Up/Down markets. Ty is a solo developer and
-trader in Indiana, USA, who wants hands-off automation that is honest about results.
+PolyCracker (formerly TickLock) is Captain Polly's edge-research system, trading bot (CrackerBot,
+formerly the TickLock Engine) and members dashboard for Polymarket US crypto Up/Down markets.
+Captain Polly (the owner) is a solo developer and trader in Indiana, USA, who wants hands-off
+automation that is honest about results. Names people see are PolyCracker / CrackerBot / Captain
+Polly (settings APP_NAME, ENGINE_NAME, OWNER_NAME); internal identifiers keep `ticklock` (Python
+package, TICKLOCK_* variables, database, server paths, SSM `/ticklock/`, Redis keys, Worker name)
+— renaming those would break the running server (DECISIONS D49).
 
 ## Working rules
 

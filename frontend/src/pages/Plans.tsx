@@ -43,7 +43,7 @@ export default function PlansPage() {
       </div>
       {data.enabled && !data.stripe_ready && <p className="text-xs text-warn">Payments aren't connected yet (Stripe keys missing), so upgrades are unavailable.</p>}
       <ErrorBox error={err} />
-      <p className="text-xs text-muted">Payments are handled by Stripe; TickLock never sees your card. Cancel any time — you keep access until the end of the paid period. Not financial advice.</p>
+      <p className="text-xs text-muted">Payments are handled by Stripe; PolyCracker never sees your card. Cancel any time — you keep access until the end of the paid period. Not financial advice.</p>
     </div>
   );
 }

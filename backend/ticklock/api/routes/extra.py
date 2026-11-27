@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 MODULES = ["bot", "strategies", "settings_routes", "performance", "chat", "admin", "logs", "ai", "plans", "markets", "calls",
            "backtests",
-           "notifications"]
+           "notifications", "prefs", "site"]
 
 
 def register(app: FastAPI) -> None:

@@ -46,7 +46,7 @@ function Reliability({ bins }: { bins: Bin[] }) {
 function Breakdown({ rows, label, fmt }: { rows: Row[]; label: string; fmt?: (k: string) => string }) {
   if (!rows?.length) return <p className="text-xs text-muted">No trades.</p>;
   return (
-    <div className="overflow-x-auto"><table className="w-full min-w-[420px]">
+    <div className="overflow-x-auto"><table className="rt w-full min-w-[420px]">
       <thead><tr><th className="th">{label}</th><th className="th text-right">n</th><th className="th text-right">Win rate (95% CI)</th><th className="th text-right">EV/trade</th><th className="th text-right">P&amp;L</th></tr></thead>
       <tbody>{rows.map((r) => (
         <tr key={r.key} className="border-t border-line">

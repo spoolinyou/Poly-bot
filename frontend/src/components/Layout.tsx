@@ -5,6 +5,7 @@ import { post } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useLive, useWsStatus } from "../lib/hooks";
 import { live } from "../lib/ws";
+import { Wordmark } from "./Brand";
 
 type Feeds = { feeds: { feed: string; status: string; required: boolean; age_ms: number | null; latency_ms: number | null }[] };
 type Notif = { id: number; ts: string; kind: string; title: string; body: string; link: string; read: boolean };
@@ -13,11 +14,13 @@ const NAV: { to: string; label: string; role?: "moderator" | "admin" }[] = [
   { to: "/grid", label: "Live" },
   { to: "/calls", label: "Calls" },
   { to: "/review", label: "Review" },
+  { to: "/board", label: "My board" },
   { to: "/performance", label: "Performance" },
   { to: "/strategies", label: "Strategies" },
   { to: "/chat", label: "Chat" },
   { to: "/bot", label: "Bot", role: "admin" },
   { to: "/settings", label: "Settings", role: "admin" },
+  { to: "/owner", label: "Owner", role: "admin" },
   { to: "/backtest", label: "Backtest", role: "admin" },
   { to: "/admin", label: "Admin", role: "moderator" },
 ];
@@ -83,9 +86,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-line bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-3 py-2">
-          <Link to="/grid" className="flex items-center gap-2 font-bold tracking-tight">
-            <img src="/icons/icon.svg" alt="" className="h-7 w-7" /> TickLock
-          </Link>
+          <Link to="/grid" aria-label="PolyCracker home"><Wordmark size={30} /></Link>
           <nav className="hidden gap-1 md:flex" aria-label="Main">
             {nav.map((n) => (
               <NavLink key={n.to} to={n.to} className={({ isActive }) => clsx("rounded-md px-3 py-1.5 text-sm", isActive ? "bg-panel2 text-fg" : "text-muted hover:text-fg")}>
@@ -123,9 +124,9 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         )}
       </header>
-      <main className="mx-auto max-w-7xl px-3 py-4 sm:px-4">{children}</main>
+      <main className="mx-auto max-w-7xl px-2 py-3 sm:px-4 sm:py-4">{children}</main>
       <footer className="mx-auto max-w-7xl px-4 pb-8 pt-4 text-xs text-muted">
-        Not financial advice; past performance doesn't guarantee results. TickLock never trades members' money.{" "}
+        Not financial advice; past performance doesn't guarantee results. PolyCracker never trades members' money.{" "}
         <Link className="underline" to="/legal/terms">Terms</Link> · <Link className="underline" to="/legal/privacy">Privacy</Link> ·{" "}
         <Link className="underline" to="/legal/disclaimer">Disclaimer</Link>
       </footer>

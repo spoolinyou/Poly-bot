@@ -5,12 +5,14 @@ import { Card, Confirm, Empty, ErrorBox, ModeTag, Spinner, Stat, Tabs } from "..
 import { post } from "../lib/api";
 import { ago, num, time, usd } from "../lib/format";
 import { useApi, useLive } from "../lib/hooks";
+import { Logo } from "../components/Brand";
 
 type Book = { equity: string; realized: string; today: string; breakers: string[]; size_multiplier: string; stage: string };
 type Snap = {
   ts: number; live_enabled: boolean; kill_switch: boolean; venue_keys: boolean;
   paper_books: Record<string, Book>;
   live: { balance: Record<string, string>; breakers: string[] } | null;
+  resting?: { id: string; strategy: string; mode: string; slug: string; side: string; limit: string; ask_at_call: string; contracts: string; placed_ms: number; expires_ms: number }[];
   positions: { id: string; strategy: string; stage: string; mode: string; slug: string; side: string; qty: string; cost: string; avg: string; opened_ms: number }[];
   exposure: { paper: Record<string, string>; live: Record<string, string> };
   settings_version: number; config_hash: string; no_side_convention: string;
@@ -57,7 +59,8 @@ export default function BotPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold">TickLock Engine</h1>
+        <Logo kind="crackerbot" size={56} decorative className="ring-1 ring-cyan/40" />
+        <h1 className="text-lg font-semibold"><span className="text-up">Cracker</span><span className="text-cyan">Bot</span></h1>
         <ModeTag mode={liveSw.enabled ? "live" : "paper"} />
         <span className={clsx("text-xs", hb != null && hb < 5000 ? "text-up" : "text-down")}>heartbeat {hb == null ? "missing" : `${(hb / 1000).toFixed(1)} s ago`}</span>
         <span className="text-xs text-muted">settings v{snap?.settings_version ?? "—"} · config {snap?.config_hash ?? "—"}</span>
@@ -111,9 +114,25 @@ export default function BotPage() {
         <Stat label="NO-side order convention" value={snap?.no_side_convention ?? "unknown"} sub="Checked with an order preview (never a real order) before live trading" tone={snap?.no_side_convention === "unknown" ? "warn" : undefined} />
       </div>
 
+      {snap?.resting && snap.resting.length > 0 && (
+        <Card title="Waiting to buy (limit orders resting)">
+          <div className="overflow-x-auto"><table className="rt w-full min-w-[640px]">
+            <thead><tr>{["Market", "Mode", "Strategy", "Side", "Limit", "Ask at call", "Contracts", "Expires"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+            <tbody>{snap.resting.map((o) => (
+              <tr key={o.id} className="border-t border-line">
+                <td className="td text-xs"><Link className="text-info" to={`/market/${o.slug}`}>{o.slug}</Link></td><td className="td"><ModeTag mode={o.mode} /></td>
+                <td className="td text-xs">{o.strategy}</td><td className={clsx("td", o.side === "UP" ? "text-up" : "text-down")}>{o.side}</td>
+                <td className="td num">≤ {o.limit}</td><td className="td num text-muted">{o.ask_at_call}</td><td className="td num">{num(o.contracts, 0)}</td>
+                <td className="td num text-xs">{new Date(o.expires_ms).toLocaleTimeString()}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </Card>
+      )}
+
       <Card title="Open positions">
         {!snap || snap.positions.length === 0 ? <Empty>No open positions.</Empty> : (
-          <div className="overflow-x-auto"><table className="w-full min-w-[640px]">
+          <div className="overflow-x-auto"><table className="rt w-full min-w-[640px]">
             <thead><tr>{["Market", "Mode", "Strategy", "Side", "Contracts", "Avg", "Cost", "Opened"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
             <tbody>{snap.positions.map((p) => (
               <tr key={p.id} className="border-t border-line">
@@ -132,7 +151,7 @@ export default function BotPage() {
       </>}>
         {tab === "trades" ? (
           !trades.data ? <Spinner /> : trades.data.trades.length === 0 ? <Empty>No {mode} trades yet.</Empty> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[760px]">
+            <div className="overflow-x-auto"><table className="rt w-full min-w-[760px]">
               <thead><tr>{["Opened", "Market", "Strategy", "Entry state", "Side", "Contracts", "Avg cost", "Fees", "Exit", "Result", "P&L"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
               <tbody>{trades.data.trades.map((t) => (
                 <tr key={t.id} className="border-t border-line">
@@ -148,7 +167,7 @@ export default function BotPage() {
           )
         ) : (
           !orders.data ? <Spinner /> : orders.data.orders.length === 0 ? <Empty>No {mode} orders yet.</Empty> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[760px]">
+            <div className="overflow-x-auto"><table className="rt w-full min-w-[760px]">
               <thead><tr>{["Created", "Market", "Strategy", "Intent", "Side", "Limit (Up terms)", "Qty", "Filled", "Status"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
               <tbody>{orders.data.orders.map((o) => (
                 <tr key={o.id} className="border-t border-line" title={o.reason}>

@@ -36,6 +36,7 @@ def hard_limits() -> dict[str, str | float]:
         "max_drawdown_max": str(hard_rules.MAX_DRAWDOWN_MAX), "max_exposure_per_coin": str(hard_rules.MAX_EXPOSURE_PER_COIN),
         "max_exposure_per_group": str(hard_rules.MAX_EXPOSURE_PER_GROUP), "max_exposure_total": str(hard_rules.MAX_EXPOSURE_TOTAL),
         "locked_min_confidence": hard_rules.LOCKED_MIN_CONFIDENCE_FLOOR, "locked_min_sigma": hard_rules.LOCKED_MIN_SIGMA_FLOOR,
+        "resting_max_wait_s": hard_rules.RESTING_MAX_WAIT_S, "resting_min_seconds_left": hard_rules.RESTING_MIN_SECONDS_LEFT,
         "min_edge_floor": str(hard_rules.MIN_EDGE_FLOOR),
     }
 

@@ -8,6 +8,7 @@ only after its paper gate + the Live switch. Stages are stored on each trade.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +35,8 @@ class EntryContext:
     index_p_up: float | None      # fair value using the venue index alone
     book_age_ms: float | None     # time since the book last changed
     cross_window_gap: float | None  # mispricing vs windows sharing this end time (side-terms, + = cheap)
+    ensemble: dict[str, Any] | None = None   # the algorithm ensemble's latest vote (D38), or None
+    now_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,12 @@ class Intent:
     side: str
     size_scale: float            # 1.0 = LOCKED size, CALLED uses thresholds.called_size_fraction
     reason: str
+    # Set when the strategy trades on a probability other than the model's (the algorithm ensemble):
+    # sizing and the edge check then use this P(UP) and these numbers, not the model's.
+    p_up: float | None = None
+    confidence: float | None = None
+    edge: float | None = None
+    price: float | None = None
 
 
 def _state_scale(sig: Signal, called_fraction: float) -> float:
@@ -63,6 +72,8 @@ def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Int
         return None
     frac_left = ctx.seconds_left / max(ctx.window_s, 1)
     p = spec.params
+    if spec.id == "algo_ensemble":
+        return _ensemble_intent(ctx, p, called_fraction)
     if spec.id.startswith("early_edge"):
         elapsed = 1 - frac_left
         conf, edge = sig.confidence or 0.0, sig.edge
@@ -103,6 +114,26 @@ def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Int
     return None
 
 
+def _ensemble_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: float) -> Intent | None:
+    """Buy the algorithm ensemble's side (D38). Its own bars; every risk block that stops the other
+    strategies (halts, paused trading, flips) still applies, because `decide` checked them first."""
+    e = ctx.ensemble
+    if not e or not e.get("usable", False) or e.get("edge") is None or e.get("price") is None:
+        return None
+    if not all(math.isfinite(float(e[k])) for k in ("p_up", "conf", "edge", "price")):
+        return None                                   # a broken number is no vote
+    if ctx.now_ms is not None and ctx.now_ms - int(e.get("at", 0)) > p.get("max_age_ms", 15_000):
+        return None                                   # a stale vote is no vote
+    elapsed = 1 - ctx.seconds_left / max(ctx.window_s, 1)
+    if (elapsed > p.get("max_frac_elapsed", 0.5) or float(e["conf"]) < p.get("min_confidence", 0.75)
+            or float(e["edge"]) < float(p.get("min_edge", 0.02)) or int(e.get("agree", 0)) < p.get("min_agree", 6)
+            or float(e.get("weight_side", 0.0)) < p.get("min_weight", 0.65)):
+        return None
+    return Intent(e["side"], called_fraction,
+                  f"algos {e['agree']}/{e['voting']} agree, {float(e['conf']):.0%} sure, edge {float(e['edge']) * 100:.1f}¢",
+                  p_up=float(e["p_up"]), confidence=float(e["conf"]), edge=float(e["edge"]), price=float(e["price"]))
+
+
 CANDIDATES: list[StrategySpec] = [
     StrategySpec("called_edge", "Edge at the call", 1,
                  "Buy the called side whenever the signal is CALLED or LOCKED and the edge after fees "
@@ -126,6 +157,15 @@ CANDIDATES: list[StrategySpec] = [
                  "Buy the called side only when it already costs at least the minimum price (default 85¢). "
                  "Paper trades 2026-11-09 → 11-12 at 85¢+ won 162 of 169 had they been held; one loss costs "
                  "about ten wins, so it needs a large sample before it means anything.", {"min_price": 0.85}),
+    StrategySpec("algo_ensemble", "Algorithm ensemble", 2,
+                 "Ten algorithms (trend, oscillators, position, order flow, momentum, custom indicators, streaks, "
+                 "higher timeframes, crowd drift, futures) each vote UP or DOWN from their own indicators; a "
+                 "combiner fitted on the recording weighs them. Buys the ensemble's side by half-way when at "
+                 "least 65% of the combined pull and 6 algos point that way, it is at least 75% sure and the edge "
+                 "after fees and slippage is at least 2¢. Research shows these indicators add nothing beyond the "
+                 "market price so far (D38): this collects the paper record that settles it.",
+                 {"min_confidence": 0.75, "min_edge": 0.02, "max_frac_elapsed": 0.5, "min_agree": 6,
+                  "min_weight": 0.65, "max_age_ms": 15_000}),
 ]
 
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),

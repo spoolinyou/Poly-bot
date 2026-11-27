@@ -39,7 +39,7 @@ jobs:
         id: connect
         run: |
           if [ -z "${CUSTOM_DOMAIN:-}" ]; then
-            echo "No CUSTOM_DOMAIN set — TickLock keeps using its workers.dev address. Set CUSTOM_DOMAIN, then run this again." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "No CUSTOM_DOMAIN set — PolyCracker keeps using its workers.dev address. Set CUSTOM_DOMAIN, then run this again." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           api=https://api.cloudflare.com/client/v4

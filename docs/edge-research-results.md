@@ -2,6 +2,45 @@
 
 **Status: no edge found. No rule passed. The best available "model" is the market price itself.**
 
+**Update 2026-11-25 (scheduled run of 2026-11-24, 15.3 days, 10,908 markets):** the answer holds and
+is firmer. 0 of 92 features add information beyond the price after correcting for the number tried
+(the nine trend indicators that passed on 3.6 days no longer pass). The model chosen is the price.
+0 of 600 rules passed the gate. Best rule for being right: "at least 80% likely by half-way, skip thin
+books" — 641 calls, right 91.0% (95% CI 88.5–93.1%) at 90.1¢ + 1¢, EV −0.9¢ (CI −3.1…+1.3):
+break-even, does not make money. Following the price on 5-minute markets at 10%: right 63.9%
+(CI 61.2–66.5%) at 64.1¢, EV −3.2¢ (CI −5.7…−0.8): loses money. The one positive-looking cell, 1-hour
+markets at half-way (n = 113, EV +5.0¢, CI −2.8…+12.9), includes zero. Backtest on recorded live data,
+fees and slippage included. Coverage after D37: 4,147 of 7,987 five-minute markets have a quote at 5%
+of the window (was 604 of 3,346).
+
+**Cheaper entries after a call (D39, run 2026-11-25 19:33 UTC, Actions run 45685994482):** 11,011
+trusted markets, 115,991 calls, 2026-11-09 → 11-25. Backtest on recorded live data; a resting buy is
+counted as filled when the called side's price touched it (no queue position, so optimistic), maker
+fee 0 (UNVERIFIED; the taker-fee figure is printed beside it).
+
+- **Dips are common, but a dip is mostly a call going wrong.** 5-minute, model's read at 50%, ≥ 75%
+  sure: 5,966 calls, right 86% (85–87) at 86¢. 42% later got ≥ 10¢ cheaper, but those were right only
+  67%; 25% reached 50¢ or less, and those were right only 45%. A resting buy 10¢ under: EV −3.9¢ per
+  fill (−6.3…−1.6). At 75% of a 5-minute window (≥ 75% sure, 6,766 calls, right 93% at 93¢): 20% got
+  ≥ 10¢ cheaper (right 64% then), 11% reached 50¢ (right 37% then); 10¢-under buy EV −8.3¢ (−11.2…−5.3).
+- **5-minute and 15-minute windows: waiting never paid.** 0 of 96 (5m) and 0 of 86 (15m) resting-buy
+  tests had an EV interval above zero; most were clearly below.
+- **1-hour windows: possible, not proven.** 9 of 71 tests had an EV interval above zero (about 2
+  expected by chance). Best: follow the price at 75%, ≥ 90% sure — 200 calls, right 100% (97–100) at
+  97¢; a buy 10¢ under filled 16% (32 fills), right 97%, EV +10.8¢ per fill (+4.3…+17.2; taker fee
+  +9.6¢), +1.8¢ per call (+0.5…+3.0), positive in both halves. Model at 75%, ≥ 90% sure: 265 calls,
+  27% filled, right 90%, +9.1¢ (+0.4…+17.7). Both are under 300 fills and were picked from many
+  groups: UNPROVEN. Next step would be a paper strategy, not live.
+
+**Algorithm ensemble (D38, first run 2026-11-25 21:25 UTC, Actions run 45701236487, 16.4 days):**
+fitted on 31,864 older rows, judged on the newest 11,744. Ensemble right 70.1% (68.4–71.8) vs the
+price 69.8% (68.2–71.4); log-loss gain over the price +5.6 ×1e-4 (−39.6…+50.8): cannot be told from
+the price. Following its side: EV −1.5¢ (−3.0…−0.1), loses money. Its call rules ≥ 60…80% sure by
+half-way (1,816–2,913 calls): all break-even, e.g. ≥ 75% → right 83.5% at 81.9¢, EV −0.7¢ (−2.6…+1.3).
+Each algo alone is worse than the price except "position in the window" (+20.2, CI −30…+70), and the
+ensemble is essentially that algo. Backtest on recorded live data, fee Θ = 0.095 and 1¢ slippage.
+The Engine loaded the model (heartbeat `ensemble: ok`, 80 ms a vote round; CPU 31%).
+
 Everything here is a **backtest on recorded live data** (not paper, not live). "Final slice" numbers
 are out of sample. Profit figures include the taker fee at Θ = 0.095 and 1¢ slippage, held to
 settlement. Method: [`edge-research.md`](edge-research.md). Full tables: the run pages of the

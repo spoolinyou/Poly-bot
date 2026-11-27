@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from .conftest import DB, REDIS, fresh_code, login, make_user
+from .conftest import DB, ORIGIN_HEADERS, REDIS, fresh_code, login, make_user
 
 pytestmark = pytest.mark.skipif(not (DB and REDIS), reason="needs TEST_DATABASE_URL and TEST_REDIS_URL")
 
@@ -188,6 +188,9 @@ async def test_performance_and_markets_endpoints_answer_honestly_when_empty(clie
     await login(client, "viewer@example.com")
     p = (await client.get("/api/performance", params={"mode": "paper"})).json()
     assert p["stats"]["n"] == 0 and p["stats"]["win_rate"] is None and p["stats"]["win_ci"] is None
+    from ticklock.api.state import redis
+    for key in await redis().keys("ticklock:perf:signals:*"):
+        await redis().delete(key)
     assert (await client.get("/api/performance/signals")).json()["calibration"]["n"] == 0
     assert (await client.get("/api/markets/no-such-market")).status_code == 404
 
@@ -231,6 +234,32 @@ async def test_call_ledger_summary_and_recent(client: Any) -> None:
     assert recent[0]["slug"].startswith("ledger-") and recent[0]["first_call"]["conf"] == 0.8
 
 
+async def test_todays_tally_resets_at_midnight_in_the_viewers_time_zone(client: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    async with session_scope() as s:
+        for i, (end, outcome) in enumerate([(midnight - timedelta(minutes=1), "UP"),     # yesterday: not counted
+                                            (midnight + timedelta(seconds=30), "UP"),
+                                            (midnight + timedelta(seconds=40), "DOWN")]):
+            s.add(m.CallRecord(slug=f"today-{i}", asset="eth", horizon="5m", window_start=end - timedelta(minutes=5),
+                               window_end=end, outcome=outcome, result="WIN", final_side="UP", final_state="CALLED",
+                               source="live", traded_window=True,
+                               reads={"called": {"side": "UP", "conf": 0.8, "frac": 0.3, "right": outcome == "UP"}}))
+    await make_user("tally@example.com")
+    from ticklock.api.state import redis
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+    await login(client, "tally@example.com")
+    body = (await client.get("/api/calls/today?tz=UTC")).json()
+    mine = [c for c in body["calls"] if c["slug"].startswith("today-")]
+    assert [c["slug"] for c in mine] == ["today-1", "today-2"] and [c["win"] for c in mine] == [True, False]
+    assert body["tz"] == "UTC" and body["day"] == midnight.date().isoformat() and "flipped" in body["rule"]
+    assert (await client.get("/api/calls/today?tz=Not/AZone")).json()["tz"] == "America/Indiana/Indianapolis"
+
+
 async def test_settings_page_gets_help_for_every_setting(client: Any) -> None:
     from ticklock.api.state import redis
     for key in await redis().keys("ticklock:rl:*"):
@@ -262,3 +291,35 @@ async def test_backtest_job_is_queued_validated_run_and_read(client: Any) -> Non
     assert got["result"]["n_markets"] == 0 and "current" in got["result"] and "candidate" in got["result"]
     jobs = (await client.get("/api/backtests")).json()["jobs"]
     assert jobs[0]["id"] == job_id and jobs[0]["label"] == "stricter early value"
+
+async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) -> None:
+    from ticklock.api.state import redis
+    async for k in redis().scan_iter("ticklock:rl:*"):       # earlier tests share this test IP's login budget
+        await redis().delete(k)
+    await make_user("boarda@example.com")
+    await make_user("boardb@example.com")
+    await login(client, "boarda@example.com")
+    assert (await client.get("/api/me/prefs/board")).json()["value"] is None
+    layout = {"cols": 2, "rows": 1, "tiles": [{"id": "a", "asset": "btc", "horizon": "5m", "w": 1, "h": 1},
+                                              {"id": "b", "asset": "eth", "horizon": "15m", "w": 1, "h": 1}]}
+    r = await client.put("/api/me/prefs/board", json=layout)
+    assert r.status_code == 200, r.text
+    saved = (await client.get("/api/me/prefs/board")).json()["value"]
+    assert saved == {**layout, "tiles": [{**t, "graphs": []} for t in layout["tiles"]]}    # no graphs yet
+    graphs = {**layout, "tiles": [{**layout["tiles"][0], "graphs": ["price", "sides", "price"]}]}
+    assert (await client.put("/api/me/prefs/board", json=graphs)).status_code == 200      # several, repeats allowed
+    assert (await client.get("/api/me/prefs/board")).json()["value"]["tiles"][0]["graphs"] == ["price", "sides", "price"]
+    for bad_graphs in (["candles"], ["price"] * 5):                                     # unknown kind; more than 4
+        assert (await client.put("/api/me/prefs/board", json={**layout, "tiles": [{**layout["tiles"][0], "graphs": bad_graphs}]})).status_code == 422
+    layout["cols"] = 3
+    assert (await client.put("/api/me/prefs/board", json=layout)).status_code == 200      # upsert
+    assert (await client.get("/api/me/prefs/board")).json()["value"]["cols"] == 3
+    bad = {**layout, "cols": 99}
+    assert (await client.put("/api/me/prefs/board", json=bad)).status_code == 422
+    junk = {**layout, "tiles": [{"id": "<x>", "asset": "btc", "horizon": "5m", "w": 1, "h": 1}]}
+    assert (await client.put("/api/me/prefs/board", json=junk)).status_code == 422
+    assert (await client.get("/api/me/prefs/secret")).status_code == 404                    # whitelist only
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+                                 headers=ORIGIN_HEADERS) as other:
+        await login(other, "boardb@example.com")
+        assert (await other.get("/api/me/prefs/board")).json()["value"] is None          # never another user's

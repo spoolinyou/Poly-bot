@@ -1,0 +1,214 @@
+{
+ "kind": "backtest",
+ "study": "entry",
+ "fidelity": [
+  "backfill"
+ ],
+ "generated": "2026-11-26T22:19:41+00:00",
+ "n_markets": 5982,
+ "n_dev": 4756,
+ "n_holdout": 1188,
+ "policies_tried": 20,
+ "min_trades": 30,
+ "thresholds": {
+  "called": 0.75,
+  "min_edge": "0.02",
+  "max_spread": "0.06"
+ },
+ "span": [
+  "2026-11-23T04:00:00+00:00",
+  "2026-11-26T21:40:00+00:00"
+ ],
+ "strategies": {
+  "called_edge": {
+   "take_holdout": {
+    "n": 574,
+    "wins": 351,
+    "win_rate": 0.6114982578397212,
+    "win_ci95": [
+     0.5710084456622366,
+     0.6505055470997936
+    ],
+    "return_per_dollar": -0.23396087475515512,
+    "return_ci95": [
+     -0.285502217458136,
+     -0.18259509014082384
+    ],
+    "pnl_usd": -339.1954,
+    "staked_usd": 1449.7954,
+    "fees_usd": 42.31,
+    "slippage_usd": 127.0978,
+    "avg_entry_price": 0.7179790940766551,
+    "cheap_entries_lt_10c": 22,
+    "median_seconds_before_close": 241.0,
+    "stake_usd": 5.0,
+    "fees_and_slippage_included": true,
+    "calls": 574,
+    "fill_rate": 1.0,
+    "missed": 0,
+    "missed_would_have_won": 0,
+    "missed_win_rate": null,
+    "missed_reasons": {}
+   },
+   "best_policy": "take",
+   "best_holdout": {
+    "n": 574,
+    "wins": 351,
+    "win_rate": 0.6114982578397212,
+    "win_ci95": [
+     0.5710084456622366,
+     0.6505055470997936
+    ],
+    "return_per_dollar": -0.23396087475515512,
+    "return_ci95": [
+     -0.285502217458136,
+     -0.18259509014082384
+    ],
+    "pnl_usd": -339.1954,
+    "staked_usd": 1449.7954,
+    "fees_usd": 42.31,
+    "slippage_usd": 127.0978,
+    "avg_entry_price": 0.7179790940766551,
+    "cheap_entries_lt_10c": 22,
+    "median_seconds_before_close": 241.0,
+    "stake_usd": 5.0,
+    "fees_and_slippage_included": true,
+    "calls": 574,
+    "fill_rate": 1.0,
+    "missed": 0,
+    "missed_would_have_won": 0,
+    "missed_win_rate": null,
+    "missed_reasons": {}
+   },
+   "beats_take_on_holdout": false
+  },
+  "late_window": {
+   "take_holdout": {
+    "n": 133,
+    "wins": 92,
+    "win_rate": 0.6917293233082706,
+    "win_ci95": [
+     0.6087883143608854,
+     0.7639053694311777
+    ],
+    "return_per_dollar": -0.1763821422498633,
+    "return_ci95": [
+     -0.264909560260796,
+     -0.08800116757489004
+    ],
+    "pnl_usd": -65.2467,
+    "staked_usd": 369.9167,
+    "fees_usd": 10.01,
+    "slippage_usd": 41.3543,
+    "avg_entry_price": 0.707218045112782,
+    "cheap_entries_lt_10c": 21,
+    "median_seconds_before_close": 241,
+    "stake_usd": 5.0,
+    "fees_and_slippage_included": true,
+    "calls": 133,
+    "fill_rate": 1.0,
+    "missed": 0,
+    "missed_would_have_won": 0,
+    "missed_win_rate": null,
+    "missed_reasons": {}
+   },
+   "best_policy": "patient d=0.01 cap=0.99 wait=180s min_left=30s",
+   "best_holdout": {
+    "n": 8,
+    "wins": 5,
+    "win_rate": 0.625,
+    "win_ci95": [
+     0.30573785458380187,
+     0.863158240538479
+    ],
+    "return_per_dollar": -0.2178403505497338,
+    "return_ci95": [
+     -0.6531110044785668,
+     0.11845297345424897
+    ],
+    "pnl_usd": -4.9018,
+    "staked_usd": 22.5018,
+    "fees_usd": 0.0,
+    "slippage_usd": 0.0,
+    "avg_entry_price": 0.79375,
+    "cheap_entries_lt_10c": 0,
+    "median_seconds_before_close": 391.0,
+    "stake_usd": 5.0,
+    "fees_and_slippage_included": true,
+    "calls": 412,
+    "fill_rate": 0.019417475728155338,
+    "missed": 404,
+    "missed_would_have_won": 385,
+    "missed_win_rate": 0.9529702970297029,
+    "missed_reasons": {
+     "window_end": 313,
+     "downgraded": 82,
+     "timeout": 9
+    }
+   },
+   "beats_take_on_holdout": false
+  },
+  "locked_only": {
+   "take_holdout": {
+    "n": 35,
+    "wins": 35,
+    "win_rate": 1.0,
+    "win_ci95": [
+     0.9010957324106112,
+     1.0
+    ],
+    "return_per_dollar": 0.1112075998601421,
+    "return_ci95": [
+     0.0215427936035582,
+     0.25102547754689775
+    ],
+    "pnl_usd": 19.4652,
+    "staked_usd": 175.0348,
+    "fees_usd": 1.18,
+    "slippage_usd": 2.0967,
+    "avg_entry_price": 0.9394285714285715,
+    "cheap_entries_lt_10c": 0,
+    "median_seconds_before_close": 121,
+    "stake_usd": 5.0,
+    "fees_and_slippage_included": true,
+    "calls": 35,
+    "fill_rate": 1.0,
+    "missed": 0,
+    "missed_would_have_won": 0,
+    "missed_win_rate": null,
+    "missed_reasons": {}
+   },
+   "best_policy": "take",
+   "best_holdout": {
+    "n": 35,
+    "wins": 35,
+    "win_rate": 1.0,
+    "win_ci95": [
+     0.9010957324106112,
+     1.0
+    ],
+    "return_per_dollar": 0.1112075998601421,
+    "return_ci95": [
+     0.0215427936035582,
+     0.25102547754689775
+    ],
+    "pnl_usd": 19.4652,
+    "staked_usd": 175.0348,
+    "fees_usd": 1.18,
+    "slippage_usd": 2.0967,
+    "avg_entry_price": 0.9394285714285715,
+    "cheap_entries_lt_10c": 0,
+    "median_seconds_before_close": 121,
+    "stake_usd": 5.0,
+    "fees_and_slippage_included": true,
+    "calls": 35,
+    "fill_rate": 1.0,
+    "missed": 0,
+    "missed_would_have_won": 0,
+    "missed_win_rate": null,
+    "missed_reasons": {}
+   },
+   "beats_take_on_holdout": false
+  }
+ }
+}

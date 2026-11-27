@@ -1,5 +1,5 @@
 /**
- * TickLock edge Worker (Cloudflare Workers + static assets).
+ * PolyCracker edge Worker (Cloudflare Workers + static assets).
  * Serves the built app and proxies /api/* and /ws to the API behind CloudFront,
  * adding the edge secret so the server can tell requests came through here.
  * Same origin for app, API and WebSocket: no CORS, no mixed content.
@@ -19,7 +19,7 @@ export default {
     const isApi = url.pathname.startsWith("/api/") || url.pathname === "/ws";
     if (!isApi) return env.ASSETS.fetch(request);
     if (!env.API_ORIGIN || !env.EDGE_SECRET) {
-      return Response.json({ detail: "TickLock API isn't connected yet. Run '1 · Set up server'." }, { status: 503 });
+      return Response.json({ detail: "PolyCracker API isn't connected yet. Run '1 · Set up server'." }, { status: 503 });
     }
     const target = new URL(url.pathname + url.search, env.API_ORIGIN);
     const headers = new Headers(request.headers);
@@ -38,7 +38,7 @@ export default {
       out.headers.set("cache-control", "no-store");
       return out;
     } catch {
-      return Response.json({ detail: "The TickLock server didn't answer. Check '5 · Health check'." }, { status: 502 });
+      return Response.json({ detail: "The PolyCracker server didn't answer. Check '5 · Health check'." }, { status: 502 });
     }
   },
 } satisfies ExportedHandler<Env>;

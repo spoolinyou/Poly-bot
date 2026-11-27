@@ -34,10 +34,15 @@ CHECKPOINTS: tuple[tuple[str, float], ...] = (("cp10", 0.10), ("cp25", 0.25), ("
 FIRSTS: dict[State, str] = {State.LEAN: "lean", State.CALLED: "called", State.NO_TRADE_NO_EDGE: "called",
                             State.LOCKED: "locked", State.LOCKED_AT_RISK: "locked"}
 CALLED_STATES = {State.CALLED, State.NO_TRADE_NO_EDGE, State.FLIPPED}
-TYPE_ORDER = ["cp10", "cp25", "cp50", "cp75", "cp90", "lean", "called", "locked", "final"]
+TYPE_ORDER = ["cp10", "cp25", "cp50", "cp75", "cp90", "lean", "called", "locked", "final",
+              "e_cp10", "e_cp25", "e_cp50", "e_cp75", "e_cp90", "e_lean", "e_called"]
 TYPE_LABEL = {"cp10": "Read at 10% of window", "cp25": "Read at 25%", "cp50": "Read at 50%",
               "cp75": "Read at 75%", "cp90": "Read at 90%", "lean": "First LEAN", "called": "First CALLED",
-              "locked": "LOCKED", "final": "Final call (graded)"}
+              "locked": "LOCKED", "final": "Final call (graded)",
+              # the algorithm ensemble (D38): 7 algos over indicator groups, combined; no price input
+              "e_cp10": "Algos at 10% of window", "e_cp25": "Algos at 25%", "e_cp50": "Algos at 50%",
+              "e_cp75": "Algos at 75%", "e_cp90": "Algos at 90%", "e_lean": "Algos' first lean",
+              "e_called": "Algos' first call"}
 
 
 def side_price(book: Book | None, side: str) -> Decimal | None:
@@ -68,6 +73,7 @@ class CallLedger:
     reads: dict[str, dict[str, Any]] = field(default_factory=dict)
     flips: int = 0
     last_call: dict[str, Any] | None = None   # the read when the called side last changed (the final call's own read)
+    e_observed_from: float | None = None   # when the algorithm ensemble first voted on this window
 
     def observe(self, sig: Signal, frac: float, book: Book | None, theta: Decimal | None) -> None:
         if frac < 0 or frac > 1:
@@ -95,6 +101,27 @@ class CallLedger:
             self.reads[kind] = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
         if sig.call in CALLED_STATES and (self.last_call is None or self.last_call["side"] != sig.side):
             self.last_call = read(sig.side, c, p, side_price(book, sig.side), frac, sig.call.value, theta, blocked)
+
+    def observe_ensemble(self, vote: dict[str, Any], frac: float, book: Book | None, theta: Decimal | None,
+                         called_bar: float, lean_bar: float, late: float = 0.05) -> None:
+        """The algorithm ensemble's reads (D38): at each checkpoint, and the first time it reaches the
+        LEAN and CALLED bars. Graded like the model's own reads, so the two can be compared. A checkpoint
+        read counts only if the ensemble was already voting before the checkpoint and the read comes at
+        most `late` (a share of the window) after it."""
+        if frac < 0 or frac > 1:
+            return
+        if self.e_observed_from is None:
+            self.e_observed_from = frac
+        side, conf, p = vote["side"], float(vote["conf"]), float(vote["p_up"])
+        price = side_price(book, side)
+        extra = {"agree": vote.get("agree"), "voting": vote.get("voting")}
+        for key, cp in CHECKPOINTS:
+            k = f"e_{key}"
+            if k not in self.reads and frac >= cp and self.e_observed_from <= cp and frac - cp <= late:
+                self.reads[k] = {**read(side, conf, p, price, frac, "ENSEMBLE", theta), **extra}
+        for k, bar in (("e_lean", lean_bar), ("e_called", called_bar)):
+            if k not in self.reads and conf >= bar:
+                self.reads[k] = {**read(side, conf, p, price, frac, "ENSEMBLE", theta), **extra}
 
     def row(self, *, outcome: str | None, result: str, final_side: str | None, final_state: str,
             final_conf: float | None, first_side: str | None = None) -> dict[str, Any]:

@@ -196,8 +196,12 @@ export default function ChatPage() {
                     className={clsx("group relative rounded-md px-2 py-1 outline-none hover:bg-panel2 focus-within:bg-panel2", m.pinned && "border-l-2 border-warn")}>
                     {m.reply_to && <div className="mb-0.5 truncate text-[11px] text-muted">↪ {m.reply_to.user}: {m.reply_to.body}</div>}
                     <div className="flex items-baseline gap-2">
-                      <span className="text-sm font-semibold">{m.user.name}</span>
-                      {m.user.staff_badge && <span title="Verified TickLock staff" className="text-info">✔</span>}
+                      {(m.user.role === "bot" || m.user.role === "owner") && (
+                        <img src={m.user.role === "bot" ? "/brand/crackerbot-256.webp" : "/brand/captain-polly-256.webp"} alt="" width={20} height={20}
+                             className="h-5 w-5 self-center rounded" loading="lazy" />
+                      )}
+                      <span className={clsx("text-sm font-semibold", m.user.role === "bot" && "text-cyan", m.user.role === "owner" && "text-gold")}>{m.user.name}</span>
+                      {m.user.staff_badge && <span title="Verified PolyCracker staff" className="text-info">✔</span>}
                       <RoleTag a={m.user} />
                       <span className="text-[11px] text-muted">{new Date(m.created_at).toLocaleString(undefined, { hour12: true })}{m.edited_at && " (edited)"}</span>
                     </div>

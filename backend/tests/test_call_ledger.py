@@ -131,8 +131,18 @@ async def test_engine_ticks_feed_the_ledger_and_grading_writes_the_record(monkey
     monkeypatch.setattr(rn, "upsert_market", noop)
     monkeypatch.setattr(rn.events, "emit", noop)
     monkeypatch.setattr(eng, "_close_positions", noop)
+    fed: list = []
+
+    async def feed(item):  # type: ignore[no-untyped-def]
+        fed.append(item)
+    monkeypatch.setattr(eng, "_feed_signal", feed)
+    ctx.ledger.flips = 1                                  # it flipped once on the way (and came back)
+    eng.runtime = eng.runtime.model_copy(update={"windows": [mk.horizon]})   # a window the bot calls
     await eng._grade(ctx, "UP")
     rec = next(o for o in added if isinstance(o, m.CallRecord))
     assert rec.source == "live" and rec.result == "WIN" and rec.final_side == "UP"
     assert rec.reads["called"]["right"] is True and rec.reads["final"]["conf"] == 0.8
+    # the feed's result carries the flip, so today's tally and its marks count it as wrong (D42)
+    res = [f for f in fed if f.get("state") == "RESOLVED"]
+    assert res and res[0]["flipped"] is True and res[0]["result"] == "WIN"
     await eng.client.close()

@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBox, Spinner } from "../components/ui";
 import { get, post } from "../lib/api";
 import { useAuth, type User } from "../lib/auth";
+import { Logo } from "../components/Brand";
 
 type AuthResp = { user: User; mfa_required?: boolean };
 type PublicSettings = { app_name: string; open_signup: boolean; email_enabled: boolean };
@@ -11,8 +12,8 @@ type PublicSettings = { app_name: string; open_signup: boolean; email_enabled: b
 function Shell({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
-      <Link to="/grid" className="mb-6 flex items-center gap-2 text-lg font-bold tracking-tight">
-        <img src="/icons/icon.svg" alt="" className="h-8 w-8" /> TickLock
+      <Link to="/grid" className="mb-4 block" aria-label="PolyCracker home">
+        <Logo kind="polycracker" size={220} className="shadow-[0_0_60px_-10px_rgb(19_238_246/0.45)] ring-1 ring-info/40" />
       </Link>
       <div className="card w-full max-w-sm">
         <h1 className="mb-4 text-base font-semibold">{title}</h1>
@@ -81,7 +82,7 @@ export function Login() {
   }, (r) => { setUser(r.user); nav(next, { replace: true }); });
 
   return (
-    <Shell title="Sign in" footer={<>No account? {pub?.open_signup ? <Link className="text-info" to="/signup">Create one</Link> : "TickLock is invite-only — ask the owner for an invite link."}</>}>
+    <Shell title="Sign in" footer={<>No account? {pub?.open_signup ? <Link className="text-info" to="/signup">Create one</Link> : "PolyCracker is invite-only — ask the owner for an invite link."}</>}>
       <form className="space-y-3" onSubmit={pw.submit}>
         <Field id="email" label="Email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <Field id="password" label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -121,7 +122,7 @@ function Agreement({ checked, onChange }: { checked: boolean; onChange: (v: bool
   return (
     <label className="flex items-start gap-2 text-xs text-muted">
       <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} required />
-      <span>I'm 18 or older and agree to the <Link className="underline" to="/legal/terms" target="_blank">Terms</Link>, <Link className="underline" to="/legal/privacy" target="_blank">Privacy Policy</Link> and <Link className="underline" to="/legal/disclaimer" target="_blank">risk disclaimer</Link>. TickLock shares research, not financial advice.</span>
+      <span>I'm 18 or older and agree to the <Link className="underline" to="/legal/terms" target="_blank">Terms</Link>, <Link className="underline" to="/legal/privacy" target="_blank">Privacy Policy</Link> and <Link className="underline" to="/legal/disclaimer" target="_blank">risk disclaimer</Link>. PolyCracker shares research, not financial advice.</span>
     </label>
   );
 }
@@ -199,7 +200,7 @@ export function VerifyEmail() {
   return (
     <Shell title="Verify your email">
       {state === "working" ? <Spinner /> : state === "ok"
-        ? <p className="text-sm">Thanks — your email is verified. <Link className="text-info" to="/grid">Open TickLock</Link>.</p>
+        ? <p className="text-sm">Thanks — your email is verified. <Link className="text-info" to="/grid">Open PolyCracker</Link>.</p>
         : <ErrorBox error={state} />}
     </Shell>
   );

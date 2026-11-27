@@ -1,8 +1,10 @@
-# TickLock
+# PolyCracker
 
-TickLock watches Polymarket US crypto **Up/Down** markets (5-minute, 15-minute and hourly windows,
+*(formerly TickLock. Owner: Captain Polly. Internal names still say `ticklock`; see DECISIONS D49.)*
+
+PolyCracker watches Polymarket US crypto **Up/Down** markets (5-minute, 15-minute and hourly windows,
 BTC first, then other coins). It estimates the chance each window closes **Up**, shows the
-estimate next to the market price, and runs a bot — the **TickLock Engine** — that trades on
+estimate next to the market price, and runs a bot — the **CrackerBot** — that trades on
 paper. It switches to real money only when a strategy has passed every test, **and** you turn
 live trading on yourself.
 
@@ -45,7 +47,7 @@ Everything is run from **GitHub → Actions**. Pick a workflow, then **Run workf
 | Button | What it does | When to use it |
 |---|---|---|
 | **0 · Check my setup** | Checks every key and account and explains anything missing | After adding or changing a secret |
-| **1 · Set up server** | Creates or repairs the AWS server and reinstalls TickLock. Data is kept | First install, or if the server is broken |
+| **1 · Set up server** | Creates or repairs the AWS server and reinstalls PolyCracker. Data is kept | First install, or if the server is broken |
 | **2 · Deploy backend** | Ships the latest backend; goes back by itself if the new version fails its checks | After code changes |
 | **3 · Deploy frontend** | Builds and publishes the dashboard to Cloudflare | After dashboard changes |
 | **4 · Connect domain** | Puts the dashboard on `app.<your domain>` with HTTPS | When you have a domain on Cloudflare |
@@ -118,7 +120,7 @@ Full list: [CLAUDE.md](CLAUDE.md) → *Hard safety rules*. Each rule has a test 
 | | Item | Why | How |
 |---|---|---|---|
 | ☐ | **Create the owner account** | Nobody can sign in yet | Section 1 |
-| ☐ | **Rename the Cloudflare secrets** | They're saved as `CLOUDFARE_*` (missing an L); TickLock reads both, but the right names avoid surprises | Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` with the same values, then delete the misspelled ones |
+| ☐ | **Rename the Cloudflare secrets** | They're saved as `CLOUDFARE_*` (missing an L); PolyCracker reads both, but the right names avoid surprises | Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` with the same values, then delete the misspelled ones |
 | ☐ | **Decide on your AWS plan** | Your AWS account is on the **Free plan**, so the server runs as `c7i-flex.large` (about $62/month of credit). The Free plan ends after 6 months or when credits run out | Upgrade in the AWS Billing console when ready, then run **1 · Set up server** with `aws_plan: paid` to switch to the cheaper `t3.medium` (about $30/month) |
 | ☐ | Anthropic API key (optional) | Turns on the AI buttons (spend capped at $20/month by default) | `gh secret set ANTHROPIC_API_KEY`, then **2 · Deploy backend** |
 | ☐ | Email / SMTP (optional) | Password-reset and verification emails | `gh secret set SMTP_HOST` (and `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`), then **2 · Deploy backend** |
@@ -161,9 +163,9 @@ Every fixed problem is written up in [docs/failures.md](docs/failures.md).
 
 ## Legal
 
-TickLock shares research; it is **not financial advice**. Past results — backtest, paper or
+PolyCracker shares research; it is **not financial advice**. Past results — backtest, paper or
 live — don't guarantee future results, and prediction markets can lose all the money you put
 in. The bot trades only the owner's dedicated Polymarket US account; it never holds or trades
 members' money. Use only venues and accounts you're legally allowed to use, without VPNs or
-other workarounds. TickLock isn't affiliated with Polymarket. The in-app Terms, Privacy and
+other workarounds. PolyCracker isn't affiliated with Polymarket. The in-app Terms, Privacy and
 Risk pages are plain-English templates — have a lawyer review them before charging members.

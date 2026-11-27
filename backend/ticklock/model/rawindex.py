@@ -70,6 +70,13 @@ class RawIndexEstimator:
             return None
         return self.composite[second] + self.basis
 
+    def latest(self) -> tuple[int, float] | None:
+        """(second, B̂) for the newest second with spot data, or None before the basis is fitted."""
+        if self.basis is None or not self._order:
+            return None
+        s = self._order[-1]
+        return (s, self.composite[s] + self.basis) if s in self.composite else None
+
     def raw_past(self, start: int, end: int) -> dict[int, float]:
         if self.basis is None:
             return {}

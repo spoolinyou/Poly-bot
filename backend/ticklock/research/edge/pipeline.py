@@ -27,7 +27,7 @@ import pandas as pd
 from scipy.special import ndtr
 from sqlalchemy import text
 
-from ticklock.research.edge import analysis, dataset, features, leakcheck, loader, report
+from ticklock.research.edge import analysis, dataset, ensemble, features, leakcheck, loader, report
 from ticklock.research.edge import config as cfg
 from ticklock.research.edge.series import AssetData, MarketData
 
@@ -317,10 +317,37 @@ async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: 
     del frames
     rep = analyse(df, notes)
     rep["lag"] = lag_report(out_dir, sorted(by_day))
+    try:
+        model_path = save_ensemble(out_dir, df, rep)
+    except Exception as exc:                      # the report is kept; the Engine keeps no stale model either
+        log.exception("fitting the algorithm ensemble failed")
+        rep["notes"]["ensemble_error"] = f"{type(exc).__name__}: {exc}"[:300]
+        model_path = None
+    rep["notes"]["ensemble_model"] = str(model_path) if model_path else None
     rep["notes"]["seconds"] = round(time.time() - started, 1)
     rep["notes"]["peak_memory_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
     _save_report(out_dir, rep)
     return rep
+
+
+MODEL_FILE = "ensemble-model.json"
+
+
+def save_ensemble(out_dir: Path, df: pd.DataFrame, rep: dict[str, Any]) -> Path | None:
+    """Fit the algorithm ensemble on every row and write the model file the Engine applies (D38).
+    Its out-of-sample evaluation (rep["ensemble_eval"]) travels inside it. Too little data: nothing
+    is written, and the Engine keeps the previous model (or shows the algos as unavailable)."""
+    ev = rep.get("ensemble_eval") or {}
+    if ev.get("status") != "ok":
+        return None
+    d = df[df["lag"] == 0]
+    model = ensemble.validate(json.loads(json.dumps(
+        ensemble.fit_model(df, int(d["t_close"].max()), {k: v for k, v in ev.items() if k != "algos"}),
+        default=_json)))
+    path = out_dir / MODEL_FILE
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _atomic_write(path, json.dumps(model, default=_json))
+    return path
 
 
 def _slim(df: pd.DataFrame) -> pd.DataFrame:
@@ -348,6 +375,7 @@ def analyse(df: pd.DataFrame, notes: dict[str, Any] | None = None) -> dict[str, 
                            "fees": {"theta": cfg.THETA_TIER1, "theta_alt": cfg.THETA_TIER4, "slippage": cfg.SLIPPAGE}}
     d = analysis.prepare(df)
     rep["coverage"] = analysis.coverage(df, d)
+    rep["ensemble_eval"] = ensemble.evaluate(df) if len(d) else {"status": "no data"}
     rep["specs"] = [{"name": s.name, "group": s.group, "kind": s.kind, "what": s.what} for s in features.SPECS]
     rep["not_recorded"] = [{"group": g, "what": w, "why": y} for g, w, y in features.NOT_RECORDED]
     if rep["coverage"].get("markets", 0) < 200 or int(d["has_quote"].sum()) < 1500:

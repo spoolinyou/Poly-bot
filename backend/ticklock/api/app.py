@@ -47,7 +47,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await ensure_bootstrap()
     from ticklock.api.ws import hub
     await hub.start()
+    import asyncio
+
+    from ticklock.api import watch
+    from ticklock.api.routes.performance import signal_accuracy_warmer
+    dog = asyncio.create_task(watch.watchdog())
+    warmer = asyncio.create_task(signal_accuracy_warmer()) if s.is_prod else None   # not in tests: shared cache
     yield
+    dog.cancel()
+    if warmer is not None:
+        warmer.cancel()
     await hub.stop()
     await dispose()
     events.clear_sinks()
@@ -69,7 +78,13 @@ def create_app() -> FastAPI:
             if not (cf_ok and edge_ok):
                 return JSONResponse({"detail": "not found"}, status_code=404)
         started = time.perf_counter()
-        response = await call_next(request)
+        from ticklock.api import watch
+        key = id(request)
+        watch.started(key, f"{request.method} {path}")
+        try:
+            response = await call_next(request)
+        finally:
+            await watch.finished(key)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"

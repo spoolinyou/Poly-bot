@@ -37,7 +37,7 @@ explain() {    # print the latest failures to the log and the run summary
     echo '```'; echo "$LAST_FAILURE"; echo '```'
     if grep -qi "not eligible for Free Tier" <<<"$LAST_FAILURE"; then
       echo "Your AWS account is on AWS's **Free plan**, which only allows free-tier-eligible server sizes."
-      echo "TickLock switches to \`$FREE_PLAN_INSTANCE_TYPE\` (2 vCPU / 4 GB), paid from your AWS credits."
+      echo "PolyCracker switches to \`$FREE_PLAN_INSTANCE_TYPE\` (2 vCPU / 4 GB), paid from your AWS credits."
     elif grep -qi "must be verified" <<<"$LAST_FAILURE"; then
       echo "**Your AWS account needs verifying before it can use CloudFront.** Open a case at"
       echo "https://console.aws.amazon.com/support/home#/case/create (Account and billing → Account),"
@@ -93,7 +93,7 @@ settle_previous() {
     DELETE_FAILED|UPDATE_ROLLBACK_FAILED)
       # A server that existed: never delete it or its disk automatically.
       explain
-      echo "::error::The server's stack is in $status. It may hold data, so TickLock won't touch it automatically. Use 'Ask Claude' on this run."
+      echo "::error::The server's stack is in $status. It may hold data, so PolyCracker won't touch it automatically. Use 'Ask Claude' on this run."
       exit 1
       ;;
   esac

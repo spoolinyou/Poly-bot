@@ -27,7 +27,7 @@ from ticklock.timeutil import mono_ms, now_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.models import Book, UpDownMarket, parse_book, parse_market
 
-USER_AGENT = "TickLock-Engine/0.1 (+https://github.com/spoolinyou/Poly-bot)"
+USER_AGENT = "CrackerBot/0.1 (+https://github.com/spoolinyou/Poly-bot)"
 
 
 class VenueError(Exception):
