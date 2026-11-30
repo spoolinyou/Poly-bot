@@ -82,7 +82,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
-          OWNER_EMAIL: ${{ vars.OWNER_EMAIL }}
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL || vars.OWNER_EMAIL }}
           # true/false only: flags a secret saved on the Variables tab by mistake
           SAVED_AS_VARIABLE_TICKLOCK_GH_TOKEN: ${{ vars.TICKLOCK_GH_TOKEN != '' }}
           SAVED_AS_VARIABLE_CLOUDFLARE_API_TOKEN: ${{ vars.CLOUDFLARE_API_TOKEN != '' }}

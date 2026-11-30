@@ -40,7 +40,7 @@ jobs:
       VAR_AWS_REGION: ${{ vars.AWS_REGION }}
       VAR_INSTANCE_TYPE: ${{ vars.INSTANCE_TYPE }}
       VAR_DISK_GB: ${{ vars.DISK_GB }}
-      VAR_OWNER_EMAIL: ${{ vars.OWNER_EMAIL }}
+      VAR_OWNER_EMAIL: ${{ secrets.OWNER_EMAIL || vars.OWNER_EMAIL }}
       VAR_WORKER_NAME: ${{ vars.WORKER_NAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

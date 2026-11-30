@@ -949,3 +949,13 @@ equal columns. The full per-algo table stays on the market page.
   interop, so jobs can't reach the owner's Windows files. Guide: docs/self-hosted-runner.md.
 - Not on the trading server: jobs would share a machine with the bot and its keys.
 - Not a second free GitHub account: the Terms allow one free account per person.
+
+## D61 — Repository made public (owner, 2026-11-30): what changed for safety
+- Owner made the repository public so GitHub Actions minutes are free.
+- Owner's email was in config/deploy.env (public file and history) and printed in run logs (each
+  step's env). Removed from the file; the setup buttons read the repository secret OWNER_EMAIL
+  (or the variable); settings.sh masks it in logs. It stays in git history and in old run logs
+  until the owner deletes those runs / rewrites history (owner's call).
+- Pull requests (anyone can open one now) always run CI on GitHub's machines, never on a
+  self-hosted runner. Buttons still run only for the owner (D18); Fix with Claude answers only
+  OWNER comments.

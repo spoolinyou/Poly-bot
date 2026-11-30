@@ -20,7 +20,7 @@ concurrency:
 jobs:
   frontend:
     name: Frontend (vitest, typecheck, build)
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -38,7 +38,7 @@ jobs:
 
   secrets:
     name: Secret scan (gitleaks)
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
