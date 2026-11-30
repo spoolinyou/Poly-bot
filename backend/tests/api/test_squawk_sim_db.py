@@ -50,7 +50,7 @@ def test_the_simulator_loads_a_trusted_market_and_trades_it() -> None:
             await conn.execute(text("INSERT INTO signal_events (ts, slug, state, side, reason, inputs, trace_id) VALUES "
                                     "(:ts, :s, 'CALLED', 'UP', '', '{}'::jsonb, 't')"), {"ts": _dt(t_close - 500), "s": slug})
             await conn.execute(text("INSERT INTO index_ticks (asset, ts, value, tick_count, received_ms) VALUES "
-                                    "('btc', :ts, 70050, 60, 0)"), [{"ts": _dt(t_close - 400 + i)} for i in range(300)])
+                                    "('btc', :ts, 70050, 60, 0) ON CONFLICT DO NOTHING"), [{"ts": _dt(t_close - 400 + i)} for i in range(300)])
             # the Engine loop sampled every minute → trusted; ETH's index feed had a bad sample → excluded
             health = [{"f": "engine:loop", "ts": _dt(t_open - 2700 + 60 * i + 7), "st": "ok"} for i in range(62)]
             health.append({"f": "index:eth", "ts": _dt(t_open + 100), "st": "stale"})

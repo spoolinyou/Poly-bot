@@ -66,10 +66,11 @@ from ticklock.squawk import (
     RestSell,
     SellIOC,
     SquawkMarket,
+    decision,
     exact_fee,
     fill_buy,
     fill_sell,
-    quote_of,
+    observe,
     size_entry,
 )
 from ticklock.venue.models import Book, Level
@@ -200,8 +201,7 @@ def observations(tape: Tape, th: Thresholds, macro: list[Any], seconds_left_from
             series = {s: v for s in range(sec - 6, sec + 1) if (v := sr.at(sr.value, s)) is not None}
             fast = fast_move(series, sec, sr.at(sr.sigma, sec))
         call, side = _call_at(tape.calls, call_keys, t)
-        out.append(Obs(t, (close_ms - t) / 1000, quote_of(sf.aged(book, t)), halted="; ".join(halts) or None,
-                       risk="; ".join(risk) or None, model_call=call, model_side=side, fast_move=fast))
+        out.append(observe(t, (close_ms - t) / 1000, sf.aged(book, t), halts, risk, call, side, fast))
         t += tick_ms
     return out
 
@@ -256,7 +256,8 @@ class Filled:
 
 def simulate(tape: Tape, obs: list[Obs], strategy: str, profile: SquawkProfile, settings: RuntimeSettings, *,
              latency_ms: int = LATENCY_MS, seed: int = 0, equity: Decimal = Decimal("1000"),
-             track_exits: bool = True) -> tuple[list[Filled], list[tuple[Record, int]], SquawkMarket]:
+             track_exits: bool = True, log: list[tuple[int, str, str, str]] | None = None
+             ) -> tuple[list[Filled], list[tuple[Record, int]], SquawkMarket]:
     """Drive one SquawkMarket over the observations with simulated fills. Returns the positions it opened,
     the records (blocked triggers, unfilled dips) with their time, and the final market state."""
     rng = random.Random(f"{seed}:{tape.slug}:{strategy}")
@@ -296,6 +297,8 @@ def simulate(tape: Tape, obs: list[Obs], strategy: str, profile: SquawkProfile, 
             cur.driver.before(o, cur.pos.exit, ioc_done, m.floor_filled)
         free = rate.check(tape.slug, o.at_ms) is None
         acts = m.step(o, can_open=free, can_sell=free)
+        if log is not None:
+            log += [decision(o.at_ms, a, m) for a in acts]
         for a in acts:
             if isinstance(a, Enter):
                 sz = size_entry(settings.squawk, a.limit if a.order == "rest" else a.price, theta, equity,

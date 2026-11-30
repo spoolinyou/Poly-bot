@@ -200,6 +200,13 @@ class Obs:
     fast_move: bool = False            # index moved > 2σ in 5 s (hard rule)
 
 
+def observe(at_ms: int, seconds_left: float, aged: Book | None, halts: list[str], risks: list[str],
+            call: str | None, call_side: str | None, fast: bool) -> Obs:
+    """The one way an observation is built — by the Engine on its tick and by the simulator on replay."""
+    return Obs(at_ms, seconds_left, quote_of(aged), "; ".join(halts) or None, "; ".join(risks) or None,
+               call, call_side, fast)
+
+
 @dataclass(frozen=True)
 class Enter:
     side: str
@@ -722,3 +729,17 @@ class SquawkMarket:
             self.closed.append(self.position)
             self.position = None
         return out
+
+
+def decision(at: int, a: Action, m: SquawkMarket) -> tuple[int, str, str, str]:
+    """One decision as (ms, kind, side, price) — the same shape the Engine's desk logs (parity tests)."""
+    side = m.position.side if m.position is not None else ""
+    if isinstance(a, Enter):
+        return (at, f"enter-{a.order}", a.side, str(a.limit))
+    if isinstance(a, SellIOC):
+        return (at, f"sell-{a.kind.lower()}", side, str(a.limit))
+    if isinstance(a, RestSell):
+        return (at, "rest-floor", side, str(a.limit))
+    if isinstance(a, Record):
+        return (at, f"record-{a.kind}", a.side, str(a.price))
+    return (at, "cancel-entry" if isinstance(a, CancelEntry) else "cancel-floor", "", a.reason)

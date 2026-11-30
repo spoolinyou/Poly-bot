@@ -1050,3 +1050,22 @@ equal columns. The full per-algo table stays on the market page.
   its own report; never merged with recorded results.
 - Alternatives: a second, event-time simulator (faster, but its decisions could drift from the Engine's);
   re-running every (entry × stop) pair in full (≈ 5× slower on the server's single research CPU).
+
+## D68 — SquawkBot in the Engine: paper only, one desk, restart and halt rules (2026-11-30)
+- `engine/squawk_desk.py` runs both SquawkBot strategies on every open 5m/15m/1h market whose profile is
+  on (independent of CrackerBot's `windows`). It builds the observation with `squawk.observe` from the
+  Engine's own Conditions (halts, risk filters), the aged book and CrackerBot's call — the same function the
+  simulator uses; a parity test feeds both one book stream and requires identical decision lists.
+- Entries: market must read OPEN; breakers, the open-position cap, exposure caps (per strategy, as
+  CrackerBot's paper books) and SquawkBot's own order-rate limiter (sells count too) apply. IOC buys wait
+  the 50–400 ms jitter and re-check the condition on the book as it is then. Paper fills use the aged book.
+- Sells are never blocked by a risk filter. If the rate limit is reached a due sell waits one tick (the
+  self-imposed limit is ~300× under the venue's, so this can't threaten the venue limit either way).
+- Exit state is saved on the trade (`bot_trades.details`, migration 0009); the counterfactual held P&L and
+  the exit price are written at settlement (`held_pnl`, `exit_price`). Blocked triggers and unfilled dip
+  armings go to `squawk_triggers` and are graded at settlement with the conservative fee.
+- Restart: open SquawkBot paper positions are rebuilt from their saved state and a resting floor sell is
+  re-placed (as the build asked). The dead-man switch acts on live venue orders, of which SquawkBot has none
+  while live exits are off; the kill switch cancels SquawkBot's paper floor sells (position rides) and its
+  resting dip buys.
+- `exit_policy = exit_if_better` never touches SquawkBot positions (they have their own exits).

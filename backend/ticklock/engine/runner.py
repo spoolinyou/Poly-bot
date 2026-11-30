@@ -41,6 +41,7 @@ from ticklock.engine.live import (
 from ticklock.engine.recorder import Recorder
 from ticklock.engine.seed import SEED_SLICE_S, SeedArrays
 from ticklock.engine.seed import fetch_in_child as seed_fetch_in_child
+from ticklock.engine.squawk_desk import SQUAWK_IDS, SquawkDesk
 from ticklock.engine.stallwatch import StallWatch
 from ticklock.eventsink import store_and_notify
 from ticklock.execution.brokers import PROBE_METHOD, Entry, FillReport, LiveBroker, PaperBroker, stored_convention_ok
@@ -234,6 +235,7 @@ class Engine:
         self.positions: dict[tuple[str, str], OpenPosition] = {}
         self.resting: dict[tuple[str, str], RestingOrder] = {}     # patient entries waiting to fill
         self.paper_books: dict[str, PaperBook] = {}
+        self.squawk = SquawkDesk(self)                             # SquawkBot (D63), paper only
         self.strategy_stage: dict[str, str] = {c.id: "research" for c in CANDIDATES}
         self.live_enabled = False
         self.live_balance: dict[str, Decimal] | None = None
@@ -354,6 +356,7 @@ class Engine:
                                      status_reason="New candidate: collecting data (paper, research stage)."))
             # restore paper books from closed paper trades
             trades = (await s.execute(select(m.BotTrade).where(m.BotTrade.mode == "paper"))).scalars().all()
+            squawk_open = [t for t in trades if t.closed_at is None and t.strategy_id in SQUAWK_IDS]
             for spec in CANDIDATES:
                 self.paper_books[spec.id] = PaperBook(self.paper_start, peak=self.paper_start)
             for t in trades:
@@ -391,6 +394,10 @@ class Engine:
                 await set_control(s, "no_side_convention", {"value": "unknown", "at_ms": now_ms(),
                                                             "detail": {"discarded": conv}}, "bot")
                 discarded_convention = conv.get("value")
+        restored = await self.squawk.restore(squawk_open)
+        if restored:
+            await events.emit("TRADE", "INFO", f"SquawkBot: {restored} open paper position(s) restored after the restart",
+                              fault=False, reason="resting floor sells re-placed where one was resting (paper)")
         if discarded_convention:
             await events.emit("ORDER", "WARN", "Stored NO-side order format discarded: it came from an older probe "
                               "that could not tell the two readings apart", data={"discarded": discarded_convention},
@@ -488,6 +495,7 @@ class Engine:
         canceled = await self.live.cancel_all() if self.signer else 0
         for key, o in list(self.resting.items()):
             await self._end_resting(key, o, "CANCELED", "kill switch")
+        await self.squawk.halt_all("kill switch")
         await events.emit("RISK", "CRITICAL", "Kill switch: all trading stopped and open orders canceled",
                           actor=by, reason=reason or "kill switch turned on",
                           data={"canceled_orders": canceled},
@@ -974,6 +982,8 @@ class Engine:
                                   "confidence": sig.confidence, "z": fv.z if fv else None}
             if any(k[1] == ctx.slug for k in self.resting):
                 await self._manage_resting(ctx, cond, at)
+            if mk.horizon in ("5m", "15m", "1h"):
+                await self.squawk.on_tick(ctx, cond, sig, at)      # SquawkBot: its own profiles per window
             if mk.horizon in self.runtime.windows:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
@@ -1466,6 +1476,8 @@ class Engine:
                 continue    # live exits are left to resolution until exit fills are verified live
             if pos.strategy_id == "algo_ensemble":
                 continue    # judged on the model's view it would be sold against its own; held to settlement
+            if pos.strategy_id in SQUAWK_IDS:
+                continue    # SquawkBot has its own exits (stop, floor, take-profit)
             hold = p_up if pos.side == "UP" else 1 - p_up
             bid = ctx.book.best_bid if pos.side == "UP" else (Decimal(1) - ctx.book.best_ask
                                                                if ctx.book.best_ask is not None else None)
@@ -1481,6 +1493,7 @@ class Engine:
                 self.positions.pop(key, None)
 
     async def _close_positions(self, ctx: MarketCtx, outcome: str | None) -> None:
+        await self.squawk.on_settle(ctx, outcome)            # partial exits, floor sells, triggers graded
         for key, o in list(self.resting.items()):
             if o.slug == ctx.slug:
                 await self._end_resting(key, o, "EXPIRED", "window settled")
@@ -1762,6 +1775,7 @@ class Engine:
                          "limit": str(o.limit), "ask_at_call": str(o.quote_at_call), "contracts": str(o.contracts),
                          "placed_ms": o.placed_ms, "expires_ms": o.expires_ms} for o in list(self.resting.values())],
             "exposure": exposure, "settings_version": self.settings_version,
+            "squawk": self.squawk.snapshot(),
             "config_hash": self.runtime.config_hash(), "no_side_convention": self.live.no_side_convention,
         }
 

@@ -279,6 +279,31 @@ class BotTrade(Base):
     config_hash: Mapped[str] = mapped_column(String(16))
     trace_id: Mapped[str] = mapped_column(String(32), index=True)
     hour_utc: Mapped[int] = mapped_column(SmallInteger)
+    exit_price: Mapped[Decimal | None] = mapped_column(PRICE)
+    held_pnl: Mapped[Decimal | None] = mapped_column(PRICE)              # the same position held to resolution
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)       # SquawkBot: mode, stop settings, exit state
+
+
+class SquawkTrigger(Base):
+    """A SquawkBot trigger a halt or risk filter blocked, or a dip arming that never filled — graded at
+    settlement (D29, D39/D46)."""
+
+    __tablename__ = "squawk_triggers"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now(), index=True)
+    strategy_id: Mapped[str] = mapped_column(String(48), index=True)
+    slug: Mapped[str] = mapped_column(String(96), index=True)
+    asset: Mapped[str] = mapped_column(String(16))
+    horizon: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(24))                      # blocked | armed_unfilled
+    side: Mapped[str] = mapped_column(String(8))
+    price: Mapped[Decimal | None] = mapped_column(PRICE)
+    seconds_left: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    config_hash: Mapped[str] = mapped_column(String(16), default="")
+    outcome: Mapped[str | None] = mapped_column(String(8))
+    win: Mapped[bool | None] = mapped_column(Boolean)
+    ev_contract: Mapped[Decimal | None] = mapped_column(PRICE)
 
 
 class Strategy(Base):

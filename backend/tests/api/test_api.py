@@ -185,9 +185,12 @@ async def test_strategy_cannot_jump_straight_to_live(client: Any) -> None:
 
 @pytest.mark.hard_rule
 async def test_squawk_strategy_cannot_be_promoted_to_live_while_exits_are_unverified(client: Any) -> None:
+    from ticklock.api.state import redis
     from ticklock.db import models as m
     from ticklock.db.session import session_scope
     from ticklock.store import set_control
+    for key in await redis().keys("ticklock:rl:*"):     # sign-in attempts of earlier tests share one counter
+        await redis().delete(key)
     uid, secret = await admin_client(client, "admin-squawk@example.com")
     async with session_scope() as s:
         for sid in ("squawk_cross", "called_edge"):
@@ -203,6 +206,8 @@ async def test_squawk_strategy_cannot_be_promoted_to_live_while_exits_are_unveri
     async with session_scope() as s:
         assert (await s.get(m.Strategy, "squawk_cross")).status == "eligible"   # type: ignore[union-attr]
         await set_control(s, "live_switch", {"enabled": False}, "test")
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
 
 
 async def test_performance_and_markets_endpoints_answer_honestly_when_empty(client: Any) -> None:
@@ -338,6 +343,8 @@ async def test_squawk_backtest_job_runs_with_a_candidate_and_reports_both_fee_ba
     hold = res["strategies"]["squawk_cross"]["holdout"]
     assert hold["headline_basis"] == "market" and set(hold["by_fee"]) == {"market", "t095"}
     assert "crackerbot_same_markets" in res and "slugs" not in res
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
 
 
 async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) -> None:

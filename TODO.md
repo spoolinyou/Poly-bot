@@ -197,7 +197,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] M2 `squawk.py` pure entry/exit state machines + tests (41 tests incl. a property test: never oversell, never below the floor, never flip)
 - [x] M3 Settings (SquawkParams, per-window profiles), help group "squawkbot", API hard limits, Strategies overlay; bounds tests
 - [x] M4 Simulator `research/squawk_sim.py`, CLI (`python -m ticklock.research.edge squawk`), honest P&L (`research/pnl.py`), sweeps, backfill, nightly gate, dashboard job; fixtures with hand-computed fees (D67)
-- [ ] M5 Engine paper integration (both modes, floor sells, restart, halts), migration 0009
+- [x] M5 Engine paper integration (`engine/squawk_desk.py`: both modes, floor sells, restart, kill switch, triggers graded), migration 0009, Engine ↔ simulator parity test (D68)
 - [ ] M6 Dashboard `/squawk`, Settings group, Strategies/Bot grouping
 - [ ] M7 Deploy (backend, frontend), health check, E2E; server backtest + default sweep
 - [ ] M8 `docs/research/squawkbot-2026-11-30.md` (holdout only) and handoff
