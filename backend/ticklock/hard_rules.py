@@ -47,6 +47,18 @@ RESTING_MIN_SECONDS_LEFT: Final = 10         # …and is always gone ≥ 10 s be
 RESTING_MIN_THROUGH_TICKS: Final = 1         # paper fills a resting buy only when the ask trades through it
 HEARTBEAT_TIMEOUT_S: Final = 10              # dead-man switch: no heartbeat → cancel all open orders
 
+# ---------------------------------------------------------------- exits before resolution (SquawkBot, D63–D66)
+# Selling a held position early is UNVERIFIED on the venue (docs/market-mechanics.md, 2026-11-30): the docs
+# disagree on how a NO position is closed, and an oversized sell may open a short. While this is False no
+# sell intent passes the venue client, the live broker refuses exits, and no strategy that relies on
+# exits can be promoted to (or run in) live. Lifting it takes a code change, a DECISION and tests.
+LIVE_EXITS_ENABLED: Final = False
+EXIT_INTENTS: Final = frozenset({"ORDER_INTENT_SELL_LONG", "ORDER_INTENT_SELL_SHORT"})
+SQUAWK_MIN_SECONDS_LEFT: Final = 10          # a SquawkBot entry is never placed later than this before the close
+STOP_CONFIRM_MIN_MS: Final = 500             # a stop needs its trigger to hold at least this long (anti stop-hunt)
+EXIT_IOC_MAX_TICKS: Final = 2                # a stop's IOC sell is limited to ≥ price − 2 ticks (and ≥ the floor)
+EXIT_REST_MIN_SECONDS_LEFT: Final = 10       # a resting floor sell is gone at least this long before the close
+
 # ---------------------------------------------------------------- trade gate floors
 MIN_EDGE_FLOOR: Final = Decimal("0.01")      # settings may raise the 2¢ default, never below 1¢
 LOCKED_MIN_CONFIDENCE_FLOOR: Final = 0.90

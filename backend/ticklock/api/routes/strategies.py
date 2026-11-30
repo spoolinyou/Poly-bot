@@ -16,7 +16,7 @@ from ticklock.api.state import poke_engine, redis
 from ticklock.db import models as m
 from ticklock.research import stats as rstats
 from ticklock.store import get_control, set_control
-from ticklock.strategies import CANDIDATES, RESEARCH_ONLY
+from ticklock.strategies import CANDIDATES, RESEARCH_ONLY, live_block_reason
 
 router = APIRouter(tags=["strategies"])
 RUN_KEY = "ticklock:research:run"
@@ -78,6 +78,9 @@ async def set_stage(sid: str, body: StageIn, auth: Auth = Depends(require_role("
         raise HTTPException(400, f"Can't move from {cur} to {body.stage}. Live needs 'eligible', which only the "
                                  "nightly gate check grants.")
     if body.stage == "live":
+        blocked = live_block_reason(sid)
+        if blocked:
+            raise HTTPException(400, blocked[0].upper() + blocked[1:] + ".")
         live = await get_control(session, "live_switch", {"enabled": False})
         if not live.get("enabled"):
             raise HTTPException(400, "Turn the Live switch on (Bot page) before promoting a strategy.")

@@ -83,7 +83,16 @@ from ticklock.signals.engine import (
 from ticklock.signals.flipwatch import flip_watch
 from ticklock.signals.ledger import CallLedger, merge_restored, reads_from_log, side_price
 from ticklock.store import current_settings, get_control, set_control, upsert_market
-from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
+from ticklock.strategies import (
+    CANDIDATES,
+    CRACKERBOT,
+    EntryContext,
+    StrategySpec,
+    decide,
+    live_block_reason,
+    may_enter,
+    specs_for,
+)
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.client import VenueError, make_client
@@ -1143,6 +1152,8 @@ class Engine:
 
     def _mode_for(self, spec: StrategySpec) -> tuple[str, str]:
         stage = self.strategy_stage.get(spec.id, "research")
+        if live_block_reason(spec.id):
+            return "paper", stage          # hard rule: this strategy can't trade live (LIVE_EXITS_ENABLED off)
         if stage == "live" and self.live_enabled and self.signer is not None and not self.health.kill_switch:
             return "live", stage
         return "paper", stage
@@ -1156,6 +1167,8 @@ class Engine:
         mk = ctx.market
         theta = mk.fee_coefficient or DEFAULT_TAKER_THETA
         for spec in specs_for(self.runtime):
+            if spec.bot != CRACKERBOT:
+                continue                  # SquawkBot trades from its own path (_squawk)
             key = (spec.id, mk.slug)
             ectx = EntryContext(sig, mk.horizon, ctx.fv.seconds_left, mk.window_s, key in self.positions,
                                 ctx.p_spot, ctx.p_index_only,

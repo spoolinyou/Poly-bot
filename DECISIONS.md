@@ -959,3 +959,64 @@ equal columns. The full per-algo table stays on the market page.
 - Pull requests (anyone can open one now) always run CI on GitHub's machines, never on a
   self-hosted runner. Buttons still run only for the owner (D18); Fix with Claude answers only
   OWNER comments.
+
+## D62 — SquawkBot is built on the deployed branch; decisions continue at D62, migration 0009 (2026-11-30)
+- The build prompt said "new DECISIONS start at D53". On the branch the server runs
+  (`claude/ticklock-project-setup-58oowt`, last deploy 2026-11-30 17:44 UTC) D53–D61 already exist; `main`
+  stops at D52 (merge of PR #37) and is 48 commits behind. Building on `main` would have rolled back
+  D53–D61 on the next deploy (the D47 trap). **Chosen:** start from the deployed branch (merged with `main`,
+  which adds nothing), number new entries from D62, use migration **0009** (no branch has a 0009).
+- Alternative: renumber the existing D53–D61 — rejected; other docs and commits cite them.
+
+## D63 — SquawkBot: a second bot that enters on price and time left and exits with a stop (2026-11-30, owner's request)
+- Two strategies under bot family `squawk` (`StrategySpec.bot`): `squawk_cross` ("SquawkBot · threshold") and
+  `squawk_dip` ("SquawkBot · dip"). Each has its own PaperBook, stage and P&L; the UI also shows a SquawkBot total.
+- All rules are pure code in `backend/ticklock/squawk.py` (no I/O): the entry state machine (threshold
+  confirm, per-(strategy, slug) dip arming) and the exit state machine (stop trigger with confirmation,
+  floor, IOC then resting floor sell, take-profit). The Engine and the simulator (`research/squawk_sim.py`)
+  call the same functions; a parity test feeds both the same book stream.
+- "The risk filters and halts in NO_ENTRY" are read as the two non-model members of NO_ENTRY: a halt
+  (`Conditions.halt_reasons`, incl. the kill switch) and a risk filter (`Conditions.risk_reasons`: spread,
+  thin/spoof-like book, chop, volatility spike, macro event). Model states (WATCHING, FLIPPED,
+  LOCKED_AT_RISK) don't gate SquawkBot because it doesn't trade on the model — except with the optional
+  `require_model_agree` filter (CALLED/LOCKED on the same side). A blocked trigger is still recorded and
+  graded at settlement (D29), in table `squawk_triggers`.
+- Prices: UP buys at the best ask, DOWN at 1 − best bid; the held position is valued at its sell price
+  (UP best bid, DOWN 1 − best ask). Only aged, unflagged levels count (D30). Sizes are capped by the
+  usual 20% depth rule, the 3%-of-balance risk cap, exposure caps and loss breakers.
+- Positions stay keyed (strategy_id, slug); one entry per market by default; no re-entry after a stop by default.
+
+## D64 — Live exits stay off until selling early is verified; fee coefficient is now 0.11 (2026-11-30)
+- docs.polymarket.us (read 2026-11-30, `docs/market-mechanics.md` "Selling before resolution"): UP can be
+  sold with `ORDER_INTENT_SELL_LONG`, but how a NO position is closed is contradictory (SELL_SHORT in the
+  API enum vs "buy YES back" on the Orders page), SELL_SHORT's price terms are the open NO-side question,
+  and an oversized sell can open a short. Selling pays the taker fee; settlement pays none.
+- **Chosen:** hard rule `LIVE_EXITS_ENABLED = False`. While False: `validate_order` refuses every sell intent,
+  `LiveBroker.submit_exit` refuses, the Engine runs SquawkBot in paper whatever its stage, the API refuses a
+  promotion to live and the nightly gate never auto-promotes it. Tests in `test_hard_rules.py` and
+  `tests/api/test_api.py`.
+- **Fee finding:** the live market list shows `feeCoefficient: 0.11` on 16/16 open Up/Down markets (the
+  app Tier 1 taker rate since 2026-11-25), above the 0.095 fallback D35 called the highest tier. API
+  orders pay 0.0695 per the docs. The SquawkBot simulator reports P&L at the market's own Θ and at 0.095
+  ("conservative", as asked) — and the headline uses whichever of the two costs more, so the headline can't
+  understate fees. Flagged: 0.095 is no longer the worst case; the Engine's fallback is unchanged.
+- Alternative: implement live exits with SELL_LONG only for UP — rejected until one real order proves a sell
+  closes without flipping.
+
+## D65 — A resting exit sell may outlive a fast move only if it can't hurt (2026-11-30)
+- The hard rule "cancel resting orders on fast moves" stays exactly as D46 implements it for entries.
+- A resting exit sell (the floor sell after a stop) is exempt, because cancelling it on a fast move —
+  usually the move that triggered the stop — would leave the position unprotected. It is exempt only when
+  all three hold, checked by `squawk.exit_order_problem` before every placement and every tick:
+  (1) its quantity never exceeds the held quantity; (2) its price is never below the floor
+  (entry − max loss per share); (3) it can never open or flip a position (sell side = held side, reduce-only).
+  Any failure cancels it at once. Hard-rule tests cover each condition.
+
+## D66 — Halts, the dead-man switch and the kill switch cancel exit sells too (2026-11-30)
+- On a halt, a lost heartbeat or the kill switch, resting exit sells are cancelled like every other order
+  and the position rides to resolution (the dead-man cancel-all already covers live orders; paper follows
+  the same rule). Risk filters (spread, thin book, chop…) never block an exit: they only stop entries.
+- On restart the Engine re-places paper floor sells for SquawkBot positions still open (live has none).
+- While a market is halted no exit order is sent (a halt stops all new orders); a position that was only
+  holding keeps its stop and may fire after the halt clears. A position whose floor sell was cancelled by
+  the halt stays RIDING to resolution, as asked: no second floor sell after a halt.

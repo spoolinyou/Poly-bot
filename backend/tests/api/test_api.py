@@ -183,6 +183,28 @@ async def test_strategy_cannot_jump_straight_to_live(client: Any) -> None:
     assert r.status_code in (400, 409)
 
 
+@pytest.mark.hard_rule
+async def test_squawk_strategy_cannot_be_promoted_to_live_while_exits_are_unverified(client: Any) -> None:
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    from ticklock.store import set_control
+    uid, secret = await admin_client(client, "admin-squawk@example.com")
+    async with session_scope() as s:
+        for sid in ("squawk_cross", "called_edge"):
+            row = await s.get(m.Strategy, sid)
+            if row is None:
+                s.add(m.Strategy(id=sid, name=sid, version=1, description="", params={}, status="eligible"))
+            else:
+                row.status = "eligible"
+        await set_control(s, "live_switch", {"enabled": True}, "test")
+    r = await client.post("/api/strategies/squawk_cross/stage",
+                          json={"stage": "live", "code": await fresh_code(uid, secret), "reason": "try"})
+    assert r.status_code == 400 and "LIVE_EXITS_ENABLED" in r.text
+    async with session_scope() as s:
+        assert (await s.get(m.Strategy, "squawk_cross")).status == "eligible"   # type: ignore[union-attr]
+        await set_control(s, "live_switch", {"enabled": False}, "test")
+
+
 async def test_performance_and_markets_endpoints_answer_honestly_when_empty(client: Any) -> None:
     await make_user("viewer@example.com")
     await login(client, "viewer@example.com")

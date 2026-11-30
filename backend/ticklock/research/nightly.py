@@ -30,7 +30,7 @@ from ticklock.research.backfill import run_backfill
 from ticklock.research.dataset import load_markets
 from ticklock.settings import get_settings
 from ticklock.store import current_settings, get_control, set_control
-from ticklock.strategies import CANDIDATES, specs_for
+from ticklock.strategies import CANDIDATES, live_block_reason, specs_for
 
 log = logging.getLogger("ticklock.research")
 
@@ -143,12 +143,8 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
                                "paper_trades_200": ps.n >= hard_rules.GATE_LIVE_MIN_PAPER_TRADES,
                                "inside_backtest_ci": inside, "no_hard_rule_breaches": breaches == 0}
                 per[spec.id]["gate_live"] = {"checks": live_checks, "paper": ps.as_dict(), "days": days}
-                if all(live_checks.values()):
-                    new, reason = "eligible", "Eligible for live: paper results held up for 2+ weeks"
-                    if runtime.auto_promote:
-                        new, reason = "live", "auto-promoted (setting on): live at 25% size for 2 weeks"
-                elif current == "eligible":
-                    new, reason = "paper", "paper results drifted outside the backtest CI → back to paper"
+                new, reason = after_live_gate(spec.id, current, all(live_checks.values()), runtime.auto_promote,
+                                              new, reason)
             if current == "live":
                 rows, _ = await _stage_stats(spec.id, "live")
                 ls = stats.trade_stats([float(r.pnl or 0) for r in rows])
@@ -189,6 +185,22 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
         await events.emit("SYSTEM", "ERROR", "Nightly research failed", reason=report["error"],
                           fix="Use 'Analyze with Claude' on this entry; research retries tomorrow.")
     return report
+
+
+def after_live_gate(spec_id: str, current: str, passed: bool, auto_promote: bool, new: str,
+                    reason: str) -> tuple[str, str]:
+    """Stage after the live gate check of a paper/eligible strategy. Auto-promote never takes a strategy
+    live that the hard rules keep out of live (SquawkBot while LIVE_EXITS_ENABLED is off)."""
+    if passed:
+        new, reason = "eligible", "Eligible for live: paper results held up for 2+ weeks"
+        blocked = live_block_reason(spec_id)
+        if auto_promote and blocked:
+            reason += f" — not auto-promoted: {blocked}"
+        elif auto_promote:
+            new, reason = "live", "auto-promoted (setting on): live at 25% size for 2 weeks"
+    elif current == "eligible":
+        new, reason = "paper", "paper results drifted outside the backtest CI → back to paper"
+    return new, reason
 
 
 async def _hard_rule_breaches(strategy_id: str, since: datetime | None) -> int:

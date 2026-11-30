@@ -12,7 +12,14 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from ticklock import hard_rules
 from ticklock.signals.engine import Signal, State
+
+CRACKERBOT = "crackerbot"
+SQUAWK = "squawk"
+# Bot families whose strategies sell before resolution (stops, take-profits): they can't go live
+# while selling early is unverified on the venue (hard_rules.LIVE_EXITS_ENABLED, D64).
+EXIT_BOTS = frozenset({SQUAWK})
 
 
 @dataclass(frozen=True)
@@ -22,6 +29,7 @@ class StrategySpec:
     version: int
     description: str
     params: dict[str, Any] = field(default_factory=dict)
+    bot: str = CRACKERBOT          # which bot the strategy belongs to (the UI groups by it)
 
 
 @dataclass
@@ -67,6 +75,8 @@ def may_enter(sig: Signal) -> bool:
 
 
 def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Intent | None:
+    if spec.bot != CRACKERBOT:
+        return None                    # other bots decide in their own module (SquawkBot: ticklock.squawk)
     sig = ctx.signal
     if sig.side is None or ctx.has_position or not may_enter(sig):
         return None
@@ -134,7 +144,7 @@ def _ensemble_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: floa
                   p_up=float(e["p_up"]), confidence=float(e["conf"]), edge=float(e["edge"]), price=float(e["price"]))
 
 
-CANDIDATES: list[StrategySpec] = [
+CRACKERBOT_SPECS: list[StrategySpec] = [
     StrategySpec("called_edge", "Edge at the call", 1,
                  "Buy the called side whenever the signal is CALLED or LOCKED and the edge after fees "
                  "and slippage clears the minimum."),
@@ -168,6 +178,32 @@ CANDIDATES: list[StrategySpec] = [
                   "min_weight": 0.65, "max_age_ms": 15_000}),
 ]
 
+# SquawkBot (D63): enters on price and time left, exits with a stop-loss. Its rules live in
+# ticklock.squawk (pure, shared by the Engine and the simulator); its settings in RuntimeSettings.squawk.
+SQUAWK_SPECS: list[StrategySpec] = [
+    StrategySpec("squawk_cross", "SquawkBot · threshold", 1,
+                 "Buy the side whose price is at least the entry threshold (default 80¢, never above 90¢) once the "
+                 "window has 5 minutes or less left, if the price holds for 1.5 s on rested (non-spoof) size. "
+                 "A stop sells below the trigger, never under the floor (entry − max loss per share); the rest "
+                 "rides to resolution. Paper only until selling early is verified on the venue.", bot=SQUAWK),
+    StrategySpec("squawk_dip", "SquawkBot · dip", 1,
+                 "Arm when a side touches the touch price (default 80¢), then buy that side if it dips to the dip "
+                 "price (default 70¢) in the buy window; disarm below the disarm price (60¢), at the close or after "
+                 "a timeout. Same stop as the threshold mode. Dip buys fill more often on calls going wrong "
+                 "(D39/D46): the report shows armed-but-unfilled markets beside the fills.", bot=SQUAWK),
+]
+
+CANDIDATES: list[StrategySpec] = CRACKERBOT_SPECS + SQUAWK_SPECS
+
+
+def live_block_reason(spec_id: str) -> str | None:
+    """Why a strategy may not trade live whatever its stage (hard rule), or None."""
+    spec = by_id(spec_id)
+    if spec is not None and spec.bot in EXIT_BOTS and not hard_rules.LIVE_EXITS_ENABLED:
+        return ("SquawkBot sells before resolution, which is not verified on the venue yet "
+                "(hard rule LIVE_EXITS_ENABLED is off): it stays in paper")
+    return None
+
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),
 # complete-set gaps can't exist on a one-book venue (DECISIONS D16), Kalshi cross-venue is off.
 RESEARCH_ONLY = ["maker_quotes", "complete_set", "kalshi_cross_venue"]
@@ -184,7 +220,7 @@ def specs_for(runtime: Any) -> list[StrategySpec]:
         "early_edge": {"max_frac_elapsed": sp.early_edge_max_frac_elapsed,
                        "min_confidence": sp.early_edge_min_confidence, "min_edge": float(sp.early_edge_min_edge)},
     }
-    return [StrategySpec(c.id, c.name, c.version, c.description, {**c.params, **over.get(c.id, {})})
+    return [StrategySpec(c.id, c.name, c.version, c.description, {**c.params, **over.get(c.id, {})}, c.bot)
             for c in CANDIDATES]
 
 

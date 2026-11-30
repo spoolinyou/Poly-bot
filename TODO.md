@@ -191,3 +191,14 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 32. Actions minutes (D59)
 - [x] CI split (backend / frontend); estimated −8 to −9 billable minutes per dashboard-only push
 - [ ] Owner: GitHub → Settings → Billing and plans (payment method or budget), then re-press deploy-frontend for D58
+
+## 33. SquawkBot — second bot: price + time-left entries, stop-loss exits (D62–D66+)
+- [x] M1 Verification: sells before resolution (market-mechanics 2026-11-30); hard rule LIVE_EXITS_ENABLED = False with tests; D62–D66
+- [ ] M2 `squawk.py` pure entry/exit state machines + tests
+- [ ] M3 Settings (SquawkParams, per-window profiles), help group "squawkbot", API
+- [ ] M4 Simulator `research/squawk_sim.py`, CLI, stats, sweeps; fixtures with hand-computed fees; parity test
+- [ ] M5 Engine paper integration (both modes, floor sells, restart, halts), migration 0009
+- [ ] M6 Dashboard `/squawk`, Settings group, Strategies/Bot grouping
+- [ ] M7 Deploy (backend, frontend), health check, E2E; server backtest + default sweep
+- [ ] M8 `docs/research/squawkbot-2026-11-30.md` (holdout only) and handoff
+- [ ] Live exits: verify SELL_LONG closes an UP position and how a DOWN position closes (one small live order each, owner present), then a DECISION to lift LIVE_EXITS_ENABLED

@@ -163,3 +163,34 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
   for API orders by ~0.6¢ at 50¢, never understates). ✅ docs; the live market list's coefficient after
   this change is to be re-read by the next health check.
 
+
+## Selling before resolution — SquawkBot exits (checked 2026-11-30)
+
+Pages read 2026-11-30: [Orders & Trading](https://docs.polymarket.us/concepts/orders),
+[Create Order](https://docs.polymarket.us/api-reference/orders/create-order),
+[Close Position](https://docs.polymarket.us/api-reference/orders/close-position-order),
+[Sell early](https://docs.polymarket.us/learn/trading/basics/sell-early),
+[Buying Yes vs selling No](https://docs.polymarket.us/learn/trading/basics/buying-yes-vs-selling-no),
+[Collateral and margin](https://docs.polymarket.us/market-structure/collateral-and-margin),
+[Positions](https://docs.polymarket.us/api-reference/portfolio/get-user-positions),
+[Fee Schedule](https://docs.polymarket.us/fees), [Contract settlement](https://docs.polymarket.us/learn/markets/contract-settlement),
+[Order management](https://docs.polymarket.us/trader-guide/order-management). No signed account is available to the build,
+so nothing below was confirmed by an order; the public market list was read live.
+
+| Question | Finding | Status |
+|---|---|---|
+| (a) Sell a held UP (YES) position early | "You can close your position at any time" (Sell early). Intent `ORDER_INTENT_SELL_LONG` = "Sell YES contracts" (Create Order enum). Price is in YES terms ("the price always refers to the YES side", Orders) | ✅ docs · ❓ not confirmed by a live order |
+| (a) Exit a held DOWN (NO) position | **The docs disagree.** Create Order enum: `ORDER_INTENT_SELL_SHORT` = "Sell NO contracts". Orders page: "Close a losing NO position — Buy YES back"; Collateral: "reduce or close a short … by buying back the yes contracts you sold" (→ `BUY_LONG`). Which one closes the position, and whether a SELL_SHORT price is YES or NO terms (the open NO-side question in §5), is not stated | ❓ **UNVERIFIED** |
+| (a) Selling more than held | Not stated. Collateral: "Shorting lets you take the opposite side of a market by selling a yes contract without owning it" with $1.00 margin per contract → an oversized SELL_LONG plausibly opens a short (flips the position). No reduce-only flag is documented | ❓ UNVERIFIED — SquawkBot never sends a sell above the held quantity (hard rule) |
+| (a) Close-position endpoint | `POST /v1/order/close-position`: "This will sell all contracts held in the specified market"; fields `marketSlug`, `slippageTolerance` ("for market orders"), no price, quantity or time in force | ✅ docs — never used: no limit price (limit-only rule) |
+| (a) Position sign | `GET /v1/portfolio/positions` → `netPositionDecimal` ("Net position quantity as a decimal string"), `qtyBoughtDecimal`, `qtySoldDecimal`; the sign of a NO/short position is not documented | ❓ UNVERIFIED |
+| (b) Fee on selling | Same taker formula: Fee Schedule "Example 3: Sell 100 contracts at $0.30 … Seller (taker): 0.0695 × 100 × 0.30 × 0.70". API taker Θ = 0.0695 ("no matter your recent volume"); maker fills no fee (effective 2026-11-25 21:45 ET); "Fees are only charged when a trade executes" | ✅ docs |
+| (b) Fee on settlement | None stated: "Winning contracts settle at $1.00 … Losing contracts settle at $0.00" (Contract settlement); "payout $1.00 per contract" (Crypto Schema) | ✅ docs (no fee mentioned) |
+| (c) Resting GTD sell | `TIME_IN_FORCE_GOOD_TILL_DATE` + `goodTillTime` and post-only `participateDontInitiate` are on Create Order with no restriction by intent; no limit on `goodTillTime` stated | ✅ docs (no restriction stated) · ❓ not confirmed by a live order |
+| Live fee coefficient | Live `GET /v1/markets?categories=crypto&closed=false` (2026-11-30): **16 of 16** open Up/Down markets list `feeCoefficient: 0.11` (the app Tier 1 rate since 2026-11-25), `minimumTradeQty: 0.01`, tick 0.01 | ✅ live. Note: 0.11 is above the 0.095 fallback, so 0.095 is no longer the worst case (DECISIONS D64) |
+
+**Consequence (hard rule):** `LIVE_EXITS_ENABLED = False` in `backend/ticklock/hard_rules.py`. While it is
+False no SquawkBot strategy can reach live (API, nightly gate and Engine all refuse; tests in
+`tests/test_hard_rules.py`). SquawkBot stops and take-profits run in paper only. To lift it: confirm with
+one small live order per direction (UP sell via SELL_LONG; DOWN exit via SELL_SHORT *or* BUY_LONG, plus its
+price terms) that the position closes and never flips, then change the constant with a DECISION and tests.
