@@ -64,8 +64,9 @@ export default function PerformancePage() {
   const mode = (params.get("mode") ?? "paper") as "paper" | "live" | "backtest";
   const strategy = params.get("strategy") ?? "";
   const days = params.get("days") ?? "30";
+  const bot = params.get("bot") ?? "";
   const [bd, setBd] = useState<"state" | "asset" | "horizon" | "strategy" | "hour">("state");
-  const q = useMemo(() => new URLSearchParams({ mode, days, ...(strategy ? { strategy } : {}) }).toString(), [mode, days, strategy]);
+  const q = useMemo(() => new URLSearchParams({ mode, days, ...(strategy ? { strategy } : {}), ...(bot ? { bot } : {}) }).toString(), [mode, days, strategy, bot]);
   const perf = useApi<Perf>(`/api/performance?${q}`, [q]);
   const sig = useApi<Sig>(`/api/performance/signals?days=${days}`, [days]);
   const setP = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
@@ -76,6 +77,9 @@ export default function PerformancePage() {
       <div className="flex flex-wrap items-end gap-2">
         <TitleBlock index="05" label="Performance" title="Performance" sub="Paper and live never mixed · every rate with its sample and 95% CI." />
         <Tabs value={mode} onChange={(v) => setP("mode", v)} options={[{ value: "paper", label: "Paper" }, { value: "live", label: "Live" }, { value: "backtest", label: "Backtest" }]} />
+        <select aria-label="Bot" className="input select-pill" value={bot} onChange={(e) => { const p = new URLSearchParams(params); if (e.target.value) p.set("bot", e.target.value); else p.delete("bot"); p.delete("strategy"); setParams(p, { replace: true }); }}>
+          <option value="">All bots</option><option value="crackerbot">CrackerBot</option><option value="squawk">SquawkBot</option>
+        </select>
         <select aria-label="Strategy" className="input select-pill" value={strategy} onChange={(e) => setP("strategy", e.target.value)}>
           <option value="">All strategies</option>
           {(perf.data?.strategies ?? []).map((s) => <option key={s} value={s}>{s}</option>)}

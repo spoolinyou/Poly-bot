@@ -347,6 +347,43 @@ async def test_squawk_backtest_job_runs_with_a_candidate_and_reports_both_fee_ba
         await redis().delete(key)
 
 
+async def test_squawk_page_shows_the_honest_figure_for_paper_trades_only(client: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    await admin_client(client, "sqpage@example.com")
+    now = datetime.now(UTC)
+    async with session_scope() as s:
+        for i, (mode, pnl, held) in enumerate([("paper", "0.79", "0.79"), ("paper", "-1.24", "0.79"), ("live", "9", "9")]):
+            s.add(m.BotTrade(id=f"sq{i}", mode=mode, slug=f"btc-updown-15m-{i}", asset="btc", horizon="15m", side="UP",
+                             qty=Decimal("5.78"), avg_cost=Decimal("0.85"), fees=Decimal("0.08"), slippage=Decimal("0"),
+                             state_at_entry="SQUAWK", confidence_at_entry=0, edge_at_entry=0,
+                             opened_at=now - timedelta(hours=3 - i), closed_at=now - timedelta(hours=2 - i),
+                             exit_reason="STOP_FLOOR_FILLED" if i == 1 else "RESOLVED_WIN", outcome="WIN",
+                             pnl=Decimal(pnl), held_pnl=Decimal(held), strategy_id="squawk_cross", strategy_version=1,
+                             config_hash="x", trace_id="t", hour_utc=1,
+                             details={"trigger": "0.70", "floor": "0.65", "seconds_left": 290}))
+        s.add(m.SquawkTrigger(strategy_id="squawk_cross", slug="x", asset="btc", horizon="15m", kind="blocked",
+                              side="UP", price=Decimal("0.85"), reason="risk filter: wide spread", outcome="UP",
+                              win=True, ev_contract=Decimal("0.136")))
+    r = await client.get("/api/squawk?mode=paper&days=7")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["label"] == "PAPER" and d["live_exits_enabled"] is False
+    c = d["combined"]
+    assert c["n"] == 2 and abs(c["net_pnl"] - (0.79 - 1.24)) < 1e-9 and c["win_ci"] is not None
+    assert c["stops"]["n"] == 1 and abs(c["stops"]["net_vs_hold"] - (-1.24 - 0.79)) < 1e-9
+    assert d["triggers"]["blocked"]["n"] == 1 and d["triggers"]["blocked"]["won"] == 1
+    assert {t["id"] for t in d["trades"]} == {"sq0", "sq1"}                  # never the live one
+    p = (await client.get("/api/performance?mode=paper&bot=squawk&days=7")).json()
+    assert p["stats"]["n"] == 2 and set(p["strategies"]) == {"squawk_cross", "squawk_dip"}
+    st = (await client.get("/api/strategies")).json()["strategies"]
+    assert {x["id"]: x["bot"] for x in st}["squawk_dip"] == "squawk"
+    assert next(x for x in st if x["id"] == "squawk_dip")["live_blocked"]
+
+
 async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) -> None:
     from ticklock.api.state import redis
     async for k in redis().scan_iter("ticklock:rl:*"):       # earlier tests share this test IP's login budget

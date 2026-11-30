@@ -1756,7 +1756,8 @@ class Engine:
             books[sid] = {"equity": str(b.equity), "realized": str(b.realized),
                           "today": str(sum((t.pnl for t in b.closed if t.closed_at >= day_start), Decimal(0))),
                           "breakers": br.reasons, "size_multiplier": str(br.size_multiplier),
-                          "stage": self.strategy_stage.get(sid, "research")}
+                          "stage": self.strategy_stage.get(sid, "research"),
+                          "bot": next((c.bot for c in CANDIDATES if c.id == sid), CRACKERBOT)}
         exposure: dict[str, dict[str, str]] = {"paper": {}, "live": {}}
         for p in list(self.positions.values()):
             bucket: dict[str, str] = exposure[p.mode]

@@ -46,7 +46,8 @@ async def strategies(auth: Auth = Depends(require_user), session: AsyncSession =
     for spec in CANDIDATES:
         r = rows.get(spec.id)
         out.append({
-            "id": spec.id, "name": spec.name, "description": spec.description,
+            "id": spec.id, "name": spec.name, "description": spec.description, "bot": spec.bot,
+            "live_blocked": live_block_reason(spec.id),
             "stage": r.status if r else "research", "status_reason": r.status_reason if r else "",
             "research_only": spec.id in RESEARCH_ONLY,
             "stats": (r.stats if r else {}) or {}, "gate_report": (r.gate_report if r else {}) or {},

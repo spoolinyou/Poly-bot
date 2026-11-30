@@ -1,11 +1,11 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Card, Confirm, ErrorBox, Spinner, Toggle } from "../components/ui";
 import { post, put } from "../lib/api";
 import { ago } from "../lib/format";
 import { useApi } from "../lib/hooks";
-import { fmtSetting, fromInput, getPath, setPath, toInput, type HelpEntry, type S } from "../lib/settings";
+import { fmtSetting, fromInput, getPath, mmss, parseMmss, setPath, toInput, type HelpEntry, type S } from "../lib/settings";
 
 export type Bounds = Record<string, { minimum?: number; maximum?: number; exclusiveMinimum?: number; exclusiveMaximum?: number; options?: string[] }>;
 export type Resp = {
@@ -24,6 +24,26 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
   exit_policy: { exit_if_better: "Sell early if the price beats holding", hold: "Always hold to settlement" },
 };
 export const BACKTEST_DRAFT_KEY = "ticklock:backtest-draft";
+const COINS = ["btc", "eth", "sol", "xrp"];
+const SQ_WINDOWS: [string, string][] = [["m15", "15-minute windows"], ["m5", "5-minute windows"], ["h1", "1-hour windows"]];
+const SQ_PARTS: [string, (f: string) => boolean][] = [
+  ["Window", (f) => ["enabled", "coins", "cross_enabled", "dip_enabled", "require_model_agree", "max_entries_per_market", "reenter_after_stop"].includes(f)],
+  ["Threshold entry", (f) => f.startsWith("entry_m") || ["min_seconds_left", "confirm_ms"].includes(f)],
+  ["Dip entry", (f) => ["touch_price", "touch_max_seconds_left", "dip_price", "buy_max_seconds_left", "dip_disarm_price", "arm_timeout_s", "entry_order"].includes(f)],
+  ["Threshold exit (stop)", (f) => f.startsWith("cross_stop.")],
+  ["Dip exit (stop)", (f) => f.startsWith("dip_stop.")],
+];
+
+/** A text box that shows and takes min:sec, stored as seconds. Keeps what is being typed until it parses. */
+function MmssInput({ id, value, onChange }: { id: string; value: unknown; onChange: (v: number) => void }) {
+  const [text, setText] = useState(mmss(value));
+  useEffect(() => { setText(mmss(value)); }, [value]);
+  const bad = Number.isNaN(parseMmss(text));
+  return (
+    <input id={id} className={clsx("input num w-28", bad && "border-down")} value={text} placeholder="m:ss"
+      onChange={(e) => { setText(e.target.value); const n = parseMmss(e.target.value); if (!Number.isNaN(n)) onChange(n); }} />
+  );
+}
 
 function Range({ b, unit }: { b?: Bounds[string]; unit: string }) {
   if (!b || b.options) return null;
@@ -50,6 +70,17 @@ export function Field({ path, h, s, defaults, bounds, set, presets }: {
           <button key={p} type="button" className={clsx("rounded-lg border px-2 py-2 text-xs capitalize", v === p ? "border-info bg-info/10 text-info" : "border-line text-muted")} onClick={() => set(path, p)}>
             {p}{p !== "custom" && <><br /><span className="num">{(Number(presets[p].risk) * 100).toFixed(1)}% · {Number(presets[p].kelly).toFixed(3)} Kelly</span></>}
           </button>
+        ))}
+      </div>
+    );
+  } else if (h.unit === "mmss") {
+    input = <div className="flex items-center gap-2"><MmssInput id={id} value={v} onChange={(n) => set(path, n)} /><span className="text-xs text-muted">min:sec</span></div>;
+  } else if (path.startsWith("squawk.") && path.endsWith(".coins")) {
+    const cur: string[] = v ?? [];
+    input = (
+      <div className="flex flex-wrap gap-3 text-sm">
+        {COINS.map((o) => (
+          <label key={o} className="flex items-center gap-1.5"><input type="checkbox" checked={cur.includes(o)} onChange={(e) => set(path, e.target.checked ? [...cur, o] : cur.filter((x) => x !== o))} />{o.toUpperCase()}</label>
         ))}
       </div>
     );
@@ -91,12 +122,12 @@ export function Field({ path, h, s, defaults, bounds, set, presets }: {
   } else if (h.unit === "text") {
     input = <input id={id} className="input" value={String(v ?? "")} onChange={(e) => set(path, e.target.value)} />;
   } else {
-    const step = h.unit === "pct" || h.unit === "cents" ? 0.1 : h.unit === "ratio" ? 0.01 : h.unit === "sigma" ? 0.1 : 1;
+    const step = h.unit === "pct" || h.unit === "cents" ? 0.1 : h.unit === "price" ? 1 : h.unit === "ratio" ? 0.01 : h.unit === "sigma" ? 0.1 : h.unit === "ms" ? 100 : 1;
     input = (
       <div className="flex items-center gap-2">
         <input id={id} type="number" className="input num w-32" step={step} value={toInput(h.unit, v)}
           onChange={(e) => set(path, fromInput(h.unit, e.target.value))} />
-        <span className="text-xs text-muted">{h.unit === "pct" ? "%" : h.unit === "cents" ? "¢ per $1" : h.unit === "sigma" ? "σ" : h.unit === "seconds" ? "s" : h.unit === "usd" ? "$" : h.unit === "contracts" ? "contracts" : ""}</span>
+        <span className="text-xs text-muted">{h.unit === "pct" ? "%" : h.unit === "cents" ? "¢ per $1" : h.unit === "price" ? "¢" : h.unit === "sigma" ? "σ" : h.unit === "seconds" ? "s" : h.unit === "ms" ? "ms" : h.unit === "usd" ? "$" : h.unit === "contracts" ? "contracts" : ""}</span>
       </div>
     );
   }
@@ -169,6 +200,35 @@ export default function SettingsPage() {
       {Object.entries(C.groups).map(([g, title]) => {
         const paths = Object.keys(C.help).filter((p) => C.help[p].group === g && visible(p));
         if (paths.length === 0) return null;
+        if (g === "squawkbot") {
+          const field = (p: string) => <Field key={p} path={p} h={C.help[p]} s={draft} defaults={C.defaults} bounds={C.bounds} set={set} presets={C.presets} />;
+          return (
+            <Card key={g} title={title}>
+              <p className="mb-3 text-xs text-muted">SquawkBot trades paper only until selling before resolution is verified on the venue (hard rule, see <Link className="underline" to="/squawk">the SquawkBot page</Link>). Times are min:sec. Each window length has its own profile; the threshold and dip modes keep separate stop settings.</p>
+              <div className="mb-3 grid gap-3 lg:grid-cols-3">{paths.filter((p) => !/^squawk\.(m5|m15|h1)\./.test(p)).map(field)}</div>
+              {SQ_WINDOWS.map(([w, wname]) => {
+                const wp = paths.filter((p) => p.startsWith(`squawk.${w}.`));
+                if (!wp.length) return null;
+                const on = !!getPath(draft, `squawk.${w}.enabled`);
+                return (
+                  <details key={w} className="mb-2 rounded-lg border border-line p-2" open={w === "m15" || !!needle} data-squawk-window={w}>
+                    <summary className="cursor-pointer text-sm font-medium">{wname} <span className={clsx("ml-2 text-xs", on ? "text-up" : "text-muted")}>{on ? "on" : "off"}</span></summary>
+                    {SQ_PARTS.map(([part, test]) => {
+                      const pp = wp.filter((p) => test(p.slice(`squawk.${w}.`.length)));
+                      if (!pp.length) return null;
+                      return (
+                        <div key={part} className="mt-3">
+                          <div className="eyebrow mb-2">{part}</div>
+                          <div className="grid gap-3 lg:grid-cols-2">{pp.map(field)}</div>
+                        </div>
+                      );
+                    })}
+                  </details>
+                );
+              })}
+            </Card>
+          );
+        }
         return (
           <Card key={g} title={title}>
             <div className="grid gap-3 lg:grid-cols-2">

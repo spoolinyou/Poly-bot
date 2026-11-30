@@ -198,7 +198,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] M3 Settings (SquawkParams, per-window profiles), help group "squawkbot", API hard limits, Strategies overlay; bounds tests
 - [x] M4 Simulator `research/squawk_sim.py`, CLI (`python -m ticklock.research.edge squawk`), honest P&L (`research/pnl.py`), sweeps, backfill, nightly gate, dashboard job; fixtures with hand-computed fees (D67)
 - [x] M5 Engine paper integration (`engine/squawk_desk.py`: both modes, floor sells, restart, kill switch, triggers graded), migration 0009, Engine ↔ simulator parity test (D68)
-- [ ] M6 Dashboard `/squawk`, Settings group, Strategies/Bot grouping
+- [x] M6 Dashboard `/squawk` (rule-8 P&L cards, equity, breakdown, trades with price-path chart, open positions, triggers, backtest form + side-by-side), Settings group, Strategies/Bot grouping, `?bot=` on Performance (D69)
 - [ ] M7 Deploy (backend, frontend), health check, E2E; server backtest + default sweep
 - [ ] M8 `docs/research/squawkbot-2026-11-30.md` (holdout only) and handoff
 - [ ] Live exits: verify SELL_LONG closes an UP position and how a DOWN position closes (one small live order each, owner present), then a DECISION to lift LIVE_EXITS_ENABLED

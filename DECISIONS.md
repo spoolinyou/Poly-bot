@@ -1069,3 +1069,20 @@ equal columns. The full per-algo table stays on the market page.
   while live exits are off; the kill switch cancels SquawkBot's paper floor sells (position rides) and its
   resting dip buys.
 - `exit_policy = exit_if_better` never touches SquawkBot positions (they have their own exits).
+
+## D69 — SquawkBot on the dashboard (2026-11-30)
+- New page `/squawk` (nav "SquawkBot", all signed-in members; the backtest form is admin-only). Tabs Paper /
+  Live / Backtest, never mixed. Every P&L card is the rule-8 figure from `research/pnl.py`: net P&L after
+  fees and slippage with its label (PAPER / LIVE / BACKTEST, and in-sample / holdout), n and win rate with a
+  Wilson 95% CI, EV per trade and per $1 contract with 95% CIs clustered by clock hour, fees, slippage, max
+  drawdown, profit factor, the break-even win rate at the average entry, the stop count and the stops' net
+  effect against holding (saved on losers / cost on winners); settings hash, date range and data source
+  underneath. Fewer than 100 trades shows a warning instead of letting the number stand alone.
+- Trades list with exit types and a link to the market; each row opens the side's buy/sell price path with
+  the entry, stop trigger and floor drawn on it (from the existing `/api/markets/{slug}/series`).
+- `/api/performance` takes `?bot=crackerbot|squawk`; Strategies and Bot group by `bot`; a SquawkBot strategy
+  shows "Live is blocked by a hard rule" and no promote button.
+- Settings: group "SquawkBot" laid out per window (15 min open) and per part (window, threshold entry, dip
+  entry, threshold stop, dip stop); prices shown in ¢, times as min:sec (stored in seconds), confirmation
+  times in ms. Checked at 390 px and 1280 px in Chromium against a local API with throwaway data: no page
+  wider than the screen.
