@@ -1,5 +1,5 @@
 {
-  "reason": "refit with the non-negative combiner (D57, 2026-11-27)",
+  "reason": "nightly refit (re-run after the repo went public, 2026-11-30)",
   "mode": "run",
   "days": 45,
   "rebuild": false
