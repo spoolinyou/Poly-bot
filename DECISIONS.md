@@ -935,3 +935,6 @@ equal columns. The full per-algo table stays on the market page.
   also watches the new workflow's failures.
 - Not done: making the repository public (Actions would be free, but the code, research and
   infrastructure would be public) — the owner's call.
+- 2026-11-30: the infra job moved to `CI · infra` (runs when infra/ or workflows change). Estimated
+  month: ~1,600 billable minutes (~$9.60), inside the free $12. Self-hosted runners are free per the
+  same page; not on the trading server (jobs would share a machine with the bot and its keys).

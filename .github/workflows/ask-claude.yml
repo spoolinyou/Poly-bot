@@ -7,7 +7,7 @@ name: "Ask Claude"
 on:
   workflow_run:
     workflows: ["0 · Check my setup", "1 · Set up server", "2 · Deploy backend", "3 · Deploy frontend",
-                "4 · Connect domain", "5 · Health check", "Update everything", "Roll back", "Backup now", "CI", "CI · frontend"]
+                "4 · Connect domain", "5 · Health check", "Update everything", "Roll back", "Backup now", "CI", "CI · frontend", "CI · infra"]
     types: [completed]
   workflow_dispatch:
     inputs:
