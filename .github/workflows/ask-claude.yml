@@ -23,7 +23,7 @@ permissions:
 jobs:
   explain:
     name: Explain the failure
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
     timeout-minutes: 10
     env:

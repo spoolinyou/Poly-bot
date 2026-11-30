@@ -20,7 +20,7 @@ concurrency:
 jobs:
   drill:
     name: Dead-man switch drill (paper mode only)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     if: github.event_name != 'push' || github.actor == github.repository_owner
     timeout-minutes: 15
     env:

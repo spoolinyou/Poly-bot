@@ -21,7 +21,7 @@ concurrency:
 jobs:
   e2e:
     name: Browser tests against the live site
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     if: github.event_name != 'push' || github.actor == github.repository_owner
     timeout-minutes: 30
     env:

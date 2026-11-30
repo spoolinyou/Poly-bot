@@ -938,3 +938,14 @@ equal columns. The full per-algo table stays on the market page.
 - 2026-11-30: the infra job moved to `CI · infra` (runs when infra/ or workflows change). Estimated
   month: ~1,600 billable minutes (~$9.60), inside the free $12. Self-hosted runners are free per the
   same page; not on the trading server (jobs would share a machine with the bot and its keys).
+
+## D60 — Optional self-hosted runner on the owner's PC (2026-11-30)
+- Self-hosted runners don't use the account's Actions minutes (GitHub billing docs, read 2026-11-30).
+  Every job now runs on `${{ vars.RUNNER || 'ubuntu-24.04' }}`: with no repository variable nothing
+  changes; `RUNNER=self-hosted` sends all jobs to the owner's PC.
+- The PC runs Ubuntu 24.04 in WSL 2, prepared by infra/runner/setup-wsl-runner.sh (what the jobs use
+  from GitHub's image: git, jq, Python 3.12, Docker + Compose, Node 22 and Go from checksum-verified
+  official downloads, AWS CLI v2, GitHub CLI). /etc/wsl.conf turns off Windows drive mounts and
+  interop, so jobs can't reach the owner's Windows files. Guide: docs/self-hosted-runner.md.
+- Not on the trading server: jobs would share a machine with the bot and its keys.
+- Not a second free GitHub account: the Terms allow one free account per person.

@@ -19,7 +19,7 @@ permissions:
 jobs:
   fix:
     name: Propose a fix
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     if: >-
       (github.event_name == 'issues' && github.event.label.name == 'fix-with-claude') ||
