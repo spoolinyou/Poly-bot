@@ -107,6 +107,105 @@ class EntryCfg(BaseModel):
         return self
 
 
+def _whole_cents(model: BaseModel, names: tuple[str, ...]) -> None:
+    for name in names:
+        v = getattr(model, name)
+        if v != v.quantize(Decimal("0.01")):
+            raise ValueError(f"{name} must be in whole cents")
+
+
+Coin = Literal["btc", "eth", "sol", "xrp"]
+
+
+def _all_coins() -> list[Coin]:
+    return ["btc", "eth", "sol", "xrp"]
+
+
+class SquawkStop(BaseModel):
+    """SquawkBot exit settings. The threshold and dip modes each keep their own copy (D63)."""
+    stop_enabled: bool = True
+    stop_basis: Literal["offset", "absolute"] = "offset"
+    stop_offset: Decimal = Field(Decimal("0.15"), ge=Decimal("0.01"), le=Decimal("0.98"))
+    stop_price: Decimal = Field(Decimal("0.65"), ge=hard_rules.MIN_PRICE, le=hard_rules.MAX_PRICE)
+    max_loss_per_share: Decimal = Field(Decimal("0.20"), ge=Decimal("0.01"), le=Decimal("0.98"))
+    stop_confirm_ms: int = Field(1500, ge=hard_rules.STOP_CONFIRM_MIN_MS, le=60_000)
+    stop_rest_until_s: int = Field(10, ge=hard_rules.EXIT_REST_MIN_SECONDS_LEFT, le=3600)
+    take_profit_enabled: bool = False
+    take_profit_price: Decimal = Field(Decimal("0.97"), ge=Decimal("0.02"), le=hard_rules.MAX_PRICE)
+
+    @model_validator(mode="after")
+    def _grid(self) -> SquawkStop:
+        _whole_cents(self, ("stop_offset", "stop_price", "max_loss_per_share", "take_profit_price"))
+        if self.stop_basis == "offset" and self.stop_offset >= self.max_loss_per_share:
+            raise ValueError("stop_offset must be smaller than max_loss_per_share (the trigger sits above the floor)")
+        return self
+
+
+class SquawkProfile(BaseModel):
+    """SquawkBot settings for one window length. Times are stored in seconds (shown as min:sec)."""
+    enabled: bool = False
+    coins: list[Coin] = Field(default_factory=_all_coins)
+    cross_enabled: bool = True                 # threshold mode (squawk_cross)
+    dip_enabled: bool = True                   # dip mode (squawk_dip)
+    # threshold mode
+    entry_min_price: Decimal = Field(Decimal("0.80"), ge=hard_rules.MIN_PRICE, le=hard_rules.MAX_PRICE)
+    entry_max_price: Decimal = Field(Decimal("0.90"), ge=hard_rules.MIN_PRICE, le=hard_rules.MAX_PRICE)
+    entry_max_seconds_left: int = Field(300, ge=hard_rules.SQUAWK_MIN_SECONDS_LEFT, le=86_400)
+    min_seconds_left: int = Field(15, ge=hard_rules.SQUAWK_MIN_SECONDS_LEFT, le=3600)
+    confirm_ms: int = Field(1500, ge=0, le=60_000)
+    # dip mode
+    touch_price: Decimal = Field(Decimal("0.80"), ge=hard_rules.MIN_PRICE, le=hard_rules.MAX_PRICE)
+    touch_max_seconds_left: int = Field(300, ge=hard_rules.SQUAWK_MIN_SECONDS_LEFT, le=86_400)
+    dip_price: Decimal = Field(Decimal("0.70"), ge=hard_rules.MIN_PRICE, le=hard_rules.MAX_PRICE)
+    buy_max_seconds_left: int = Field(300, ge=hard_rules.SQUAWK_MIN_SECONDS_LEFT, le=86_400)
+    dip_disarm_price: Decimal = Field(Decimal("0.60"), ge=hard_rules.MIN_PRICE, le=hard_rules.MAX_PRICE)
+    arm_timeout_s: int = Field(0, ge=0, le=86_400)                 # 0 = off
+    entry_order: Literal["take", "rest"] = "take"
+    # exits (separate copies per mode)
+    cross_stop: SquawkStop = Field(default_factory=SquawkStop)
+    dip_stop: SquawkStop = Field(default_factory=SquawkStop)
+    # filters and limits
+    require_model_agree: bool = False
+    max_entries_per_market: int = Field(1, ge=1, le=3)
+    reenter_after_stop: bool = False
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SquawkProfile:
+        _whole_cents(self, ("entry_min_price", "entry_max_price", "touch_price", "dip_price", "dip_disarm_price"))
+        if self.entry_min_price > self.entry_max_price:
+            raise ValueError("entry_min_price must be ≤ entry_max_price")
+        if self.min_seconds_left > self.entry_max_seconds_left or self.min_seconds_left > self.buy_max_seconds_left:
+            raise ValueError("min_seconds_left must be ≤ the entry and dip buy windows")
+        if not (self.dip_disarm_price < self.dip_price <= self.touch_price):
+            raise ValueError("dip mode needs disarm price < dip price ≤ touch price")
+        return self
+
+
+def _profile(window_s: int, enabled: bool) -> SquawkProfile:
+    third = window_s // 3                      # 5m and 1h scale the time windows to a third of the window
+    return SquawkProfile(enabled=enabled, entry_max_seconds_left=third, touch_max_seconds_left=third,
+                         buy_max_seconds_left=third)
+
+
+class SquawkParams(BaseModel):
+    """SquawkBot (D63): per-window profiles plus sizing shared by both modes."""
+    m5: SquawkProfile = Field(default_factory=lambda: _profile(300, False))
+    m15: SquawkProfile = Field(default_factory=lambda: _profile(900, True))
+    h1: SquawkProfile = Field(default_factory=lambda: _profile(3600, False))
+    size_mode: Literal["fixed_usd", "pct_bankroll", "contracts"] = "fixed_usd"
+    size_value: Decimal = Field(Decimal("5"), gt=0, le=Decimal("10000"))
+    max_open_positions: int = Field(4, ge=1, le=20)
+
+    @model_validator(mode="after")
+    def _size(self) -> SquawkParams:
+        if self.size_mode == "pct_bankroll" and self.size_value > hard_rules.MAX_RISK_PER_TRADE * 100:
+            raise ValueError(f"size_value is a % of the bankroll here: at most {hard_rules.MAX_RISK_PER_TRADE * 100}%")
+        return self
+
+    def profile(self, horizon: str) -> SquawkProfile | None:
+        return {"5m": self.m5, "15m": self.m15, "1h": self.h1}.get(horizon)
+
+
 class MacroEvent(BaseModel):
     name: str
     at_utc: str                      # ISO time, e.g. "2026-12-09T19:00:00Z"
@@ -124,6 +223,7 @@ class RuntimeSettings(BaseModel):
     limits: Limits = Field(default_factory=Limits)
     auto_promote: bool = False
     entry: EntryCfg = Field(default_factory=EntryCfg)
+    squawk: SquawkParams = Field(default_factory=SquawkParams)
     exit_policy: Literal["hold", "exit_if_better"] = "hold"
     exit_margin: Decimal = Field(Decimal("0.02"), ge=Decimal("0.005"), le=Decimal("0.2"))
     settlement_convention: Literal["[T-60,T)", "(T-60,T]"] = "[T-60,T)"
