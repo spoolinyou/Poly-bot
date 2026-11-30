@@ -212,7 +212,7 @@ RESEARCH_ONLY = ["maker_quotes", "complete_set", "kalshi_cross_venue"]
 def specs_for(runtime: Any) -> list[StrategySpec]:
     """The candidates with the tunable parameters from the runtime settings applied."""
     sp = runtime.strategy_params
-    over = {
+    over: dict[str, dict[str, Any]] = {
         "late_window": {"max_frac_left": sp.late_window_max_frac_left},
         "feed_lag": {"min_lead": sp.feed_lag_min_lead, "min_book_age_ms": sp.feed_lag_min_book_age_ms},
         "cross_window": {"min_gap": sp.cross_window_min_gap},
@@ -220,6 +220,22 @@ def specs_for(runtime: Any) -> list[StrategySpec]:
         "early_edge": {"max_frac_elapsed": sp.early_edge_max_frac_elapsed,
                        "min_confidence": sp.early_edge_min_confidence, "min_edge": float(sp.early_edge_min_edge)},
     }
+    sq = getattr(runtime, "squawk", None)
+    if sq is not None:      # SquawkBot: each window's settings for the mode, as the Strategies page shows them
+        for sid, mode in (("squawk_cross", "cross"), ("squawk_dip", "dip")):
+            keys = (("entry_min_price", "entry_max_price", "entry_max_seconds_left", "confirm_ms") if mode == "cross"
+                    else ("touch_price", "touch_max_seconds_left", "dip_price", "buy_max_seconds_left",
+                          "dip_disarm_price", "arm_timeout_s", "entry_order"))
+            windows = {}
+            for w in ("5m", "15m", "1h"):
+                prof = sq.profile(w)
+                if prof is None or not prof.enabled or not getattr(prof, f"{mode}_enabled"):
+                    continue
+                d = prof.model_dump(mode="json")
+                windows[w] = {**{k: d[k] for k in ("coins", "min_seconds_left", "require_model_agree", *keys)},
+                              "stop": d[f"{mode}_stop"]}
+            over[sid] = {"windows": windows, "size_mode": sq.size_mode, "size_value": str(sq.size_value),
+                         "max_open_positions": sq.max_open_positions}
     return [StrategySpec(c.id, c.name, c.version, c.description, {**c.params, **over.get(c.id, {})}, c.bot)
             for c in CANDIDATES]
 

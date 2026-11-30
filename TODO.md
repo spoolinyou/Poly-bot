@@ -194,8 +194,8 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 33. SquawkBot — second bot: price + time-left entries, stop-loss exits (D62–D66+)
 - [x] M1 Verification: sells before resolution (market-mechanics 2026-11-30); hard rule LIVE_EXITS_ENABLED = False with tests; D62–D66
-- [ ] M2 `squawk.py` pure entry/exit state machines + tests
-- [ ] M3 Settings (SquawkParams, per-window profiles), help group "squawkbot", API
+- [x] M2 `squawk.py` pure entry/exit state machines + tests (41 tests incl. a property test: never oversell, never below the floor, never flip)
+- [x] M3 Settings (SquawkParams, per-window profiles), help group "squawkbot", API hard limits, Strategies overlay; bounds tests
 - [ ] M4 Simulator `research/squawk_sim.py`, CLI, stats, sweeps; fixtures with hand-computed fees; parity test
 - [ ] M5 Engine paper integration (both modes, floor sells, restart, halts), migration 0009
 - [ ] M6 Dashboard `/squawk`, Settings group, Strategies/Bot grouping

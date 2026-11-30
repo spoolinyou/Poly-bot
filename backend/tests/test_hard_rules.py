@@ -282,6 +282,19 @@ def test_exposure_caps_per_coin_group_and_total() -> None:
     {"thresholds": {"locked_confidence": 0.89}},
     {"thresholds": {"locked_sigma": 1.9}},
     {"spot_exchanges": ["binance"]},                            # not US-accessible
+    # SquawkBot (D63–D66): prices stay on [0.01, 0.99]; no entry in the last 10 s; a stop needs ≥ 500 ms;
+    # floor sells gone ≥ 10 s before the close; % sizing never above the 3% risk cap
+    {"squawk": {"m15": {"entry_max_price": "1.00"}}},
+    {"squawk": {"m15": {"entry_min_price": "0.00"}}},
+    {"squawk": {"m15": {"min_seconds_left": 9}}},
+    {"squawk": {"m5": {"min_seconds_left": 5, "entry_max_seconds_left": 100}}},
+    {"squawk": {"m15": {"cross_stop": {"stop_confirm_ms": 499}}}},
+    {"squawk": {"h1": {"dip_stop": {"stop_rest_until_s": 9}}}},
+    {"squawk": {"m15": {"dip_stop": {"take_profit_price": "1.00"}}}},
+    {"squawk": {"m15": {"touch_price": "1.00"}}},
+    {"squawk": {"size_mode": "pct_bankroll", "size_value": "3.1"}},
+    {"squawk": {"m15": {"max_entries_per_market": 4}}},
+    {"squawk": {"m15": {"entry_min_price": "0.805"}}},       # off the 1¢ grid
 ])
 def test_dashboard_settings_cannot_loosen_hard_limits(bad: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):

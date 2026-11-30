@@ -5,7 +5,8 @@ from __future__ import annotations
 from ticklock.config_schema import RuntimeSettings
 from ticklock.settings_help import GROUPS, HELP, bounds, leaf_paths
 
-UNITS = {"pct", "cents", "sigma", "contracts", "count", "seconds", "usd", "ratio", "text", "list", "bool"}
+UNITS = {"pct", "cents", "price", "sigma", "contracts", "count", "seconds", "mmss", "ms", "usd", "ratio", "text",
+         "list", "bool"}
 
 
 def test_every_setting_has_help_and_no_help_is_orphaned() -> None:
@@ -19,7 +20,8 @@ def test_help_entries_are_complete() -> None:
         assert h["group"] in GROUPS, path
         assert h["unit"] in UNITS, path
         assert h["label"] and len(h["what"]) >= 20, path
-        if h["unit"] in {"pct", "cents", "sigma", "contracts", "count", "seconds", "ratio"} and path != "macro_events":
+        if h["unit"] in {"pct", "cents", "price", "sigma", "contracts", "count", "seconds", "mmss", "ms", "ratio"} \
+                and path != "macro_events":
             assert h["higher"] and h["lower"], f"{path}: say what raising and lowering it does"
 
 

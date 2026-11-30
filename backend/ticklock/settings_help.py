@@ -21,10 +21,12 @@ GROUPS = {
     "promotion": "Strategy promotion",
     "members": "Members and plans",
     "ai": "AI helpers",
+    "squawkbot": "SquawkBot (second bot: price + time-left entries, stop-loss exits)",
     "advanced": "Advanced / not used yet",
 }
 
-# unit: pct (shown ×100 with %), cents (shown ×100 with ¢), sigma, contracts, count, seconds, usd, ratio, text, list, bool
+# unit: pct (shown ×100 with %), cents (shown ×100 with ¢), price (a contract price, shown ×100 with ¢), sigma,
+# contracts, count, seconds, mmss (seconds shown as min:sec), ms, usd, ratio, text, list, bool
 HELP: dict[str, dict[str, Any]] = {
     # ------------------------------------------------------------------ calls
     "thresholds.lean": {
@@ -214,6 +216,105 @@ HELP: dict[str, dict[str, Any]] = {
     "kalshi_cross_venue": {"group": "advanced", "label": "Kalshi cross-venue research", "unit": "bool",
                            "what": "Not built yet (no effect).", "higher": "", "lower": ""},
 }
+
+
+# ------------------------------------------------------------------ SquawkBot (D63): one block per window profile
+_SQ_WINDOWS = {"m5": "5 min", "m15": "15 min", "h1": "1 h"}
+_SQ_PROFILE: dict[str, dict[str, str]] = {
+    "enabled": {"label": "On for this window", "unit": "bool",
+                "what": "SquawkBot trades this window length (paper only while live exits are unverified). Off: no entries; open positions still run their exits."},
+    "coins": {"label": "Coins", "unit": "list", "what": "Which coins SquawkBot trades in this window length."},
+    "cross_enabled": {"label": "Threshold mode on", "unit": "bool",
+                      "what": "Run the threshold strategy (squawk_cross): buy a side once it costs at least the entry threshold late in the window."},
+    "dip_enabled": {"label": "Dip mode on", "unit": "bool",
+                    "what": "Run the dip strategy (squawk_dip): arm when a side touches the touch price, buy if it dips to the dip price."},
+    "entry_min_price": {"label": "Threshold: buy at or above", "unit": "price",
+                        "what": "Threshold mode buys the side whose price (UP = best ask, DOWN = 1 − best bid) is at least this. Break-even win rate is about this price plus the fee (≈ 81.8% at 80¢ with Θ 0.11).",
+                        "higher": "Fewer entries on stronger favourites; each loss costs more wins.", "lower": "More entries on weaker favourites that lose more often."},
+    "entry_max_price": {"label": "Threshold: never pay more than", "unit": "price",
+                        "what": "The most the threshold mode pays, including the 2-tick limit allowance. Never above 99¢.",
+                        "higher": "Buys even very expensive favourites (tiny upside, full downside).", "lower": "Skips the most expensive favourites."},
+    "entry_max_seconds_left": {"label": "Threshold: at most this much time left", "unit": "mmss",
+                               "what": "Threshold mode only buys once this much time or less is left in the window (5:00 = the last five minutes of a 15-minute window).",
+                               "higher": "Earlier entries, with more time for the price to turn.", "lower": "Later entries, closer to the decided outcome and more expensive."},
+    "min_seconds_left": {"label": "No entries in the last", "unit": "mmss",
+                         "what": "No new entry (either mode) with less than this left; a dip still armed disarms here. Hard floor 0:10.",
+                         "higher": "Stops entering earlier before the close.", "lower": "Enters closer to the close (down to the hard floor)."},
+    "confirm_ms": {"label": "Threshold: price must hold for", "unit": "ms",
+                   "what": "The threshold condition must hold continuously this long, counting only size that has rested (spoof-filtered), before the bot buys.",
+                   "higher": "Fewer entries on flickers and spoofed quotes, a little later.", "lower": "Faster entries, more of them on quotes that vanish."},
+    "touch_price": {"label": "Dip: arm when a side touches", "unit": "price",
+                    "what": "Dip mode arms on a side once its price reaches this inside the touch window.",
+                    "higher": "Arms only on stronger favourites.", "lower": "Arms on weaker favourites, more often."},
+    "touch_max_seconds_left": {"label": "Dip: touch window (time left)", "unit": "mmss",
+                               "what": "A touch counts only with this much time or less left; set it to the window length to accept a touch at any time.",
+                               "higher": "Arms earlier in the window.", "lower": "Arms only late in the window."},
+    "dip_price": {"label": "Dip: buy at or below", "unit": "price",
+                  "what": "Once armed, dip mode buys the same side at this price or cheaper. Research (D39/D46): dips fill more often on calls that are going wrong.",
+                  "higher": "Fills more often, saves less per fill.", "lower": "Cheaper fills, fewer of them — and more of those are calls going wrong."},
+    "buy_max_seconds_left": {"label": "Dip: buy window (time left)", "unit": "mmss",
+                             "what": "Dip mode only buys with this much time or less left.",
+                             "higher": "Can buy earlier in the window.", "lower": "Buys only late in the window."},
+    "dip_disarm_price": {"label": "Dip: disarm below", "unit": "price",
+                         "what": "If the armed side trades below this before the buy, dip mode gives up on this market (don't catch a falling knife).",
+                         "higher": "Gives up sooner on a falling price.", "lower": "Keeps trying to buy deeper falls."},
+    "arm_timeout_s": {"label": "Dip: disarm after", "unit": "mmss",
+                      "what": "Dip mode gives up this long after arming if it hasn't bought. 0:00 = no timeout (it still disarms at the close).",
+                      "higher": "Waits longer for the dip.", "lower": "Gives up sooner (0 turns the timeout off)."},
+    "entry_order": {"label": "Dip: how to buy", "unit": "text",
+                    "what": "take = an immediate-or-cancel limit buy at ≤ the dip price once the price is there; rest = a post-only buy resting at the dip price from the moment it arms (fills only when the price trades 1¢ through it)."},
+    "require_model_agree": {"label": "Only when CrackerBot agrees", "unit": "bool",
+                            "what": "Enter only when CrackerBot's call is CALLED or LOCKED on the same side."},
+    "max_entries_per_market": {"label": "Entries per market", "unit": "count",
+                               "what": "How many times one SquawkBot strategy may enter the same market (threshold mode; dip mode arms once per market).",
+                               "higher": "Can re-enter after a position closes.", "lower": "One entry per market."},
+    "reenter_after_stop": {"label": "Re-enter after a stop", "unit": "bool",
+                           "what": "Allow a new entry in a market after a stop sold the position (needs entries per market above 1)."},
+}
+_SQ_STOP: dict[str, dict[str, str]] = {
+    "stop_enabled": {"label": "Stop-loss on", "unit": "bool",
+                     "what": "Sell when the position's sell price stays below the stop trigger. Off: every position is held to resolution."},
+    "stop_basis": {"label": "Stop trigger from", "unit": "text",
+                   "what": "offset = entry price minus the stop offset; absolute = a fixed stop price."},
+    "stop_offset": {"label": "Stop offset below entry", "unit": "price",
+                    "what": "With 'offset', the stop triggers when the sell price is below entry − this (80¢ entry, 15¢ → below 65¢). Must be smaller than the max loss per share.",
+                    "higher": "Wider stop: fewer stop-outs, bigger losses when it fires.", "lower": "Tighter stop: more stop-outs on noise."},
+    "stop_price": {"label": "Absolute stop price", "unit": "price",
+                   "what": "With 'absolute', the stop triggers when the sell price is below this.",
+                   "higher": "Stops out sooner.", "lower": "Stops out later."},
+    "max_loss_per_share": {"label": "Max loss per share (floor)", "unit": "price",
+                           "what": "The floor: the bot never sells below entry − this. If the price gaps below the floor it rests a sell at the floor until shortly before the close; unfilled, the position rides to resolution.",
+                           "higher": "Lower floor: more stops fill, at worse prices.", "lower": "Higher floor: better stop prices, more stops left unfilled."},
+    "stop_confirm_ms": {"label": "Stop must hold for", "unit": "ms",
+                        "what": "The sell price must stay below the trigger this long, counting only rested size, before the stop fires — the guard against stop-hunting. Hard floor 500 ms.",
+                        "higher": "Fewer stops on brief dips, slower on real ones.", "lower": "Faster stops, more of them on spoofed dips."},
+    "stop_rest_until_s": {"label": "Floor sell gone before close", "unit": "mmss",
+                          "what": "A resting floor sell is cancelled this long before the close and the position rides to resolution. Hard floor 0:10.",
+                          "higher": "Gives up on the floor sell earlier.", "lower": "Keeps the floor sell up until closer to the close."},
+    "take_profit_enabled": {"label": "Take-profit on", "unit": "bool",
+                            "what": "Sell when the sell price reaches the take-profit price (off by default: held positions usually settle at $1)."},
+    "take_profit_price": {"label": "Take-profit at", "unit": "price",
+                          "what": "With take-profit on, sell once the sell price is at least this.",
+                          "higher": "Sells only very near $1.", "lower": "Takes smaller profits earlier."},
+}
+for _key, _wname in _SQ_WINDOWS.items():
+    for _f, _h in _SQ_PROFILE.items():
+        HELP[f"squawk.{_key}.{_f}"] = {"group": "squawkbot", "higher": "", "lower": "", **_h,
+                                       "label": f"{_wname} · {_h['label']}"}
+    for _mode, _mname in (("cross_stop", "threshold"), ("dip_stop", "dip")):
+        for _f, _h in _SQ_STOP.items():
+            HELP[f"squawk.{_key}.{_mode}.{_f}"] = {"group": "squawkbot", "higher": "", "lower": "", **_h,
+                                                   "label": f"{_wname} · {_mname} · {_h['label']}"}
+HELP.update({
+    "squawk.size_mode": {"group": "squawkbot", "label": "Size by", "unit": "text", "higher": "", "lower": "",
+                         "what": "fixed_usd = dollars per trade; pct_bankroll = % of the strategy's balance; contracts = a fixed number of contracts. Always capped at 3% of the balance and 20% of the rested depth."},
+    "squawk.size_value": {"group": "squawkbot", "label": "Size ($, % or contracts)", "unit": "usd",
+                          "what": "The amount for the chosen 'Size by': $5 matches the backtester's stake. As a % it can't exceed the 3% hard cap.",
+                          "higher": "Bigger positions (capped by the hard limits).", "lower": "Smaller positions."},
+    "squawk.max_open_positions": {"group": "squawkbot", "label": "Open positions at once", "unit": "count",
+                                  "what": "Most SquawkBot positions one strategy holds at the same time, across all markets.",
+                                  "higher": "More simultaneous positions (exposure caps still apply).", "lower": "Fewer simultaneous positions."},
+})
 
 
 def leaf_paths(data: dict[str, Any], prefix: str = "") -> list[str]:
