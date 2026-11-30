@@ -125,6 +125,37 @@ def depth_cap(levels: list[Level], ok: object) -> Decimal:
     return (visible * hard_rules.MAX_DEPTH_FRACTION).quantize(CENT, rounding=ROUND_DOWN)
 
 
+@dataclass(frozen=True)
+class Fill:
+    """An IOC's simulated fills against the aged book (paper and simulator alike)."""
+    fills: tuple[tuple[Decimal, Decimal], ...]     # (price side terms, qty)
+    qty: Decimal
+    avg: Decimal | None
+    fee: Decimal
+
+    def fee_at(self, theta: Decimal) -> Decimal:
+        return taker_fee(list(self.fills), theta)
+
+
+def _fill(levels: list[Level], qty: Decimal, ok: object, theta: Decimal) -> Fill:
+    fills = walk(levels, qty, ok)
+    got = sum((q for _, q in fills), ZERO)
+    if got <= 0:
+        return Fill((), ZERO, None, ZERO)
+    avg = (sum((p * q for p, q in fills), ZERO) / got).quantize(Decimal("0.0001"))
+    return Fill(tuple(fills), got, avg, taker_fee(fills, theta))
+
+
+def fill_buy(q: Quote, side: str, qty: Decimal, limit: Decimal, theta: Decimal) -> Fill:
+    """IOC limit buy of `side` at ≤ limit, walking the aged levels (partial fills)."""
+    return _fill(q.buy_levels(side), qty, lambda p: p <= limit, theta)
+
+
+def fill_sell(q: Quote, side: str, qty: Decimal, limit: Decimal, theta: Decimal) -> Fill:
+    """IOC limit sell of a held `side` at ≥ limit, walking the aged levels (partial fills)."""
+    return _fill(q.sell_levels(side), qty, lambda p: p >= limit, theta)
+
+
 def entry_limit(price: Decimal, cap: Decimal) -> Decimal:
     """IOC buy limit: the price seen + 2 ticks, never above the cap (entry_max_price or dip_price) or 99¢."""
     lim = min(price + hard_rules.MAX_SLIPPAGE_TICKS * TICK, cap, hard_rules.MAX_PRICE)
@@ -132,9 +163,10 @@ def entry_limit(price: Decimal, cap: Decimal) -> Decimal:
 
 
 def size_entry(params: SquawkParams, price: Decimal, theta: Decimal, equity: Decimal, levels: list[Level],
-               limit: Decimal, min_qty: Decimal = CENT) -> tuple[Decimal, str] | None:
+               limit: Decimal, min_qty: Decimal = CENT, resting: bool = False) -> tuple[Decimal, str] | None:
     """Contracts to buy and what bound them: the size setting, the 3%-of-balance risk cap, 20% of the aged
-    depth at ≤ limit. None when below the venue minimum."""
+    depth at ≤ limit (an IOC). A resting buy sits below the market, where there is no depth yet: it is capped
+    at 20% of the whole rested side instead (D67). None when below the venue minimum."""
     unit = price + exact_fee(ONE, price, theta)
     if unit <= 0 or equity <= 0:
         return None
@@ -146,7 +178,7 @@ def size_entry(params: SquawkParams, price: Decimal, theta: Decimal, equity: Dec
     risk_cap = hard_rules.MAX_RISK_PER_TRADE * equity / unit
     if risk_cap < qty:
         qty, why = risk_cap, "3% risk cap"
-    depth = depth_cap(levels, lambda p: p <= limit)
+    depth = depth_cap(levels, (lambda p: True) if resting else (lambda p: p <= limit))
     if depth < qty:
         qty, why = depth, "20% of rested depth"
     qty = qty.quantize(CENT, rounding=ROUND_DOWN)
@@ -329,8 +361,9 @@ class ExitMachine:
         f = (self.entry - self.cfg.max_loss_per_share).quantize(TICK, rounding=ROUND_DOWN)
         return max(f, hard_rules.MIN_PRICE)
 
-    def step(self, o: Obs, rest_until_s: int | None = None) -> list[Action]:
-        """Exit decisions for one observation. Risk filters are ignored on purpose (they never block exits)."""
+    def step(self, o: Obs, rest_until_s: int | None = None, can_sell: bool = True) -> list[Action]:
+        """Exit decisions for one observation. Risk filters are ignored on purpose (they never block exits).
+        `can_sell` False (order-rate limit reached) holds a due sell until the next observation."""
         until = max(rest_until_s if rest_until_s is not None else self.cfg.stop_rest_until_s,
                     hard_rules.EXIT_REST_MIN_SECONDS_LEFT)
         if self.phase in ("RIDING", "CLOSED", "STOPPING") or self.held <= 0:
@@ -357,7 +390,7 @@ class ExitMachine:
                 and o.seconds_left > 0):
             ioc = self._ioc(o, price, "TAKE_PROFIT",
                             f"take profit: sell price {price:.2f} ≥ {self.cfg.take_profit_price:.2f}")
-            if ioc is not None:
+            if ioc is not None and can_sell:
                 self.phase = "STOPPING"
                 return [ioc]
             return []
@@ -368,7 +401,7 @@ class ExitMachine:
             return []
         if self.below_since is None:
             self.below_since = o.at_ms
-        if o.at_ms - self.below_since < max(self.cfg.stop_confirm_ms, hard_rules.STOP_CONFIRM_MIN_MS):
+        if o.at_ms - self.below_since < max(self.cfg.stop_confirm_ms, hard_rules.STOP_CONFIRM_MIN_MS) or not can_sell:
             return []
         why = (f"stop: sell price {price:.2f} below the trigger {self.trigger:.2f} for "
                f"{(o.at_ms - self.below_since) / 1000:.1f} s")
@@ -524,12 +557,13 @@ class SquawkMarket:
             return f"risk filter: {o.risk}"
         return None
 
-    def step(self, o: Obs, can_open: bool = True) -> list[Action]:
+    def step(self, o: Obs, can_open: bool = True, can_sell: bool = True) -> list[Action]:
         """One observation. `can_open` is False when a cross-market cap (open positions, exposure, breakers,
-        rate limit) forbids a new entry; the trigger then waits like a blocked one but isn't recorded."""
+        rate limit) forbids a new entry; the trigger then waits like a blocked one but isn't recorded.
+        `can_sell` is False while the order-rate limit is reached (a due exit goes out on the next tick)."""
         out: list[Action] = []
         if self.position is not None:
-            out += self.position.exit.step(o)
+            out += self.position.exit.step(o, can_sell=can_sell)
         if self.mode == "cross":
             out += self._cross(o, can_open)
         else:

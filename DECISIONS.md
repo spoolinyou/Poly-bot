@@ -1020,3 +1020,33 @@ equal columns. The full per-algo table stays on the market page.
 - While a market is halted no exit order is sent (a halt stops all new orders); a position that was only
   holding keeps its stop and may fire after the halt clears. A position whose floor sell was cancelled by
   the halt stays RIDING to resolution, as asked: no second floor sell after a halt.
+
+## D67 — How the SquawkBot simulator fills, splits and sweeps (2026-11-30)
+- **What it replays:** trusted settled markets only (the backtests' degraded-recording test), data from
+  2026-11-09 and from the first `engine:loop` sample on. For each market it rebuilds the Engine's 250 ms
+  tick: the latest recorded book replayed through the same `SpoofFilter`, the same halts and risk filters
+  (shared code: `risk.engine.market_risk_reasons`), CrackerBot's logged call as of that moment
+  (`signal_events`), the index second already published (t − 1 s). Same `SquawkMarket` as the Engine.
+- **Fills:** IOC entries decide on the book at t and fill on the aged book at t + 300 ms latency + the
+  50–400 ms entry jitter (seeded), after the Engine's re-check; IOC exits at t + 300 ms. Taker fee per fill,
+  banker's-rounded, capped by the rounded total. Resting dip buys and floor sells fill only when the price
+  trades ≥ 1¢ through the limit, at the limit, maker fee 0. A resting buy sits below the market, so its
+  size is capped at 20% of the whole rested side (an IOC: 20% of the depth at ≤ its limit).
+- **Fees reported three ways:** each market's own Θ, Θ 0.095 (D35) and the higher of the two. The headline
+  is the higher ("conservative") unless the dashboard's switch is off (then the market's Θ).
+- **Split:** oldest 70% of markets (by window end) in-sample, newest 30% holdout, a one-hour gap between
+  (D34). Headlines are holdout. The sweep (research only, D45) runs on the in-sample slice alone; per
+  strategy it picks the best *lower* 95% bound of EV per trade with ≥ 30 trades, reports BH-FDR (q = 0.10)
+  across the whole grid and deflated Sharpe, then judges each pick once on the holdout.
+- **Sweep shortcut:** an entry setting is simulated once (stop off), then each stop setting is replayed on
+  that position with the same exit driver. Exact when one entry per market and no re-entry (the defaults
+  and the grid); a test proves it equals a full run.
+- **Nightly:** the gates are unchanged; SquawkBot's holdout figure (last 21 days) joins the same BH-FDR
+  pool and deflated-Sharpe check as CrackerBot's candidates.
+- **Not simulated (printed on every report):** caps that span markets (open positions, exposure, loss
+  breakers) and the global order-rate limit; chop is counted from the 1 s index crossing the price to beat
+  (the Engine uses its model's z); books are recorded at most every 250 ms.
+- **1-minute backfill:** entries only, held to resolution, labelled "BACKFILL — stops not simulated", in
+  its own report; never merged with recorded results.
+- Alternatives: a second, event-time simulator (faster, but its decisions could drift from the Engine's);
+  re-running every (entry × stop) pair in full (≈ 5× slower on the server's single research CPU).

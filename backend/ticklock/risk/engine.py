@@ -6,9 +6,11 @@ tested in isolation (tests/test_hard_rules.py).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from ticklock import hard_rules
 from ticklock.config_schema import Limits
@@ -56,6 +58,53 @@ def halt_reasons(*, feeds: list[FeedMonitor], health: SystemHealth, at_ms: int,
         out.append("crossed book")
     if book_required and book is not None and book.state and book.state not in ("MARKET_STATE_OPEN", ""):
         out.append(f"market state {book.state}")
+    return out
+
+
+def market_risk_reasons(*, th: Any, book: Book | None, stable_depth: Callable[[], Decimal], spike: float | None,
+                        crossings_5m: int, trades_10s: int, macro: list[str]) -> list[str]:
+    """Risk filters for one market (D29: they block trading, never the call). Shared by the Engine and the
+    SquawkBot simulator so both block the same moments. `stable_depth` is only asked for when the raw book is
+    deep enough (it walks the spoof filter's state)."""
+    out: list[str] = []
+    if spike is not None and spike >= th.vol_spike_ratio:
+        out.append(f"volatility spike ({spike:.1f}× normal)")
+    if book is not None:
+        spread = book.spread
+        if spread is None:
+            out.append("one-sided book")
+        elif spread > th.max_spread:
+            out.append(f"wide spread ({spread * 100:.0f}¢)")
+        depth = book.depth("bid", 5) + book.depth("ask", 5)
+        if depth < th.min_book_depth:
+            out.append(f"thin book ({depth:.0f} contracts)")
+        else:
+            # Hard rule: spoof-like size (appears and vanishes fast) is ignored. Trading is blocked when what is
+            # left is too thin to trade against — not merely because levels flicker (DECISIONS D30).
+            stable = stable_depth()
+            if stable < th.min_book_depth:
+                out.append(f"spoof-like liquidity (only {stable:.0f} stable contracts)")
+    else:
+        out.append("no order book yet")
+    if crossings_5m >= th.chop_crossings:
+        out.append(f"chop at the strike ({crossings_5m} crossings in 5 min)")
+    if trades_10s >= 60:
+        out.append(f"abnormal activity ({trades_10s} trades in 10 s)")
+    out += [f"macro event: {name}" for name in macro]
+    return out
+
+
+def macro_active(events: list[Any], at_ms: int) -> list[str]:
+    """Names of the macro events whose blackout window covers `at_ms` (settings.macro_events)."""
+    from datetime import datetime as _dt
+    out = []
+    for ev in events:
+        try:
+            t = int(_dt.fromisoformat(ev.at_utc.replace("Z", "+00:00")).timestamp() * 1000)
+        except ValueError:
+            continue
+        if t - ev.before_min * 60_000 <= at_ms <= t + ev.after_min * 60_000:
+            out.append(ev.name)
     return out
 
 

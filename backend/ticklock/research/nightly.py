@@ -105,6 +105,8 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
             pvals[spec.id] = hs["p_value"]
             if hs["sharpe"] is not None:
                 sharpes.append(hs["sharpe"])
+        # SquawkBot is judged on its own simulator's holdout (D63): same gates, same multiple-testing pool.
+        report["squawk"] = await _squawk_holdout(runtime, per, pvals, sharpes)
         fdr = stats.benjamini_hochberg(pvals, q=0.10)
         var_sr = (sum((x - sum(sharpes) / len(sharpes)) ** 2 for x in sharpes) / max(1, len(sharpes) - 1)) \
             if len(sharpes) > 1 else None
@@ -185,6 +187,36 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
         await events.emit("SYSTEM", "ERROR", "Nightly research failed", reason=report["error"],
                           fix="Use 'Analyze with Claude' on this entry; research retries tomorrow.")
     return report
+
+
+SQUAWK_NIGHTLY_DAYS = 21
+
+
+def squawk_summary(h: dict[str, Any]) -> dict[str, Any]:
+    """The simulator's honest P&L figure in the shape the gates read (n, expectancy, win_ci, sharpe, p_value)."""
+    return {"n": h["n"], "wins": h["wins"], "win_rate": h["win_rate"], "win_ci": h["win_ci"] or [0.0, 1.0],
+            "pnl": h["net_pnl"], "expectancy": h["ev_trade"], "ev_ci": h["ev_trade_ci"], "fees": h["fees"],
+            "slippage": h["slippage"], "max_drawdown": h["max_drawdown"], "profit_factor": h["profit_factor"],
+            "sharpe": h["sharpe"], "p_value": h["p_value"], "label": "backtest", "source": "squawk_sim holdout",
+            "break_even": h["break_even"], "stops": h["stops"]}
+
+
+async def _squawk_holdout(runtime: Any, per: dict[str, dict[str, Any]], pvals: dict[str, float],
+                          sharpes: list[float]) -> dict[str, Any]:
+    from ticklock.research import squawk_sim
+    try:
+        rep = await squawk_sim.run(runtime, days=SQUAWK_NIGHTLY_DAYS, conservative=True)
+    except Exception as exc:              # the CrackerBot gates still run; SquawkBot stays where it is
+        log.exception("SquawkBot simulation failed")
+        return {"error": f"{type(exc).__name__}: {exc}"[:300]}
+    for sid in squawk_sim.STRATEGIES:
+        hs = squawk_summary(rep["strategies"][sid]["holdout"]["headline"])
+        per[sid] = {"holdout": hs, "folds": [], "range": rep.get("range"), "split": rep.get("split")}
+        pvals[sid] = float(hs["p_value"])
+        if hs["sharpe"] is not None:
+            sharpes.append(hs["sharpe"])
+    return {"range": rep.get("range"), "markets": rep.get("markets"), "split": rep.get("split"),
+            "elapsed_s": rep.get("elapsed_s")}
 
 
 def after_live_gate(spec_id: str, current: str, passed: bool, auto_promote: bool, new: str,

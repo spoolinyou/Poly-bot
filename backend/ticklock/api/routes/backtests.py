@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,11 +20,15 @@ MAX_ACTIVE = 2
 
 
 class JobIn(BaseModel):
-    kind: Literal["compare", "sweep"] = "compare"
+    kind: Literal["compare", "sweep", "squawk"] = "compare"
     settings: dict[str, Any] | None = None           # candidate; None = the live settings
     days: int = Field(7, ge=1, le=30)
     horizons: list[str] | None = None
     label: str = Field("", max_length=80)
+    # SquawkBot (kind "squawk"): an optional date range inside the last `days`, and the fee basis of the headline
+    date_from: date | None = None
+    date_to: date | None = None
+    conservative: bool = True            # headline at the higher of each market's Θ and 0.095 (D64)
 
 
 def _brief(j: m.BacktestJob) -> dict[str, Any]:
@@ -45,6 +50,8 @@ async def create(body: JobIn, auth: Auth = Depends(admin), session: AsyncSession
             raise HTTPException(400, "Settings not valid — " + "; ".join(msgs)) from exc
     if body.horizons and any(h not in {"5m", "15m", "1h", "4h", "1d"} for h in body.horizons):
         raise HTTPException(400, "unknown window")
+    if body.date_from and body.date_to and body.date_from > body.date_to:
+        raise HTTPException(400, "date_from is after date_to")
     active = (await session.execute(select(func.count()).select_from(m.BacktestJob).where(
         m.BacktestJob.status.in_(("queued", "running"))))).scalar_one()
     if active >= MAX_ACTIVE:

@@ -3,6 +3,7 @@
 #   edge_job.sh <git-ref> run [--days N] [--rebuild] [--no-perp]
 #   edge_job.sh <git-ref> show <section> [<section> ...]
 #   edge_job.sh <git-ref> dips [--days N]
+#   edge_job.sh <git-ref> squawk [--days N] [--sweep] [--show]
 # The server script checks <git-ref> out into /opt/ticklock/edge-src (separate from the checkout the
 # running services use) and runs `python -m ticklock.research.edge` from it in a throwaway container
 # (infra/docker-compose.edge.yml). Arguments are checked against a fixed list here, so a request
@@ -28,12 +29,20 @@ case "$mode" in
         *) echo "unknown dips option: $1" >&2; exit 2 ;;
       esac
     done ;;
+  squawk)
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --days) [[ "${2:-}" =~ ^[0-9]{1,3}$ ]] || { echo "bad --days" >&2; exit 2; }; args+=(--days "$2"); shift 2 ;;
+        --sweep|--show) args+=("$1"); shift ;;
+        *) echo "unknown squawk option: $1" >&2; exit 2 ;;
+      esac
+    done ;;
   show)
     [ $# -ge 1 ] || { echo "show needs a section" >&2; exit 2; }
     SECTIONS=" summary coverage baselines lag rank_all rank_5m rank_15m rank_1h fifths models rules cheap algos gaps "
     for s in "$@"; do [[ "$SECTIONS" == *" $s "* ]] || { echo "bad section: $s" >&2; exit 2; }; done
     args=("$@") ;;
-  *) echo "mode must be run, show or dips" >&2; exit 2 ;;
+  *) echo "mode must be run, show, dips or squawk" >&2; exit 2 ;;
 esac
 
 cat <<HEAD
@@ -108,6 +117,9 @@ trap lock_password EXIT
 if [ "$MODE" = run ]; then
   echo "edge research: commit ${REF:0:12}, options: ${ARGS[*]:-none}"
   "${EDGE[@]}" run "${ARGS[@]}"
+elif [ "$MODE" = squawk ]; then
+  echo "SquawkBot backtest: commit ${REF:0:12}, options: ${ARGS[*]:-none}"
+  "${EDGE[@]}" squawk "${ARGS[@]}" | fold -w 900
 elif [ "$MODE" = dips ]; then
   echo "dips after calls: commit ${REF:0:12}, options: ${ARGS[*]:-none}"
   "${EDGE[@]}" dips "${ARGS[@]}" | fold -w 900

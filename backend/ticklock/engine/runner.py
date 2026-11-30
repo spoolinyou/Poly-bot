@@ -66,6 +66,8 @@ from ticklock.risk.engine import (
     evaluate_breakers,
     exposure_check,
     halt_reasons,
+    macro_active,
+    market_risk_reasons,
 )
 from ticklock.risk.sizing import shrink, size_trade
 from ticklock.settings import Settings, get_settings
@@ -869,43 +871,18 @@ class Engine:
         cond = Conditions()
         cond.halt_reasons = halt_reasons(feeds=self._required_feeds(mk.asset), health=self.health, at_ms=at,
                                          rule_ok=ctx.spec.tradeable, rule_reason=ctx.spec.reason, book=ctx.book)
-        th = self.runtime.thresholds
-        vol = self.vols[mk.asset]
-        spike = vol.spike_ratio()
-        if spike is not None and spike >= th.vol_spike_ratio:
-            cond.risk_reasons.append(f"volatility spike ({spike:.1f}× normal)")
-        if ctx.book is not None:
-            spread = ctx.book.spread
-            if spread is None:
-                cond.risk_reasons.append("one-sided book")
-            elif spread > th.max_spread:
-                cond.risk_reasons.append(f"wide spread ({spread * 100:.0f}¢)")
-            depth = ctx.book.depth("bid", 5) + ctx.book.depth("ask", 5)
-            if depth < th.min_book_depth:
-                cond.risk_reasons.append(f"thin book ({depth:.0f} contracts)")
-            else:
-                # Hard rule: spoof-like size (appears and vanishes fast) is ignored. Trading is blocked
-                # when what is left is too thin to trade against — not merely because levels flicker,
-                # which a normally re-quoted book does most of the time (DECISIONS D30).
-                stable = self.spoof.stable_depth(ctx.book, at)
-                ctx.stable_depth = float(stable)
-                if stable < th.min_book_depth:
-                    cond.risk_reasons.append(f"spoof-like liquidity (only {stable:.0f} stable contracts)")
-        else:
-            cond.risk_reasons.append("no order book yet")
-        recent = sum(1 for t in ctx.crossings if at - t <= 300_000)
-        if recent >= th.chop_crossings:
-            cond.risk_reasons.append(f"chop at the strike ({recent} crossings in 5 min)")
-        burst = sum(1 for t in ctx.trade_times if at - t <= 10_000)
-        if burst >= 60:
-            cond.risk_reasons.append(f"abnormal activity ({burst} trades in 10 s)")
-        for ev in self.runtime.macro_events:
-            try:
-                t = int(datetime.fromisoformat(ev.at_utc.replace("Z", "+00:00")).timestamp() * 1000)
-            except ValueError:
-                continue
-            if t - ev.before_min * 60_000 <= at <= t + ev.after_min * 60_000:
-                cond.risk_reasons.append(f"macro event: {ev.name}")
+        book = ctx.book
+
+        def stable() -> Decimal:
+            assert book is not None
+            depth = self.spoof.stable_depth(book, at)
+            ctx.stable_depth = float(depth)
+            return depth
+        cond.risk_reasons += market_risk_reasons(
+            th=self.runtime.thresholds, book=book, stable_depth=stable, spike=self.vols[mk.asset].spike_ratio(),
+            crossings_5m=sum(1 for t in ctx.crossings if at - t <= 300_000),
+            trades_10s=sum(1 for t in ctx.trade_times if at - t <= 10_000),
+            macro=macro_active(self.runtime.macro_events, at))
         ctx.flicker = self.spoof.recently_spoofed(mk.slug, at)
         return cond
 

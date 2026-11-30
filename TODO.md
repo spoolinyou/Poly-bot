@@ -196,7 +196,7 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] M1 Verification: sells before resolution (market-mechanics 2026-11-30); hard rule LIVE_EXITS_ENABLED = False with tests; D62–D66
 - [x] M2 `squawk.py` pure entry/exit state machines + tests (41 tests incl. a property test: never oversell, never below the floor, never flip)
 - [x] M3 Settings (SquawkParams, per-window profiles), help group "squawkbot", API hard limits, Strategies overlay; bounds tests
-- [ ] M4 Simulator `research/squawk_sim.py`, CLI, stats, sweeps; fixtures with hand-computed fees; parity test
+- [x] M4 Simulator `research/squawk_sim.py`, CLI (`python -m ticklock.research.edge squawk`), honest P&L (`research/pnl.py`), sweeps, backfill, nightly gate, dashboard job; fixtures with hand-computed fees (D67)
 - [ ] M5 Engine paper integration (both modes, floor sells, restart, halts), migration 0009
 - [ ] M6 Dashboard `/squawk`, Settings group, Strategies/Bot grouping
 - [ ] M7 Deploy (backend, frontend), health check, E2E; server backtest + default sweep

@@ -314,6 +314,32 @@ async def test_backtest_job_is_queued_validated_run_and_read(client: Any) -> Non
     jobs = (await client.get("/api/backtests")).json()["jobs"]
     assert jobs[0]["id"] == job_id and jobs[0]["label"] == "stricter early value"
 
+async def test_squawk_backtest_job_runs_with_a_candidate_and_reports_both_fee_bases(client: Any) -> None:
+    from ticklock.api.state import redis
+    from ticklock.research.jobs import run_next
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+    await admin_client(client, "sqadmin@example.com")
+    cur = (await client.get("/api/settings")).json()["settings"]
+    cand = cur | {"squawk": cur["squawk"] | {"m15": cur["squawk"]["m15"] | {"entry_min_price": "0.85"}}}
+    r = await client.post("/api/backtests", json={"kind": "squawk", "settings": cand, "days": 5,
+                                                  "date_from": "2026-11-29", "date_to": "2026-11-28"})
+    assert r.status_code == 400
+    r = await client.post("/api/backtests", json={"kind": "squawk", "settings": cand, "days": 5,
+                                                  "conservative": False, "label": "squawk at 85c"})
+    assert r.status_code == 200, r.text
+    job_id = r.json()["id"]
+    while await run_next():                               # earlier tests may have left queued jobs
+        pass
+    got = (await client.get(f"/api/backtests/{job_id}")).json()
+    assert got["status"] == "done", got
+    res = got["result"]
+    assert res["label"] == "BACKTEST" and set(res["strategies"]) == {"squawk_cross", "squawk_dip"}
+    hold = res["strategies"]["squawk_cross"]["holdout"]
+    assert hold["headline_basis"] == "market" and set(hold["by_fee"]) == {"market", "t095"}
+    assert "crackerbot_same_markets" in res and "slugs" not in res
+
+
 async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) -> None:
     from ticklock.api.state import redis
     async for k in redis().scan_iter("ticklock:rl:*"):       # earlier tests share this test IP's login budget
