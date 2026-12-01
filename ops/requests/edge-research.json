@@ -1,6 +1,6 @@
 {
-  "reason": "D63: refit the algos model on the deployed commit (2026-12-01)",
-  "mode": "run",
-  "days": 30,
+  "reason": "stricter call rules toward an 80% record (owner, 2026-12-01)",
+  "mode": "flips",
+  "days": 14,
   "rebuild": false
 }

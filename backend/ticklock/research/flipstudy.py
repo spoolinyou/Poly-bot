@@ -54,18 +54,15 @@ STRIDE = {"5m": 1, "15m": 2, "1h": 4}
 
 VARIANTS: list[tuple[str, dict[str, Any]]] = [
     ("current", {}),
-    ("flip hold 10 s", {"flip_hold_s": 10}),
-    ("flip hold 30 s", {"flip_hold_s": 30}),
-    ("flip hold 60 s", {"flip_hold_s": 60}),
-    ("flip hold 120 s", {"flip_hold_s": 120}),
-    ("flip bar 85%", {"flip_confidence": 0.85}),
-    ("flip bar 90%", {"flip_confidence": 0.90}),
-    ("flip 85% + 30 s", {"flip_confidence": 0.85, "flip_hold_s": 30}),
-    ("flip 90% + 60 s", {"flip_confidence": 0.90, "flip_hold_s": 60}),
-    ("call hold 10 s", {"call_hold_s": 10}),
-    ("call hold 30 s", {"call_hold_s": 30}),
     ("call 30 s + flip 85% 30 s", {"call_hold_s": 30, "flip_confidence": 0.85, "flip_hold_s": 30}),
-    ("never flip", {"flip_confidence": 0.99, "flip_hold_s": 600}),
+    ("call 60 s + flip 85% 30 s", {"call_hold_s": 60, "flip_confidence": 0.85, "flip_hold_s": 30}),
+    # stricter calls (owner, 2026-12-01: "looking for 80% or greater"): a higher bar to call at all
+    ("call bar 80% + hold 30 s", {"called": 0.80, "called_exit": 0.75, "call_hold_s": 30, "flip_confidence": 0.85, "flip_hold_s": 30}),
+    ("call bar 85% + hold 30 s", {"called": 0.85, "called_exit": 0.80, "call_hold_s": 30, "flip_confidence": 0.90, "flip_hold_s": 30}),
+    ("call bar 90% + hold 30 s", {"called": 0.90, "called_exit": 0.85, "call_hold_s": 30, "flip_confidence": 0.95, "flip_hold_s": 30}),
+    ("call bar 85% + hold 60 s", {"called": 0.85, "called_exit": 0.80, "call_hold_s": 60, "flip_confidence": 0.90, "flip_hold_s": 60}),
+    ("call bar 90% + hold 60 s", {"called": 0.90, "called_exit": 0.85, "call_hold_s": 60, "flip_confidence": 0.95, "flip_hold_s": 60}),
+    ("call bar 95% + hold 30 s", {"called": 0.95, "called_exit": 0.90, "call_hold_s": 30, "flip_confidence": 0.97, "flip_hold_s": 30}),
 ]
 
 
