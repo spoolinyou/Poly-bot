@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     fl.add_argument("--out", default=DEFAULT_OUT)
     fl.add_argument("--days", type=int, default=7)
     fl.add_argument("--show", action="store_true", help="print the last saved run instead of running")
+    au = sub.add_parser("audit", help="paper trades re-priced from the recorded books (D64)")
+    au.add_argument("--days", type=int, default=30)
     sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
@@ -64,6 +66,23 @@ def main(argv: list[str] | None = None) -> int:
         rep = dips.main_run(a.out, a.days)
         print("\n".join(dips.report_lines(rep)[:6]))
         print("EDGE_DIPS_OK" if rep.get("rows") else "EDGE_DIPS_EMPTY")
+        return 0
+    if a.cmd == "audit":
+        import asyncio
+
+        from ticklock.research.edge import paperaudit
+        from ticklock.research.edge.loader import read_only_engine
+
+        async def go() -> dict:
+            eng = read_only_engine()
+            try:
+                async with eng.connect() as conn:
+                    return await paperaudit.run(conn, a.days)
+            finally:
+                await eng.dispose()
+        rep = asyncio.run(go())
+        print("\n".join(paperaudit.table_lines(rep)))
+        print("EDGE_AUDIT_OK" if rep.get("status") == "ok" else "EDGE_AUDIT_EMPTY")
         return 0
     if a.cmd == "flips":
         from ticklock.research import flipstudy

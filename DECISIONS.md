@@ -1020,3 +1020,14 @@ equal columns. The full per-algo table stays on the market page.
   above the price, reached 70¢ 48.6% / 65¢ 46.3% / 60¢ 42.5%; fills won 63.1 / 57.9 / 51.9%; EV per
   fill −9.2 ± 3.2 / −9.6 ± 3.2 / −10.8 ± 3.3¢. Losing for every rule and level on 5 and 15 min. 1 h,
   current rule: +2 to +11¢ per fill but ± 12–18¢ on ≤ 60 fills: unproven, a paper candidate only.
+
+## D64 — Paper-fill audit before trusting any paper profit (2026-12-01)
+- Owner: "find an approach that makes money … don't stop looking". The only large positive sample is
+  the `called_edge` paper record (1,223 trades, +4.2 ± 0.9¢ per contract), and most of it comes from
+  early exits. The paper exit sells the whole position at the best bid with no size check, and paper
+  entries fill on the book the Engine saw with no latency. So before any search: `python -m
+  ticklock.research.edge audit` (button mode `audit`) re-prices every closed paper trade from the
+  recorded book 0.5 s after each decision, only the size on the book (top 10 levels), taker fee on
+  each fill; unsold exit size is held to settlement. It reports recorded vs re-priced vs held P&L.
+- A strategy counts as an edge only if its re-priced P&L interval is above zero, then on a later
+  holdout, then in paper, with the D-gates (≥ 300 holdout trades, FDR, deflated Sharpe). Live stays off.

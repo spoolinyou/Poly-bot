@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper; flips = anti-flip settings replayed on recorded markets"
+        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper; flips = anti-flip settings replayed on recorded markets; audit = paper trades re-priced from recorded books"
         type: choice
-        options: [run, show, dips, flips]
+        options: [run, show, dips, flips, audit]
         default: run
       days:
         description: "How many days back to use (clean recordings only)"
@@ -69,7 +69,7 @@ jobs:
             days="$(jq -r '.days // 30' ops/requests/edge-research.json)"
             rebuild="$(jq -r '.rebuild // false' ops/requests/edge-research.json)"
           fi
-          case "$mode" in show|dips|flips) ;; *) mode=run ;; esac
+          case "$mode" in show|dips|flips|audit) ;; *) mode=run ;; esac
           [[ "$days" =~ ^[0-9]{1,3}$ ]] || days=30
           opts="--days $days"
           [ "$rebuild" = true ] && opts="$opts --rebuild"
@@ -97,6 +97,13 @@ jobs:
           bash infra/scripts/edge_job.sh "$REF" flips --days "$d" > /tmp/flips.sh
           SSM_OUTPUT_FILE=/tmp/flips.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/flips.sh 6000
           grep -Eq 'EDGE_FLIPS_OK|EDGE_FLIPS_EMPTY' /tmp/flips.out
+      - name: Paper trades re-priced from recorded books (audit, D64)
+        if: env.EDGE_MODE == 'audit'
+        run: |
+          d="${EDGE_OPTS#--days }"; d="${d%% *}"; [ "$d" -le 60 ] 2>/dev/null || d=30
+          bash infra/scripts/edge_job.sh "$REF" audit --days "$d" > /tmp/audit.sh
+          SSM_OUTPUT_FILE=/tmp/audit.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/audit.sh 3000
+          grep -Eq 'EDGE_AUDIT_OK|EDGE_AUDIT_EMPTY' /tmp/audit.out
       - name: After a call, how often the called side gets cheaper before the close (dips)
         if: env.EDGE_MODE == 'dips'
         run: |

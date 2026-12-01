@@ -1,6 +1,6 @@
 {
-  "reason": "fixed-price buys after the call: how many reach 80..50c (owner, 2026-12-01)",
-  "mode": "flips",
-  "days": 14,
+  "reason": "D64: paper trades re-priced from recorded books",
+  "mode": "audit",
+  "days": 30,
   "rebuild": false
 }
