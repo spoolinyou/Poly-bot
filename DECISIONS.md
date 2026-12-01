@@ -1016,3 +1016,7 @@ equal columns. The full per-algo table stays on the market page.
   15 min 90.7 → 73.0 (91.2 → 81.8), 1 h 84.1 → 60.2 (84.3 → 68.3). Resting buys 5/10/20¢ under the
   call price fill less often on calls that turn out right (adverse selection): every 5 and 15 min
   dip buy loses −6 to −22¢ per fill after fees; 1 h ranges straddle zero (≤ 71 fills). Not a strategy.
+- Fixed-price buys after the call (run 46763561083, same 14 days). 5 min, current rule: of calls made
+  above the price, reached 70¢ 48.6% / 65¢ 46.3% / 60¢ 42.5%; fills won 63.1 / 57.9 / 51.9%; EV per
+  fill −9.2 ± 3.2 / −9.6 ± 3.2 / −10.8 ± 3.3¢. Losing for every rule and level on 5 and 15 min. 1 h,
+  current rule: +2 to +11¢ per fill but ± 12–18¢ on ≤ 60 fills: unproven, a paper candidate only.
