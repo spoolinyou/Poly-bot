@@ -1,5 +1,5 @@
 {
-  "reason": "lowest price after each call and dip buys (owner, 2026-12-01)",
+  "reason": "fixed-price buys after the call: how many reach 80..50c (owner, 2026-12-01)",
   "mode": "flips",
   "days": 14,
   "rebuild": false

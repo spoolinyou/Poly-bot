@@ -80,3 +80,17 @@ def test_lowest_price_after_the_call_and_dip_buys() -> None:
     assert r["dips"]["10"] == pytest.approx(1 - 0.45 - 0.0695 * 0.45 * 0.55)
     s = flipstudy._lows([r])
     assert s["low"] == pytest.approx(0.40) and s["dip"]["5"]["filled"] == 1.0 and s["dip"]["20"]["filled"] == 0.0
+
+
+def test_fixed_price_resting_buys() -> None:
+    path = [100.80] * 290
+    md = _market(path)
+    for i, sn in enumerate(md.snapshots):
+        ask = Decimal("0.62") if 150 <= i < 160 else Decimal("0.80")
+        md.snapshots[i] = flipstudy.Snapshot(sn.t, sn.a_value, ask, ask - Decimal("0.02"))
+    r = flipstudy.replay(md, flipstudy.prepare(md, Calibrator.identity(), Thresholds()), Thresholds())
+    assert r is not None and r["price"] == pytest.approx(0.80)
+    assert set(r["levels"]) == {"75", "70", "65"}                  # 80c isn't under the call price; 60c never traded
+    s = flipstudy._lows([r])["level"]
+    assert s["80"]["above"] == 0 and s["65"]["filled"] == 1.0 and s["60"]["filled"] == 0.0
+    assert s["65"]["right_filled"] == 1.0 and s["65"]["win"] == 1.0

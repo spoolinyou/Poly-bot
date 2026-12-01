@@ -49,6 +49,7 @@ log = logging.getLogger("ticklock.research")
 
 SLIPPAGE = 0.01
 DIP_C = (5, 10, 20)   # resting buys this many cents under the first call's price
+LEVELS_C = (80, 75, 70, 65, 60, 55, 50)   # resting buys at a fixed price after the call (owner: "wait for 60–70c")
 # seconds between replayed decisions per window length: every second on 5 min, coarser on longer
 # windows so the study fits the server (holds of ≥ 10 s are still resolved)
 STRIDE = {"5m": 1, "15m": 2, "1h": 4}
@@ -164,9 +165,15 @@ def replay(md: MarketData, steps: list[Step], th: Thresholds) -> dict[str, Any] 
             lim = float(price) - c / 100
             if lim > 0 and low <= lim:
                 dips[str(c)] = (1.0 if right else 0.0) - lim - float(md.theta) * lim * (1 - lim)
+    levels: dict[str, Any] = {}
+    if price is not None and low is not None:
+        for c in LEVELS_C:
+            lim = c / 100
+            if lim < float(price) and low <= lim:
+                levels[str(c)] = (1.0 if right else 0.0) - lim - float(md.theta) * lim * (1 - lim)
     return {"called": True, "right": right, "win": right and not flipped, "flipped": flipped,
             "frac": float(fc["frac"]), "price": None if price is None else float(price), "ev": ev,
-            "low": low, "dips": dips}
+            "low": low, "dips": dips, "levels": levels}
 
 
 def _market(args: tuple[MarketData, dict[str, Any], dict[str, Any]]) -> tuple[str, list[dict[str, Any] | None]]:
@@ -206,6 +213,16 @@ def _lows(called: list[dict[str, Any]]) -> dict[str, Any]:
         out["dip"][str(c)] = {"filled": len(fills) / len(have) if have else None, "fills": len(fills),
                               "win": sum(g["right"] for g in fills) / len(fills) if fills else None,
                               "ev": m, "ev_ci": ci}
+    for c in LEVELS_C:
+        above = [g for g in have if g["price"] > c / 100]          # called above this price
+        fills = [g for g in above if str(c) in (g.get("levels") or {})]
+        evs = [g["levels"][str(c)] for g in fills]
+        m, ci = _mean_ci(evs)
+        out.setdefault("level", {})[str(c)] = {
+            "above": len(above), "filled": len(fills) / len(above) if above else None, "fills": len(fills),
+            "right_filled": (sum(1 for g in fills if g["right"]) / sum(1 for g in above if g["right"]))
+            if any(g["right"] for g in above) else None,
+            "win": sum(g["right"] for g in fills) / len(fills) if fills else None, "ev": m, "ev_ci": ci}
     return out
 
 
@@ -264,6 +281,17 @@ def table_lines(rep: dict[str, Any]) -> list[str]:
                 cells.append(f"{pc(x.get('filled'))} / {pc(x.get('win'))} / {ev} [{x.get('fills', 0)}]")
             lines.append(f"{r['variant']} | {pc(r.get('low_price'))} | {pc(r.get('low'))} | "
                          f"{pc(r.get('low_right_price'))} → {pc(r.get('low_right'))} | " + " | ".join(cells))
+        lines.append(f"\n{hz} resting buy at a fixed price after the first call (calls made above it): variant | "
+                     + " | ".join(f"{c}¢: calls / reached % / right calls that reached % / win % of fills / "
+                                  "EV ¢ per fill (95% CI)" for c in LEVELS_C))
+        for r in table:
+            cells = []
+            for c in LEVELS_C:
+                x = (r.get("level") or {}).get(str(c)) or {}
+                ev = "—" if x.get("ev") is None else f"{100 * x['ev']:+.1f} (±{100 * (x.get('ev_ci') or 0):.1f})"
+                cells.append(f"{x.get('above', 0)} / {pc(x.get('filled'))} / {pc(x.get('right_filled'))} / "
+                             f"{pc(x.get('win'))} / {ev}")
+            lines.append(f"{r['variant']} | " + " | ".join(cells))
     return lines
 
 
