@@ -175,7 +175,7 @@ def table_lines(rep: dict[str, Any]) -> list[str]:
         lines.append(f"{r['strategy']} | {r['window']} | {r['trades']} | {r['checked']} | {r['early_exits']} | "
                      f"{p(r['thin_exits'])} | {p(r['entry_fill'])} | {c(r['entry_slip'])} | {ci('rec')} | "
                      f"{ci('real')} | {ci('held')}")
-    lines.append("\nSplits (same re-pricing; slow = orders arriving %g s late): strategy | split | checked | re-priced | held" % SLOW_S)
+    lines.append(f"\nSplits (same re-pricing; slow = orders arriving {SLOW_S:g} s late): strategy | split | checked | re-priced | held")
     for r in rep.get("splits", []):
         lines.append(f"{r['strategy']} | {r['window']} | {r['checked']} | {c(r['real'])} (±{100 * (r['real_ci'] or 0):.1f}) | "
                      f"{c(r['held'])} (±{100 * (r['held_ci'] or 0):.1f})")
