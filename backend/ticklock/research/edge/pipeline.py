@@ -330,7 +330,7 @@ async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: 
     return rep
 
 
-MODEL_FILE = "ensemble-model.json"
+MODEL_FILE = ensemble.MODEL_FILE
 
 
 def save_ensemble(out_dir: Path, df: pd.DataFrame, rep: dict[str, Any]) -> Path | None:

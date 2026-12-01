@@ -46,7 +46,7 @@ async def test_the_engine_votes_on_open_markets_from_a_valid_model_file(tmp_path
     monkeypatch.setattr(eng.spoof, "aged", lambda book, at: book)   # the test book's size counts as rested
     try:
         (tmp_path / "edge").mkdir()
-        (tmp_path / "edge" / "ensemble-model.json").write_text(json.dumps(model))
+        (tmp_path / "edge" / ensemble.MODEL_FILE).write_text(json.dumps(model))
         t0 = now_ms()
         cur, later = _ctx(_mk(t0 - 60_000)), _ctx(_mk(t0 + 120_000, "MARKET_STATUS_CLOSED"))
         cur.book = _book()
@@ -61,10 +61,15 @@ async def test_the_engine_votes_on_open_markets_from_a_valid_model_file(tmp_path
         assert row["ensemble"]["side"] == v["side"] and row["ensemble_status"] == "ok"
         # the vote is graded like the model's reads
         assert cur.ledger.e_observed_from == pytest.approx(0.2, abs=0.01)
+        # an older research job writes the unversioned file: the Engine never reads it (D63)
+        assert ensemble.MODEL_FILE != "ensemble-model.json"
+        (tmp_path / "edge" / "ensemble-model.json").write_text('{"version": 4, "algos": []}')
+        eng._load_ensemble_model()
+        assert eng.ensemble_status == "ok" and eng.ensemble_model is not None
         # a damaged file is refused and the last good model is kept
-        (tmp_path / "edge" / "ensemble-model.json").write_text('{"version": 1, "algos": []}')
+        (tmp_path / "edge" / ensemble.MODEL_FILE).write_text('{"version": 1, "algos": []}')
         import os
-        os.utime(tmp_path / "edge" / "ensemble-model.json", (1, 1))
+        os.utime(tmp_path / "edge" / ensemble.MODEL_FILE, (1, 1))
         eng._load_ensemble_model()
         assert eng.ensemble_status.startswith("model file refused") and eng.ensemble_model is None
     finally:

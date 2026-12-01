@@ -1,6 +1,6 @@
 {
-  "reason": "flip study re-run with the lean loader, budget and resume (D62 correction, 2026-12-01)",
-  "mode": "flips",
-  "days": 7,
+  "reason": "D63: refit the algos model on the deployed commit (2026-12-01)",
+  "mode": "run",
+  "days": 30,
   "rebuild": false
 }

@@ -402,3 +402,15 @@ FIX:            lean raw-SQL loader (one index query per coin per 6 h chunk, onl
                 lines flushed as it goes. DB test: loads a seeded recorded market, replays, and a second run
                 uses the saved chunk without loading.
 GENERALIZES TO: a long server job must report what it finished before any hard limit, and save as it goes.
+
+## 2026-12-01 — The algos stopped voting: a scheduled job on stale `main` replaced the model
+TRIED:          health check after the D62 deploy.
+OBSERVED:       Engine status `ensemble: model file refused: unknown model version`; combiner weights printed
+                from the file had negatives (pre-D57). Edge research run 46517390031 (schedule, `main` 889c29d,
+                2026-11-30 21:30 UTC) succeeded and wrote the model.
+ROOT CAUSE:     scheduled workflows run from the default branch; `main` is four days behind the deployed code.
+                Its refit wrote a version-4 model over the version-5 one under the same file name.
+FIX:            versioned model file name (D63), test that an unversioned file can't replace the model, deploy,
+                refit on the deployed commit.
+GENERALIZES TO: anything a scheduled job writes must be keyed to the code that reads it; a check that
+                refuses bad input is not enough if the bad input can replace the good one.

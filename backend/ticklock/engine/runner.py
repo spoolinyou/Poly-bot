@@ -569,7 +569,7 @@ class Engine:
                     log.info("%s open (%.1f s after its window started)", ctx.slug, (at - mk.window_start_ms) / 1000)
 
     def _load_ensemble_model(self) -> None:
-        path = Path(self.s.data_dir) / "edge" / "ensemble-model.json"
+        path = Path(self.s.data_dir) / "edge" / ensemble_mod.MODEL_FILE
         try:
             mtime = path.stat().st_mtime
         except OSError:

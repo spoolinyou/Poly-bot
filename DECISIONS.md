@@ -988,3 +988,16 @@ equal columns. The full per-algo table stays on the market page.
   first call more often right (later and dearer). Best of 13 variants chosen on the same data, so the
   gain is optimistic; no variant shows a trading edge (every EV interval includes zero or is below it).
   Recommended for the calls (paper first): call hold 30 s, flip needs 85%, flip must hold 30 s.
+
+## D63 — The algos' model file name carries its version (2026-12-01)
+- Found in the health check after the D62 deploy: Engine `ensemble: model file refused: unknown model
+  version`. The daily scheduled edge job (cron 08:23 UTC, plus a run on 2026-11-30 21:30 UTC) runs
+  from the default branch `main`, still at 889c29d (2026-11-27, before D57). It refitted with that old
+  code and overwrote `ensemble-model.json` with a version-4 model; the Engine (version 5) correctly
+  refused it, so the 13 algos stopped voting from 2026-11-30 ~21:30 UTC.
+- Fix: the file is `ensemble-model-v{MODEL_VERSION}.json`; the research job writes and the Engine reads
+  only that name, so older code writes a file nobody reads. (The code-hash check already refused it;
+  now it can't replace a good model.) Then a refit on the deployed commit restores the algos.
+- Still needed: a model is valid 4 days, and the only daily refit runs from `main`. Until `main` has
+  the current code (owner's call: merge the branch), refits are by the research button on the
+  deployed commit. Alternative (a server timer running the refit) needs the setup button; not done.
