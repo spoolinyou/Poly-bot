@@ -1047,3 +1047,16 @@ equal columns. The full per-algo table stays on the market page.
   probability beats the cost + 1¢ slippage + taker fee (Θ 0.095) by 2/4/6/10¢, by 10/25/50% of the
   window, skip none/all. They join the same Benjamini–Hochberg family and gates as the other rules.
   Kept out of config.py so the live algos' model hash doesn't change.
+- Edge-rule result (run 46769821550, research model on the newest slice, never used for fitting or
+  choosing): every edge rule is positive; on 5 min the model beats the price, on 15 min it is worse
+  than the price (models table), so 15 min is excluded. `edge ≥ 4¢ by 25%, skip none`: 129 calls,
+  72% right at 58.7¢, +10.2¢ per contract (CI +1.4…+19.0); 5 min alone 118 calls, 73%, +11.0¢.
+  `edge ≥ 2¢ by 10%`: 204 calls, +7.3¢ (+0.1…+14.5). None passes the gate: under 300 calls and not
+  significant after Benjamini–Hochberg across ~480 rules. A candidate, not an edge.
+- So it goes to paper as strategy `research_edge` (stage "research", paper only): the research job
+  exports M1 (`research-m1-v1.json`, code-hashed, 4-day max age; `predict` equals the research M1
+  exactly, tested); the Engine reads it at 5/10/25% of each window (within 4% after the checkpoint),
+  with the ensemble's live inputs and coverage gate; the strategy buys the model's side on 5-minute
+  windows when P(side) − (aged-book price + 1¢) − taker fee ≥ 4¢, holds to settlement. Every risk
+  block, the spoof filter, sizing, jitter and re-check apply as for the algo strategy. Live stays off;
+  promotion needs its own ≥ 300 paper trades with the D-gates.

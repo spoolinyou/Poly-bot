@@ -27,7 +27,7 @@ import pandas as pd
 from scipy.special import ndtr
 from sqlalchemy import text
 
-from ticklock.research.edge import analysis, dataset, ensemble, features, leakcheck, loader, report
+from ticklock.research.edge import analysis, dataset, ensemble, features, leakcheck, loader, m1live, report
 from ticklock.research.edge import config as cfg
 from ticklock.research.edge.series import AssetData, MarketData
 
@@ -324,6 +324,13 @@ async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: 
         rep["notes"]["ensemble_error"] = f"{type(exc).__name__}: {exc}"[:300]
         model_path = None
     rep["notes"]["ensemble_model"] = str(model_path) if model_path else None
+    try:
+        m1_path = save_m1(out_dir, df, rep)
+    except Exception as exc:                      # the report is kept; the Engine keeps no stale model either
+        log.exception("exporting the research model failed")
+        rep["notes"]["m1_error"] = f"{type(exc).__name__}: {exc}"[:300]
+        m1_path = None
+    rep["notes"]["m1_model"] = str(m1_path) if m1_path else None
     rep["notes"]["seconds"] = round(time.time() - started, 1)
     rep["notes"]["peak_memory_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
     _save_report(out_dir, rep)
@@ -345,6 +352,29 @@ def save_ensemble(out_dir: Path, df: pd.DataFrame, rep: dict[str, Any]) -> Path 
         ensemble.fit_model(df, int(d["t_close"].max()), {k: v for k, v in ev.items() if k != "algos"}),
         default=_json)))
     path = out_dir / MODEL_FILE
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _atomic_write(path, json.dumps(model, default=_json))
+    return path
+
+
+def save_m1(out_dir: Path, df: pd.DataFrame, rep: dict[str, Any]) -> Path | None:
+    """Export the research model (M1, D64) for the Engine's paper strategy `research_edge`: fitted on
+    every quoted row with the penalty and calibration the analysis chose. Its out-of-sample edge-rule
+    results travel inside it. Nothing is written when the model step didn't run."""
+    comb = rep.get("combine") or {}
+    c = (comb.get("settings") or {}).get("M1 C")
+    platt = (comb.get("calibration") or {}).get(analysis.M1, [0.0, 1.0])
+    survivors = comb.get("survivors") or []
+    if rep.get("status") != "ok" or c is None or not survivors:
+        return None
+    d = analysis.prepare(df)
+    q = d[d["has_quote"]]
+    ev = [r for r in rep.get("rules", []) if r.get("edge") is not None and r.get("source") == "model"]
+    model = m1live.validate(json.loads(json.dumps(m1live.fit_export(
+        q, survivors, float(c), platt, int(q["t_close"].max()),
+        {"edge_rules": [{k: r.get(k) for k in ("edge", "latest", "skip", "n", "right", "ev", "ev_lo", "ev_hi", "by_window")}
+                        for r in ev], "test_days": rep.get("test_days")}), default=_json)))
+    path = out_dir / m1live.MODEL_FILE
     out_dir.mkdir(parents=True, exist_ok=True)
     _atomic_write(path, json.dumps(model, default=_json))
     return path

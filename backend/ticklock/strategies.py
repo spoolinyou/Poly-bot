@@ -37,6 +37,7 @@ class EntryContext:
     cross_window_gap: float | None  # mispricing vs windows sharing this end time (side-terms, + = cheap)
     ensemble: dict[str, Any] | None = None   # the algorithm ensemble's latest vote (D38), or None
     now_ms: int | None = None
+    research: dict[str, Any] | None = None   # the research model's latest checkpoint read, priced (D64), or None
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,8 @@ def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Int
     p = spec.params
     if spec.id == "algo_ensemble":
         return _ensemble_intent(ctx, p, called_fraction)
+    if spec.id == "research_edge":
+        return _research_intent(ctx, p, called_fraction)
     if spec.id.startswith("early_edge"):
         elapsed = 1 - frac_left
         conf, edge = sig.confidence or 0.0, sig.edge
@@ -112,6 +115,25 @@ def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Int
             return Intent(sig.side, _state_scale(sig, called_fraction), f"cheap vs sibling windows by {ctx.cross_window_gap:.1%}")
         return None
     return None
+
+
+def _research_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: float) -> Intent | None:
+    """Buy the research model's side at one of its early checkpoints when its probability beats the
+    cost + 1¢ slippage + taker fee by `min_edge` (D64). Every risk block still applies (checked in
+    `decide` before this), and only windows the research found it works on."""
+    r = ctx.research
+    if not r or r.get("edge") is None or r.get("price") is None or ctx.horizon not in p.get("horizons", ("5m",)):
+        return None
+    if not all(math.isfinite(float(r[k])) for k in ("p_up", "conf", "edge", "price")):
+        return None
+    if ctx.now_ms is not None and ctx.now_ms - int(r.get("at", 0)) > p.get("max_age_ms", 10_000):
+        return None                                   # read at its checkpoint; stale after that
+    if float(r.get("cp", 1.0)) > p.get("max_frac_elapsed", 0.25) + 1e-9 or float(r["edge"]) < float(p.get("min_edge", 0.04)):
+        return None
+    return Intent(r["side"], called_fraction,
+                  f"research model {float(r['conf']):.0%} sure at {float(r['cp']):.0%} of the window, edge "
+                  f"{float(r['edge']) * 100:.1f}¢ after fee and slippage",
+                  p_up=float(r["p_up"]), confidence=float(r["conf"]), edge=float(r["edge"]), price=float(r["price"]))
 
 
 def _ensemble_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: float) -> Intent | None:
@@ -166,6 +188,13 @@ CANDIDATES: list[StrategySpec] = [
                  "market price so far (D38): this collects the paper record that settles it.",
                  {"min_confidence": 0.75, "min_edge": 0.02, "max_frac_elapsed": 0.5, "min_agree": 6,
                   "min_weight": 0.65, "max_age_ms": 15_000}),
+    StrategySpec("research_edge", "Research model edge", 1,
+                 "The research model (market price plus the indicators that survived its screen) read at 5, 10 and "
+                 "25% of a 5-minute window; buy its side when its probability beats the cost + 1¢ slippage + taker "
+                 "fee by at least 4¢, and hold to settlement. Backtest on the newest unseen slice (D64): 118 "
+                 "calls, 73% right at ~58¢, +11¢ per contract (CI +1…+19¢) — under 300 calls and not past the "
+                 "multiple-testing check, so this paper record is what decides it.",
+                 {"min_edge": 0.04, "max_frac_elapsed": 0.25, "horizons": ("5m",), "max_age_ms": 10_000}),
 ]
 
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),
