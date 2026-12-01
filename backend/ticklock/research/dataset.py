@@ -59,13 +59,18 @@ def _levels(raw: list[list[str]] | None, reverse: bool) -> list[Level]:
 
 
 async def load_markets(days: int = 45, horizons: tuple[str, ...] = ("5m", "15m", "1h"),
-                       limit: int = 20000) -> list[MarketData]:
-    since = datetime.now(UTC) - timedelta(days=days)
+                       limit: int = 20000, since: datetime | None = None,
+                       until: datetime | None = None) -> list[MarketData]:
+    """Settled markets ending in [since, until) — by default the last `days` days."""
+    since = since or datetime.now(UTC) - timedelta(days=days)
     out: list[MarketData] = []
     async with session_scope() as s:
-        rows = (await s.execute(select(m.Market).where(
+        q = select(m.Market).where(
             m.Market.outcome.is_not(None), m.Market.window_end >= since, m.Market.horizon.in_(horizons),
-            m.Market.rule_status == "RECOGNIZED").order_by(m.Market.window_end).limit(limit))).scalars().all()
+            m.Market.rule_status == "RECOGNIZED")
+        if until is not None:
+            q = q.where(m.Market.window_end < until)
+        rows = (await s.execute(q.order_by(m.Market.window_end).limit(limit))).scalars().all()
         if not rows:
             return []
         lo = min(r.window_start for r in rows) - timedelta(hours=2)

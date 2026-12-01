@@ -1,4 +1,4 @@
-"""CLI: `python -m ticklock.research.edge run|show|dips|selftest`."""
+"""CLI: `python -m ticklock.research.edge run|show|dips|flips|selftest`."""
 
 from __future__ import annotations
 
@@ -29,6 +29,10 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--days", type=int, default=30)
     d.add_argument("--show", choices=["5m", "15m", "1h", "5m-model", "5m-price", "flip"], default=None,
                    help="print one window length's table from the last saved run instead of running")
+    fl = sub.add_parser("flips", help="anti-flip settings replayed over recorded markets (D62)")
+    fl.add_argument("--out", default=DEFAULT_OUT)
+    fl.add_argument("--days", type=int, default=7)
+    fl.add_argument("--show", action="store_true", help="print the last saved run instead of running")
     sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
@@ -60,6 +64,19 @@ def main(argv: list[str] | None = None) -> int:
         rep = dips.main_run(a.out, a.days)
         print("\n".join(dips.report_lines(rep)[:6]))
         print("EDGE_DIPS_OK" if rep.get("rows") else "EDGE_DIPS_EMPTY")
+        return 0
+    if a.cmd == "flips":
+        from ticklock.research import flipstudy
+        if a.show:
+            ff = Path(a.out) / "flips.json"
+            if not ff.exists():
+                print("no flip study run yet")
+                return 1
+            print("\n".join(flipstudy.table_lines(json.loads(ff.read_text()))))
+            return 0
+        rep = flipstudy.main_run(a.out, a.days)
+        print("\n".join(flipstudy.table_lines(rep)) if rep.get("status") == "ok" else "no recorded markets")
+        print("EDGE_FLIPS_OK" if rep.get("status") == "ok" else "EDGE_FLIPS_EMPTY")
         return 0
     if a.cmd == "show":
         f = Path(a.out) / "report.json"

@@ -959,3 +959,16 @@ equal columns. The full per-algo table stays on the market page.
 - Pull requests (anyone can open one now) always run CI on GitHub's machines, never on a
   self-hosted runner. Buttons still run only for the owner (D18); Fix with Claude answers only
   OWNER comments.
+
+## D62 — Anti-flip settings and a flip study (2026-12-01, owner: "can we reduce the flips")
+- A call reversed the moment the other side reached CALLED (75%). Nov 30: first side right vs tally
+  win (flip = wrong) was 74.9 vs 69.3% (5 min), 65.1 vs 52.6% (15 min), 71.6 vs 54.5% (1 h): many flips
+  were wobbles on calls that ended right.
+- New thresholds (defaults = original behaviour, tested): `flip_confidence` (bar to reverse; the higher
+  of it and `called`), `flip_hold_s` (the other side must hold that bar this long), `call_hold_s` (the
+  first call must hold `called` this long). While waiting, the card shows LEAN on the new side.
+- `python -m ticklock.research.edge flips` (button mode `flips`) replays the real calling logic
+  second by second over recorded markets (1 s on 5 min, 2 s on 15 min, 4 s on 1 h), six hours at a
+  time (1.4 GB container), for 13 variants; per window: called %, tally win % (95% CI), first side
+  right %, flipped %, call timing, price, EV of buying the first call (fee + 1¢, held to settlement).
+- Settings change only after the study, then backtest → paper → live gates. Live trading stays off.

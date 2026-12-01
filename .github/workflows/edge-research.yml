@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper"
+        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper; flips = anti-flip settings replayed on recorded markets"
         type: choice
-        options: [run, show, dips]
+        options: [run, show, dips, flips]
         default: run
       days:
         description: "How many days back to use (clean recordings only)"
@@ -69,7 +69,7 @@ jobs:
             days="$(jq -r '.days // 30' ops/requests/edge-research.json)"
             rebuild="$(jq -r '.rebuild // false' ops/requests/edge-research.json)"
           fi
-          case "$mode" in show|dips) ;; *) mode=run ;; esac
+          case "$mode" in show|dips|flips) ;; *) mode=run ;; esac
           [[ "$days" =~ ^[0-9]{1,3}$ ]] || days=30
           opts="--days $days"
           [ "$rebuild" = true ] && opts="$opts --rebuild"
@@ -90,6 +90,13 @@ jobs:
           SSM_OUTPUT_FILE=/tmp/run.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/run.sh 6000
           # OK = full report; INCOMPLETE = too little data yet (the last full report is kept); anything else fails
           grep -Eq 'EDGE_RUN_OK|EDGE_RUN_INCOMPLETE' /tmp/run.out
+      - name: Anti-flip settings replayed over recorded markets (flips, D62)
+        if: env.EDGE_MODE == 'flips'
+        run: |
+          d="${EDGE_OPTS#--days }"; d="${d%% *}"; [ "$d" -le 14 ] 2>/dev/null || d=7
+          bash infra/scripts/edge_job.sh "$REF" flips --days "$d" > /tmp/flips.sh
+          SSM_OUTPUT_FILE=/tmp/flips.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/flips.sh 6000
+          grep -Eq 'EDGE_FLIPS_OK|EDGE_FLIPS_EMPTY' /tmp/flips.out
       - name: After a call, how often the called side gets cheaper before the close (dips)
         if: env.EDGE_MODE == 'dips'
         run: |
