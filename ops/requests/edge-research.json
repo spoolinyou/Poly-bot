@@ -1,5 +1,5 @@
 {
-  "reason": "flip study: anti-flip variants on recorded markets (D62, 2026-12-01)",
+  "reason": "flip study re-run with the lean loader, budget and resume (D62 correction, 2026-12-01)",
   "mode": "flips",
   "days": 7,
   "rebuild": false

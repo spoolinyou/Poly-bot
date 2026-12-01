@@ -390,3 +390,15 @@ FIX:            counted in the database (last call per market with DISTINCT ON; 
                 The Calls page's counting (1.0 s stall seen once) now runs on a worker thread.
 GENERALIZES TO: when one request "never answers", record what the server was doing at that moment
                 before guessing.
+
+## 2026-12-01 — The flip study timed out on the server with no output
+TRIED:          `flips --days 7` through the research button (run 46565919175), SSM limit 6000 s.
+OBSERVED:       status TimedOut after 100 min, empty server output, nothing saved.
+ROOT CAUSE:     profiled locally: replaying 13 variants costs ~0.15 s a market (~3,000 markets ≈ minutes).
+                Loading was the cost: research.dataset's ORM loader fetched every recorded book second of each
+                market as ORM objects and parsed all levels to Decimal, then kept one row in five.
+FIX:            lean raw-SQL loader (one index query per coin per 6 h chunk, only the decision rows parsed),
+                per-chunk results saved and reused, an 80-min budget that ends with a PARTIAL report, progress
+                lines flushed as it goes. DB test: loads a seeded recorded market, replays, and a second run
+                uses the saved chunk without loading.
+GENERALIZES TO: a long server job must report what it finished before any hard limit, and save as it goes.

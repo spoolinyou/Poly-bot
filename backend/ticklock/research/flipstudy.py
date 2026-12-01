@@ -15,29 +15,35 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import hashlib
 import json
 import logging
 import math
 import os
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import desc, select
+import orjson
+from sqlalchemy import text
 
 from ticklock.config_schema import RuntimeSettings, Thresholds
-from ticklock.db import models as m
 from ticklock.model.calibration import Calibrator
 from ticklock.model.fairvalue import FairValue, FairValueInputs, fair_value
 from ticklock.model.rawindex import raw_from_a
-from ticklock.research.backtest import MarketData, _book_for
+from ticklock.research.backtest import MarketData, Snapshot, _book_for
 from ticklock.research.calls import first_call
+from ticklock.research.dataset import HISTORY_S
 from ticklock.research.stats import wilson
+from ticklock.signals import engine as engine_mod
+from ticklock.signals import ledger as ledger_mod
 from ticklock.signals.engine import Conditions, MarketCall, apply, evaluate
 from ticklock.signals.ledger import CallLedger
-from ticklock.venue.models import Book
+from ticklock.venue.fees import DEFAULT_TAKER_THETA
+from ticklock.venue.models import Book, Level
 
 log = logging.getLogger("ticklock.research")
 
@@ -208,23 +214,88 @@ def table_lines(rep: dict[str, Any]) -> list[str]:
     return lines
 
 
-CHUNK_H = 6          # markets are loaded six hours at a time (recorded books are large; the job has 1.4 GB)
+CHUNK_H = 6          # markets are loaded and replayed six hours at a time
+BUDGET_S = 80 * 60   # stop starting new chunks after this (the server job's limit is 100 min); report what's done
+DECISION_GAP_S = 5   # one decision every ≥ 5 s with an index print that second (as research.dataset)
 
 
-async def _base() -> tuple[dict[str, Any], dict[str, Any], int]:
-    from ticklock.db.session import session_scope
-    from ticklock.store import get_control
-    async with session_scope() as s:
-        row = (await s.execute(select(m.SettingsVersion).order_by(desc(m.SettingsVersion.version)).limit(1))
-               ).scalar_one_or_none()
-        cal = (await get_control(s, "calibration", {})).get("points") or {}
-    rt = RuntimeSettings.model_validate(row.data) if row is not None else RuntimeSettings()
-    return rt.thresholds.model_dump(), cal, row.version if row is not None else 0
+def _levels(raw: str | None, reverse: bool) -> list[Level]:
+    out = [Level(Decimal(str(p)), Decimal(str(q))) for p, q in (orjson.loads(raw) if raw else [])]
+    out.sort(key=lambda lv: lv.price, reverse=reverse)
+    return out
 
 
-def main_run(out: str, days: int) -> dict[str, Any]:
-    rep = asyncio.run(_run(days))
-    if rep.get("status") == "ok":
+async def load_chunk(conn: Any, lo: int, hi: int) -> list[MarketData]:
+    """Recorded, trusted markets ending in [lo, hi), loaded lean (DECISIONS D62): raw SQL, one index
+    query per coin for the whole chunk, and only the book rows a decision uses are parsed. The
+    ORM loader (research.dataset) parsed every recorded book second of a week and timed out."""
+    from ticklock.research.edge.loader import trusted
+    rows = (await conn.execute(text(
+        "SELECT slug, asset, horizon, extract(epoch FROM window_start)::bigint AS t_open, "
+        "extract(epoch FROM window_end)::bigint AS t_close, price_decimals, price_to_beat::text AS ptb, outcome, "
+        "fee_coefficient::text AS theta FROM markets WHERE outcome IN ('UP','DOWN') AND price_to_beat IS NOT NULL "
+        "AND rule_status = 'RECOGNIZED' AND horizon = ANY(:h) AND window_end >= :lo AND window_end < :hi "
+        "ORDER BY window_end, slug"), {"h": list(STRIDE), "lo": _dt(lo), "hi": _dt(hi)})).mappings().all()
+    mk = [dict(r) for r in rows]
+    if not mk:
+        return []
+    ok = await trusted(conn, mk)
+    mk = [x for x in mk if x["slug"] in ok]
+    if not mk:
+        return []
+    t0 = min(x["t_open"] for x in mk) - HISTORY_S - 5
+    t1 = max(x["t_close"] for x in mk) + 1
+    a_by: dict[str, dict[int, float]] = {}
+    for asset in sorted({x["asset"] for x in mk}):
+        a_by[asset] = {int(ts): float(v) for ts, v in (await conn.execute(text(
+            "SELECT extract(epoch FROM ts)::bigint, value::float8 FROM index_ticks WHERE asset = :a "
+            "AND ts >= :lo AND ts <= :hi"), {"a": asset, "lo": _dt(t0), "hi": _dt(t1)})).all()}
+    out: list[MarketData] = []
+    for x in mk:
+        a_all = a_by.get(x["asset"], {})
+        md = MarketData(x["slug"], x["asset"], x["horizon"], x["t_open"], x["t_close"], x["price_decimals"],
+                        Decimal(x["ptb"]), x["outcome"], Decimal(x["theta"]) if x["theta"] else DEFAULT_TAKER_THETA,
+                        "recorded")
+        md.a_hist = {s: a_all[s] for s in range(x["t_open"] - HISTORY_S, x["t_close"] + 1) if s in a_all}
+        books = (await conn.execute(text(
+            "SELECT extract(epoch FROM ts)::float8, bids::text, asks::text, state, exchange_ms FROM book_snapshots "
+            "WHERE slug = :s AND ts >= :lo AND ts <= :hi ORDER BY ts"),
+            {"s": x["slug"], "lo": _dt(x["t_open"]), "hi": _dt(x["t_close"])})).all()
+        last_t = -10
+        for ts_f, bids, asks, state, ex_ms in books:
+            t = int(ts_f)
+            if t - last_t < DECISION_GAP_S or t not in md.a_hist:
+                continue
+            bk = Book(x["slug"], _levels(bids, True), _levels(asks, False), state or "", ex_ms, int(ts_f * 1000))
+            md.snapshots.append(Snapshot(t, md.a_hist[t], bk.best_ask, bk.best_bid, bk))
+            last_t = t
+        if md.snapshots:
+            out.append(md)
+    return out
+
+
+def _dt(s: int | float) -> datetime:
+    return datetime.fromtimestamp(s, UTC)
+
+
+async def _base(conn: Any) -> tuple[dict[str, Any], dict[str, Any], int]:
+    row = (await conn.execute(text("SELECT version, data::text FROM settings_versions ORDER BY version DESC LIMIT 1"))).first()
+    cal_row = (await conn.execute(text("SELECT value::text FROM control_state WHERE key = 'calibration'"))).first()
+    cal = (json.loads(cal_row[0]) if cal_row else {}).get("points") or {}
+    rt = RuntimeSettings.model_validate(json.loads(row[1])) if row is not None else RuntimeSettings()
+    return rt.thresholds.model_dump(), cal, int(row[0]) if row is not None else 0
+
+
+def _cache_key(base: dict[str, Any], cal: dict[str, Any]) -> str:
+    """Saved chunk results are reused only for the same variants, settings, calibration and code."""
+    code = Path(__file__).read_bytes() + Path(engine_mod.__file__).read_bytes() + Path(ledger_mod.__file__).read_bytes()
+    blob = json.dumps([VARIANTS, base, cal, STRIDE, DECISION_GAP_S], sort_keys=True, default=str).encode() + code
+    return hashlib.sha256(blob).hexdigest()[:16]
+
+
+def main_run(out: str, days: int, budget_s: int = BUDGET_S) -> dict[str, Any]:
+    rep = asyncio.run(_run(days, Path(out), budget_s))
+    if rep.get("status") in ("ok", "partial"):
         Path(out).mkdir(parents=True, exist_ok=True)
         tmp = Path(out) / "flips.json.tmp"
         tmp.write_text(json.dumps(rep))
@@ -232,30 +303,53 @@ def main_run(out: str, days: int) -> dict[str, Any]:
     return rep
 
 
-async def _run(days: int) -> dict[str, Any]:
-    """Six hours at a time: load the recorded markets, replay every variant, keep only the graded rows.
-    One event loop for the whole job (the database engine is bound to it); the replay itself is
-    plain computation, so it simply runs between the loads."""
-    from ticklock.research.dataset import load_markets
+def _say(msg: str) -> None:
+    print(msg, flush=True)
+
+
+async def _run(days: int, out: Path, budget_s: int) -> dict[str, Any]:
+    """Six hours at a time, newest first: load the recorded markets, replay every variant, keep only
+    the graded rows. Each chunk's rows are saved, so a run cut short by the time budget is picked up
+    by the next one; the report always says how many days it covers."""
+    from ticklock.research.edge.loader import read_only_engine
     started = time.time()
-    base, cal, version = await _base()
-    end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-    t = end - timedelta(days=days)
+    eng = read_only_engine()
     results: list[tuple[str, list[dict[str, Any] | None]]] = []
-    markets = 0
-    while t < end:
-        hi = min(end, t + timedelta(hours=CHUNK_H))
-        mds = [md for md in await load_markets(since=t, until=hi) if md.fidelity == "recorded"]
-        for md in mds:
-            results.append(_market((md, base, cal)))
-        markets += len(mds)
-        log.info("flip study: %s → %s, %d recorded markets (%d so far, %.0f s)", t, hi, len(mds), markets,
-                 time.time() - started)
-        del mds
-        t = hi
+    markets = done_chunks = 0
+    end = int(datetime.now(UTC).replace(minute=0, second=0, microsecond=0).timestamp())
+    step = CHUNK_H * 3600
+    end -= end % step
+    chunks = [(end - (k + 1) * step, end - k * step) for k in range(days * 24 // CHUNK_H)]
+    try:
+        async with eng.connect() as conn:
+            base, cal, version = await _base(conn)
+            cache = out / "flips-cache" / _cache_key(base, cal)
+            for lo, hi in chunks:
+                f = cache / f"{lo}.json"
+                if f.exists():
+                    got = [(h, r) for h, r in json.loads(f.read_text())]
+                    src = "saved"
+                else:
+                    if time.time() - started > budget_s:
+                        _say(f"flip study: time budget reached after {done_chunks} of {len(chunks)} chunks")
+                        break
+                    got = [_market((md, base, cal)) for md in await load_chunk(conn, lo, hi)]
+                    cache.mkdir(parents=True, exist_ok=True)
+                    tmp = f.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(got))
+                    os.replace(tmp, f)
+                    src = "replayed"
+                results.extend(got)
+                markets += len(got)
+                done_chunks += 1
+                _say(f"flip study: {_dt(lo):%m-%d %H:%M}–{_dt(hi):%H:%M} UTC {src}: {len(got)} markets "
+                     f"({markets} so far, {time.time() - started:.0f} s)")
+    finally:
+        await eng.dispose()
     if not markets:
         return {"status": "empty", "windows": {}}
-    rep = {"status": "ok", "days": days, "markets": markets, "settings_version": version,
-           "variants": [{"name": n, "settings": o} for n, o in VARIANTS], "windows": summarise(results),
-           "seconds": round(time.time() - started)}
-    return rep
+    covered = done_chunks * CHUNK_H / 24
+    return {"status": "ok" if done_chunks == len(chunks) else "partial", "days": round(covered, 2),
+            "days_asked": days, "markets": markets, "settings_version": version,
+            "variants": [{"name": n, "settings": o} for n, o in VARIANTS], "windows": summarise(results),
+            "seconds": round(time.time() - started)}

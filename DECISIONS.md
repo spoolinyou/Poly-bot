@@ -968,7 +968,14 @@ equal columns. The full per-algo table stays on the market page.
   of it and `called`), `flip_hold_s` (the other side must hold that bar this long), `call_hold_s` (the
   first call must hold `called` this long). While waiting, the card shows LEAN on the new side.
 - `python -m ticklock.research.edge flips` (button mode `flips`) replays the real calling logic
-  second by second over recorded markets (1 s on 5 min, 2 s on 15 min, 4 s on 1 h), six hours at a
+  over recorded markets at the backtester's decision points (every ≥ 5 s), six hours at a
   time (1.4 GB container), for 13 variants; per window: called %, tally win % (95% CI), first side
   right %, flipped %, call timing, price, EV of buying the first call (fee + 1¢, held to settlement).
 - Settings change only after the study, then backtest → paper → live gates. Live trading stays off.
+- Correction (first server run, 2026-12-01): it timed out at 100 min with no output. Replay is cheap
+  (~0.15 s a market); loading was not: the ORM loader parsed every recorded book second of a week.
+  Decisions are actually every ≥ 5 s (as the backtester), so holds resolve to ~5 s. Now a lean
+  raw-SQL loader (one index query per coin per chunk, only decision rows parsed), each 6 h chunk's
+  rows saved under `flips-cache/<settings+code hash>/`, and an 80-min budget: a run that hits it
+  reports what it covered as PARTIAL and the next run resumes. Alternative (raise the SSM timeout
+  to hours) rejected: no output until the end, and a kill loses everything.

@@ -75,8 +75,11 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(flipstudy.table_lines(json.loads(ff.read_text()))))
             return 0
         rep = flipstudy.main_run(a.out, a.days)
-        print("\n".join(flipstudy.table_lines(rep)) if rep.get("status") == "ok" else "no recorded markets")
-        print("EDGE_FLIPS_OK" if rep.get("status") == "ok" else "EDGE_FLIPS_EMPTY")
+        done = rep.get("status") in ("ok", "partial")
+        print("\n".join(flipstudy.table_lines(rep)) if done else "no recorded markets")
+        if rep.get("status") == "partial":
+            print(f"PARTIAL: {rep.get('days')} of {rep.get('days_asked')} days so far; run again to add the rest")
+        print("EDGE_FLIPS_OK" if done else "EDGE_FLIPS_EMPTY")
         return 0
     if a.cmd == "show":
         f = Path(a.out) / "report.json"
