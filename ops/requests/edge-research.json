@@ -1,6 +1,6 @@
 {
-  "reason": "nightly refit (re-run after the repo went public, 2026-11-30)",
-  "mode": "run",
-  "days": 45,
+  "reason": "flip study: anti-flip variants on recorded markets (D62, 2026-12-01)",
+  "mode": "flips",
+  "days": 7,
   "rebuild": false
 }
