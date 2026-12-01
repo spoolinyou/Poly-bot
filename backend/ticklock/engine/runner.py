@@ -98,7 +98,9 @@ MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
 ENSEMBLE_EVERY_S = 5.0
 OWN_PROBABILITY = {"algo_ensemble", "research_edge"}   # strategies trading on their own P(UP), held to settlement
-CP_SLACK = 0.04               # a research checkpoint is read within 4% of the window after it (D64)
+CP_SLACK = 0.02               # a research checkpoint is read within 2% of the window after it (6 s on 5 min, D64)
+RESEARCH_HORIZONS = ("5m",)   # the research model beats the price only there (D64)
+RESEARCH_MAX_CP = 0.25        # the paper strategy only uses the early checkpoints
 PERP_EVERY_S = 30.0          # Kraken perpetual candles for the futures algo
 # Start-up order (D55): the feeds connect first; the 3 h seed starts after this, and the algos (and
 # their perpetual candles) wait for it. On the 2-vCPU server everything at once stalled the loop.
@@ -263,6 +265,7 @@ class Engine:
         self.m1_model: dict[str, Any] | None = None
         self.m1_mtime: float | None = None
         self.m1_status = "waiting for the first research run"
+        self.research_counts: dict[str, int] = {"reads": 0, "bad_quote": 0}
         self._feed_alerted: dict[str, str] = {}
         self._tasks: list[asyncio.Task[Any]] = []
         self._stop = asyncio.Event()
@@ -616,37 +619,54 @@ class Engine:
             return
         if self.m1_model is not None and time.time() - float(self.m1_model.get("trained_through") or 0) > m1live.MAX_AGE_S:
             self.m1_model, self.m1_status = None, "model is more than 4 days old"
+            for c in self.markets.values():
+                c.research = None
         if mtime == self.m1_mtime:
             return
         self.m1_mtime = mtime
+        self.m1_model = None                 # a replaced file never leaves the old model trading
         try:
             self.m1_model = m1live.validate(json.loads(path.read_text()), time.time())
-        except (OSError, ValueError) as exc:
-            self.m1_model, self.m1_status = None, f"model file refused: {str(exc)[:120]}"
+        except Exception as exc:             # any bad file is refused; the Engine carries on
+            self.m1_status = f"model file refused: {str(exc)[:120]}"
             log.warning("research model refused: %s", exc)
+            for c in self.markets.values():
+                c.research = None
             return
         self.m1_status = "ok"
         log.info("research model loaded (trained through %s, %s rows)", self.m1_model.get("trained_through"),
                  self.m1_model.get("rows"))
 
     def _research_read(self, ctx: MarketCtx, f: dict[str, float], at: int) -> None:
-        """At each research checkpoint (5/10/25/50% of the window, read within CP_SLACK of it), the
-        research model's P(UP) from the same inputs and the mid of the book (D64)."""
+        """At each early research checkpoint (5/10/25% of a 5-minute window, read within CP_SLACK of
+        it), the research model's P(UP) from the same inputs and the mid of the spoof-filtered book,
+        priced at that moment (D64). Reads only what the research could have read: a quote with
+        0 < bid < ask < 1 that is under 120 s old; otherwise the checkpoint is retried until its slack ends."""
         model = self.m1_model
-        if model is None or ctx.book is None or ctx.book.best_bid is None or ctx.book.best_ask is None:
+        if model is None or ctx.market.horizon not in RESEARCH_HORIZONS or ctx.book is None:
             return
         w = max(1, ctx.market.window_end_ms - ctx.market.window_start_ms)
         frac = (at - ctx.market.window_start_ms) / w
-        cp = next((c for c in model["checkpoints"] if c <= frac < c + CP_SLACK and c not in ctx.research_cps), None)
+        cp = next((c for c in model["checkpoints"] if c <= RESEARCH_MAX_CP and c <= frac < c + CP_SLACK
+                   and c not in ctx.research_cps), None)
         if cp is None:
             return
+        book = self.spoof.aged(ctx.book, at)
+        bid, ask = book.best_bid, book.best_ask
+        if bid is None or ask is None or not (0 < bid < ask < 1) or at - book.local_ms > 120_000:
+            self.research_counts["bad_quote"] += 1
+            return
         ctx.research_cps.add(cp)
-        mid = float(ctx.book.best_bid + ctx.book.best_ask) / 2
+        mid = float(bid + ask) / 2
         p_up = m1live.predict(model, mid, cp, ctx.market.horizon, f)
         side = "UP" if p_up >= 0.5 else "DOWN"
-        ctx.research = {"p_up": round(p_up, 4), "side": side, "conf": round(max(p_up, 1 - p_up), 4), "cp": cp,
-                        "frac": round(frac, 4), "mid": round(mid, 4), "at": at,
-                        "model": f"{model.get('code', '')[:8]}@{model.get('trained_through')}"}
+        read = {"p_up": round(p_up, 4), "side": side, "conf": round(max(p_up, 1 - p_up), 4), "cp": cp,
+                "frac": round(frac, 4), "mid": round(mid, 4), "at": at,
+                "model": f"{model.get('code', '')[:8]}@{model.get('trained_through')}"}
+        priced = self._price_vote(ctx, read, at)
+        read["read_price"], read["read_edge"] = priced["price"], priced["edge"]
+        ctx.research = read
+        self.research_counts["reads"] += 1
 
     async def _seed_live_store(self) -> None:
         """Fill the ensemble's live inputs from the recording, so it doesn't need three hours after a
@@ -735,9 +755,10 @@ class Engine:
         if not self.seed_done.is_set():
             # no votes until the last 3 h are loaded: they'd be "warming up" anyway, and each round
             # would recompute the whole composite while seeding changes it (D55)
-            self.ensemble_status = "loading the last 3 h of recorded data"
+            if model is not None:
+                self.ensemble_status = "loading the last 3 h of recorded data"
             return
-        if self.ensemble_status == "loading the last 3 h of recorded data":
+        if model is not None and self.ensemble_status == "loading the last 3 h of recorded data":
             self.ensemble_status = "ok"
         at = now_ms()
         t = at // 1000
@@ -1328,7 +1349,7 @@ class Engine:
             return
         limit = decision.limit
         cfg = self.runtime.entry
-        if cfg.mode == "patient":
+        if cfg.mode == "patient" and spec.id != "research_edge":   # its read holds only at the checkpoint
             quote = self._side_ask(book, sig.side or "UP")
             target = limit_for(quote, decision.limit, cfg)   # side terms (max_price is YES terms)
             if target is None or quote is None:
@@ -1658,6 +1679,7 @@ class Engine:
                                             "stalls": self.stallwatch.stalls,
                                             "spoof_state": self.spoof.size(),
                                             "ensemble": self.ensemble_status, "ensemble_ms": self.ensemble_ms,
+                                            "research_model": self.m1_status, "research_reads": dict(self.research_counts),
                                             **self._gate_counts(),
                                             "started_ms": self.started_ms, "commit": self.s.git_commit})
 

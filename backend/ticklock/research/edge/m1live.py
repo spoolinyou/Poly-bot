@@ -28,6 +28,7 @@ VERSION = 1
 MODEL_FILE = f"research-m1-v{VERSION}.json"
 HZ_DUMMIES = ("15m", "1h")
 MAX_AGE_S = 4 * 86400
+MIN_SD = 1e-6
 
 
 class InvalidModel(ValueError):
@@ -35,8 +36,13 @@ class InvalidModel(ValueError):
 
 
 def code_version() -> str:
+    """Ensemble inputs (features, series, live data, config) + this file + the research design code
+    (analysis: base design, favourite and scaling; stats: the fit) — any change needs a refit."""
     h = hashlib.sha256(ensemble.code_version().encode())
-    h.update(Path(__file__).read_bytes())
+    here = Path(__file__).parent
+    for name in (Path(__file__).name, "analysis.py", "stats.py"):
+        h.update(name.encode())
+        h.update((here / name).read_bytes())
     return h.hexdigest()[:16]
 
 
@@ -108,9 +114,18 @@ def validate(model: Any, now_s: float | None = None) -> dict[str, Any]:
     pl = model.get("platt")
     if not (isinstance(pl, list) and len(pl) == 2 and all(isinstance(x, (int, float)) and math.isfinite(x) for x in pl)):
         raise InvalidModel("bad calibration")
+    sc = model.get("scale")
+    if not isinstance(sc, dict) or set(sc) != set(feats):
+        raise InvalidModel("bad scaling")
+    for v in sc.values():
+        if v is None:
+            continue
+        if not (isinstance(v, list) and len(v) == 4 and all(isinstance(x, (int, float)) and math.isfinite(x) for x in v)
+                and v[0] <= v[1] and v[3] >= MIN_SD):
+            raise InvalidModel("bad scaling")
     tt = model.get("trained_through")
-    if now_s is not None and (not isinstance(tt, (int, float)) or now_s - tt > MAX_AGE_S):
-        raise InvalidModel("model is more than 4 days old")
+    if now_s is not None and (not isinstance(tt, (int, float)) or now_s - tt > MAX_AGE_S or tt > now_s + 3600):
+        raise InvalidModel("model is more than 4 days old (or from the future)")
     return model
 
 

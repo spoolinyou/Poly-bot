@@ -1060,3 +1060,19 @@ equal columns. The full per-algo table stays on the market page.
   windows when P(side) − (aged-book price + 1¢) − taker fee ≥ 4¢, holds to settlement. Every risk
   block, the spoof filter, sizing, jitter and re-check apply as for the algo strategy. Live stays off;
   promotion needs its own ≥ 300 paper trades with the D-gates.
+- Clean review of `research_edge` (adversarial subagent, 2026-12-01). Fixed:
+  the probability is read once at its checkpoint, so it is priced at that moment (`read_price`,
+  `read_edge`) and an entry needs the bar cleared then and the price within 1¢ of it now (a falling
+  price would make a stale probability look like a bigger edge); the mid comes from the
+  spoof-filtered book and only from a quote research could have used (0 < bid < ask < 1, < 120 s
+  old), else the checkpoint is retried within its 2% slack; reads only on 5-minute windows and the
+  5/10/25% checkpoints; no resting (patient) entries for it; the model's code hash also covers
+  analysis.py and stats.py; the file is exported only when the research chose M1, and removed when
+  the newest run doesn't back it or fails; a bad file of any kind is refused, the old model dropped
+  and open reads cleared; `scale` and a future `trained_through` are validated; the ensemble's
+  status is no longer set by M1-only rounds; status heartbeat shows `research_model` and read
+  counts. Not changed (noted): the calibration map is stored rounded to 3 decimals (≤ 1e-3 in logit);
+  features are taken at the read second, up to 6 s after the checkpoint; the strategy has no
+  automated promotion path (the nightly backtest gate can't evaluate it; it stays in paper, stage
+  "research", until a dedicated gate on its own paper record is written); the daily schedule on
+  `main` writes a file this Engine refuses (safe; shown as "model file refused").

@@ -128,7 +128,14 @@ def _research_intent(ctx: EntryContext, p: dict[str, Any], called_fraction: floa
         return None
     if ctx.now_ms is not None and ctx.now_ms - int(r.get("at", 0)) > p.get("max_age_ms", 10_000):
         return None                                   # read at its checkpoint; stale after that
-    if float(r.get("cp", 1.0)) > p.get("max_frac_elapsed", 0.25) + 1e-9 or float(r["edge"]) < float(p.get("min_edge", 0.04)):
+    bar = float(p.get("min_edge", 0.04))
+    if float(r.get("cp", 1.0)) > p.get("max_frac_elapsed", 0.25) + 1e-9 or float(r["edge"]) < bar:
+        return None
+    # The probability was read once, at its checkpoint, with the price of that moment (as the research
+    # rule). The side must have cleared the bar then, and may not have got cheaper since: a falling
+    # price would make a stale probability look like a bigger edge (D64 review).
+    rp, re_ = r.get("read_price"), r.get("read_edge")
+    if rp is None or re_ is None or float(re_) < bar or float(r["price"]) > float(rp) + 0.01 or float(r["price"]) < float(rp) - 0.01:
         return None
     return Intent(r["side"], called_fraction,
                   f"research model {float(r['conf']):.0%} sure at {float(r['cp']):.0%} of the window, edge "
@@ -191,9 +198,9 @@ CANDIDATES: list[StrategySpec] = [
     StrategySpec("research_edge", "Research model edge", 1,
                  "The research model (market price plus the indicators that survived its screen) read at 5, 10 and "
                  "25% of a 5-minute window; buy its side when its probability beats the cost + 1¢ slippage + taker "
-                 "fee by at least 4¢, and hold to settlement. Backtest on the newest unseen slice (D64): 118 "
-                 "calls, 73% right at ~58¢, +11¢ per contract (CI +1…+19¢) — under 300 calls and not past the "
-                 "multiple-testing check, so this paper record is what decides it.",
+                 "fee by at least 4¢ at that moment, and hold to settlement. A candidate from the research's newest "
+                 "unseen slice (D64), under 300 calls and not past its multiple-testing check: this paper record "
+                 "decides it.",
                  {"min_edge": 0.04, "max_frac_elapsed": 0.25, "horizons": ("5m",), "max_age_ms": 10_000}),
 ]
 

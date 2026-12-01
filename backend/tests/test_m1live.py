@@ -49,8 +49,12 @@ def test_calibration_map_is_applied(data: tuple) -> None:
 def test_bad_files_are_refused(data: tuple) -> None:
     q, survivors = data
     m = m1live.fit_export(q, survivors, 1.0, [0.0, 1.0], int(time.time()))
+    first = survivors[0]
     for bad in ({**m, "version": 0}, {**m, "code": "x"}, {**m, "w": m["w"][:-1]}, {**m, "features": ["nope"]},
-                {**m, "trained_through": time.time() - 5 * 86400}, {**m, "w": [float("nan")] * len(m["w"])}):
+                {**m, "trained_through": time.time() - 5 * 86400}, {**m, "w": [float("nan")] * len(m["w"])},
+                {**m, "trained_through": time.time() + 86400}, {**m, "scale": {}},
+                {**m, "scale": {**m["scale"], first: [0.0, 1.0, 0.0, 0.0]}},
+                {**m, "scale": {**m["scale"], first: [2.0, 1.0, 0.0, 1.0]}}):
         with pytest.raises(m1live.InvalidModel):
             m1live.validate(bad, time.time())
 
@@ -65,3 +69,6 @@ def test_the_pipeline_exports_the_model(tmp_path) -> None:  # type: ignore[no-un
     assert path is not None and path.name == m1live.MODEL_FILE
     model = m1live.validate(json.loads(path.read_text()))      # simulated data is old: no age check here
     assert model["features"] == rep["combine"]["survivors"]
+    # when the newest research doesn't choose M1, the old file is removed: nothing stale keeps trading
+    other = {**rep, "combine": {**rep["combine"], "chosen": "M0 price only"}}
+    assert pipeline.save_m1(tmp_path, df, other) is None and not path.exists()

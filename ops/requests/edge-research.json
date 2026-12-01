@@ -1,5 +1,5 @@
 {
-  "reason": "D64: edge rules on the research model (30 days)",
+  "reason": "D64: refit on the deployed commit and export the research model",
   "mode": "run",
   "days": 30,
   "rebuild": false

@@ -326,8 +326,9 @@ async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: 
     rep["notes"]["ensemble_model"] = str(model_path) if model_path else None
     try:
         m1_path = save_m1(out_dir, df, rep)
-    except Exception as exc:                      # the report is kept; the Engine keeps no stale model either
+    except Exception as exc:                      # the report is kept; no stale model is left behind either
         log.exception("exporting the research model failed")
+        (out_dir / m1live.MODEL_FILE).unlink(missing_ok=True)
         rep["notes"]["m1_error"] = f"{type(exc).__name__}: {exc}"[:300]
         m1_path = None
     rep["notes"]["m1_model"] = str(m1_path) if m1_path else None
@@ -365,7 +366,10 @@ def save_m1(out_dir: Path, df: pd.DataFrame, rep: dict[str, Any]) -> Path | None
     c = (comb.get("settings") or {}).get("M1 C")
     platt = (comb.get("calibration") or {}).get(analysis.M1, [0.0, 1.0])
     survivors = comb.get("survivors") or []
-    if rep.get("status") != "ok" or c is None or not survivors:
+    path = out_dir / m1live.MODEL_FILE
+    if rep.get("status") != "ok" or c is None or not survivors or comb.get("chosen") != analysis.M1:
+        # the newest research doesn't back M1: the Engine must not keep trading an older one
+        path.unlink(missing_ok=True)
         return None
     d = analysis.prepare(df)
     q = d[d["has_quote"]]
@@ -374,7 +378,6 @@ def save_m1(out_dir: Path, df: pd.DataFrame, rep: dict[str, Any]) -> Path | None
         q, survivors, float(c), platt, int(q["t_close"].max()),
         {"edge_rules": [{k: r.get(k) for k in ("edge", "latest", "skip", "n", "right", "ev", "ev_lo", "ev_hi", "by_window")}
                         for r in ev], "test_days": rep.get("test_days")}), default=_json)))
-    path = out_dir / m1live.MODEL_FILE
     out_dir.mkdir(parents=True, exist_ok=True)
     _atomic_write(path, json.dumps(model, default=_json))
     return path
