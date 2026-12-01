@@ -1,5 +1,5 @@
 {
-  "reason": "D64: paper trades re-priced from recorded books",
+  "reason": "D64: audit splits (halves, coins, 2 s orders)",
   "mode": "audit",
   "days": 30,
   "rebuild": false

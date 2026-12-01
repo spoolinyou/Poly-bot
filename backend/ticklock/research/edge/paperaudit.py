@@ -28,6 +28,7 @@ import orjson
 from sqlalchemy import text
 
 LATENCY_S = 0.5           # an order reaches the venue about this long after the decision (live budget)
+SLOW_S = 2.0              # stress test: the same trades with a much slower order
 LOOKAHEAD_S = 5.0         # use a snapshot at most this long after; otherwise the trade is not checkable
 
 
@@ -122,31 +123,41 @@ async def run(conn: Any, days: int) -> dict[str, Any]:
     since = datetime.now(UTC) - timedelta(days=days)
     trades = [dict(r) for r in (await conn.execute(text(
         "SELECT t.id, t.slug, t.horizon, t.side, t.qty::float8 AS qty, t.avg_cost::float8 AS avg_cost, t.pnl::float8 AS pnl, "
-        "t.strategy_id, t.exit_reason, extract(epoch FROM t.opened_at)::float8 AS opened, "
+        "t.strategy_id, t.exit_reason, t.asset, extract(epoch FROM t.opened_at)::float8 AS opened, "
         "extract(epoch FROM t.closed_at)::float8 AS closed, m.outcome AS market_outcome, "
         "coalesce(m.fee_coefficient, 0.0695)::float8 AS theta FROM bot_trades t JOIN markets m ON m.slug = t.slug "
         "WHERE t.mode = 'paper' AND t.closed_at IS NOT NULL AND t.pnl IS NOT NULL AND t.qty > 0 "
         "AND m.outcome IN ('UP','DOWN') AND t.opened_at >= :since ORDER BY t.opened_at"), {"since": since})).mappings().all()]
 
-    async def book_after(slug: str, t: float) -> tuple[list, list] | None:
+    async def book_after(slug: str, t: float, lat: float) -> tuple[list, list] | None:
         row = (await conn.execute(text(
             "SELECT bids::text, asks::text FROM book_snapshots WHERE slug = :s AND ts >= :a AND ts <= :b "
-            "ORDER BY ts LIMIT 1"), {"s": slug, "a": datetime.fromtimestamp(t + LATENCY_S, UTC),
-                                     "b": datetime.fromtimestamp(t + LATENCY_S + LOOKAHEAD_S, UTC)})).first()
+            "ORDER BY ts LIMIT 1"), {"s": slug, "a": datetime.fromtimestamp(t + lat, UTC),
+                                     "b": datetime.fromtimestamp(t + lat + LOOKAHEAD_S, UTC)})).first()
         return None if row is None else (_levels(row[0]), _levels(row[1]))
 
     rows: list[tuple[str, str, dict[str, Any]]] = []
+    splits: list[tuple[str, str, dict[str, Any]]] = []
     unchecked = 0
+    mid = (since.timestamp() + datetime.now(UTC).timestamp()) / 2
     for t in trades:
-        eb = await book_after(t["slug"], t["opened"])
-        xb = await book_after(t["slug"], t["closed"]) if t["exit_reason"] == "EXIT_BETTER" else None
-        r = reprice(t, eb, xb)
+        early = t["exit_reason"] == "EXIT_BETTER"
+        eb = await book_after(t["slug"], t["opened"], LATENCY_S)
+        r = reprice(t, eb, await book_after(t["slug"], t["closed"], LATENCY_S) if early else None)
         if r is None:
             unchecked += 1
             continue
         rows.append((t["strategy_id"], t["horizon"], r))
+        half = "first half" if t["opened"] < mid else "second half"
+        splits.append((t["strategy_id"], half, r))
+        splits.append((t["strategy_id"], f"coin {t['asset']}", r))
+        slow = reprice(t, await book_after(t["slug"], t["opened"], SLOW_S),
+                       await book_after(t["slug"], t["closed"], SLOW_S) if early else None)
+        if slow is not None and "real" in slow:
+            splits.append((t["strategy_id"], f"{SLOW_S:g} s orders", slow))
     return {"status": "ok" if rows else "empty", "days": days, "trades": len(trades), "unchecked": unchecked,
-            "latency_s": LATENCY_S, "table": summarise(rows)}
+            "latency_s": LATENCY_S, "table": summarise(rows),
+            "splits": [r for r in summarise(splits) if r["window"] != "all"]}
 
 
 def table_lines(rep: dict[str, Any]) -> list[str]:
@@ -164,4 +175,8 @@ def table_lines(rep: dict[str, Any]) -> list[str]:
         lines.append(f"{r['strategy']} | {r['window']} | {r['trades']} | {r['checked']} | {r['early_exits']} | "
                      f"{p(r['thin_exits'])} | {p(r['entry_fill'])} | {c(r['entry_slip'])} | {ci('rec')} | "
                      f"{ci('real')} | {ci('held')}")
+    lines.append("\nSplits (same re-pricing; slow = orders arriving %g s late): strategy | split | checked | re-priced | held" % SLOW_S)
+    for r in rep.get("splits", []):
+        lines.append(f"{r['strategy']} | {r['window']} | {r['checked']} | {c(r['real'])} (±{100 * (r['real_ci'] or 0):.1f}) | "
+                     f"{c(r['held'])} (±{100 * (r['held_ci'] or 0):.1f})")
     return lines
