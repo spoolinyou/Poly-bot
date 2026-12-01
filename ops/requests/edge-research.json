@@ -1,6 +1,6 @@
 {
-  "reason": "D64: audit splits (halves, coins, 2 s orders)",
-  "mode": "audit",
-  "days": 30,
+  "reason": "D64: buy at the call, sell early, train/test",
+  "mode": "exits",
+  "days": 14,
   "rebuild": false
 }

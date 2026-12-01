@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     fl.add_argument("--show", action="store_true", help="print the last saved run instead of running")
     au = sub.add_parser("audit", help="paper trades re-priced from the recorded books (D64)")
     au.add_argument("--days", type=int, default=30)
+    ex = sub.add_parser("exits", help="buy at the call, sell early: replayed on recorded markets, train/test (D64)")
+    ex.add_argument("--out", default=DEFAULT_OUT)
+    ex.add_argument("--days", type=int, default=14)
     sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
@@ -66,6 +69,13 @@ def main(argv: list[str] | None = None) -> int:
         rep = dips.main_run(a.out, a.days)
         print("\n".join(dips.report_lines(rep)[:6]))
         print("EDGE_DIPS_OK" if rep.get("rows") else "EDGE_DIPS_EMPTY")
+        return 0
+    if a.cmd == "exits":
+        from ticklock.research import exitsim
+        rep = exitsim.main_run(a.out, a.days)
+        done = rep.get("status") in ("ok", "partial")
+        print("\n".join(exitsim.table_lines(rep)) if done else "no recorded markets")
+        print("EDGE_EXITS_OK" if done else "EDGE_EXITS_EMPTY")
         return 0
     if a.cmd == "audit":
         import asyncio
