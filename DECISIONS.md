@@ -979,3 +979,12 @@ equal columns. The full per-algo table stays on the market page.
   rows saved under `flips-cache/<settings+code hash>/`, and an 80-min budget: a run that hits it
   reports what it covered as PARTIAL and the next run resumes. Alternative (raise the SSM timeout
   to hours) rejected: no output until the end, and a kill loses everything.
+- Result (run 46579101938, backtest, 7 days, 570 trusted recorded markets: 473 × 5 min, 95 × 15 min,
+  2 × 1 h; 56 s). Tally win % (95% CI), current → `call_hold_s` 30 + `flip_confidence` 0.85 +
+  `flip_hold_s` 30: 5 min 77.4 (73.4–80.9) → 86.0 (82.5–88.8), flipped 22.0 → 12.8%, first call at
+  29 → 44% of the window, price 79 → 83¢, EV −2.5 ± 3.6 → −0.8 ± 3.2¢; 15 min 64.2 (54.2–73.1) →
+  74.7 (65.2–82.4), flipped 35.8 → 21.1%; 1 h: 2 markets, no conclusion. Flip-only settings can't
+  beat the first-side-right ceiling and leave EV unchanged; the 30 s first-call hold is what makes the
+  first call more often right (later and dearer). Best of 13 variants chosen on the same data, so the
+  gain is optimistic; no variant shows a trading edge (every EV interval includes zero or is below it).
+  Recommended for the calls (paper first): call hold 30 s, flip needs 85%, flip must hold 30 s.
