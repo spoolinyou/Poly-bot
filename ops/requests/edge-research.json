@@ -1,6 +1,6 @@
 {
-  "reason": "D64: buy at the call, sell early, train/test",
-  "mode": "exits",
-  "days": 14,
+  "reason": "D64: edge rules on the research model (30 days)",
+  "mode": "run",
+  "days": 30,
   "rebuild": false
 }

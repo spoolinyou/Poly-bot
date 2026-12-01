@@ -1041,3 +1041,9 @@ equal columns. The full per-algo table stays on the market page.
   on 5 and 15 min in train AND test for every (min_edge, exit_margin); held to settlement −2 to −4¢.
   1 h: train positive when held (+10 to +16¢, n ≈ 40), test negative (−6 to −10¢, n ≈ 39) — noise.
   So the paper early-exit profit did not persist in the last 14 days. Not an edge.
+- Edge rules (pre-registered before the run): the research model (M1 logistic) beats the price on
+  5 min out of sample (gain +31.8, CI +7.9…+55.8, n 7,063; walk-forward +7.0, +2.0…+12.1), but the
+  rule grid only had confidence bars. Added 24 rules: buy the model's side the first time its
+  probability beats the cost + 1¢ slippage + taker fee (Θ 0.095) by 2/4/6/10¢, by 10/25/50% of the
+  window, skip none/all. They join the same Benjamini–Hochberg family and gates as the other rules.
+  Kept out of config.py so the live algos' model hash doesn't change.

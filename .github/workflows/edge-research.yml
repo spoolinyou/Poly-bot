@@ -193,6 +193,11 @@ jobs:
         run: |
           bash infra/scripts/edge_job.sh "$REF" show algos > /tmp/s10.sh
           SSM_OUTPUT_FILE=/tmp/s10.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s10.sh 600
+      - name: Edge rules (model probability beats the cost by a margin, D64)
+        if: env.EDGE_MODE != 'dips'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" show edges > /tmp/s11.sh
+          SSM_OUTPUT_FILE=/tmp/s11.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s11.sh 600
       - name: Remove the fetch token
         if: always()
         run: |
