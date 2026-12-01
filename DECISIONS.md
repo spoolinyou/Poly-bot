@@ -1011,3 +1011,8 @@ equal columns. The full per-algo table stays on the market page.
   a higher price; buying the first call stays at or below break-even after fees in every variant.
   Best of 9 chosen on the same data. Raising `called` also changes when the paper strategies that
   enter on CALLED trade (paper only; live is off).
+- Lowest price after the call (run 46758862389, same 14 days; decision points every ≥ 5 s). Called
+  90% + hold 30 s: price at call → average lowest later: 5 min 94.0 → 84.3¢ (right calls 94.4 → 89.2),
+  15 min 90.7 → 73.0 (91.2 → 81.8), 1 h 84.1 → 60.2 (84.3 → 68.3). Resting buys 5/10/20¢ under the
+  call price fill less often on calls that turn out right (adverse selection): every 5 and 15 min
+  dip buy loses −6 to −22¢ per fill after fees; 1 h ranges straddle zero (≤ 71 fills). Not a strategy.
