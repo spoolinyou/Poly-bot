@@ -1001,3 +1001,13 @@ equal columns. The full per-algo table stays on the market page.
 - Still needed: a model is valid 4 days, and the only daily refit runs from `main`. Until `main` has
   the current code (owner's call: merge the branch), refits are by the research button on the
   deployed commit. Alternative (a server timer running the refit) needs the setup button; not done.
+- Stricter calls (owner: "looking for 80% or greater"; run 46715965071, backtest, 14 days, 2,947
+  trusted recorded markets: 2,245 × 5 min, 619 × 15 min, 83 × 1 h). Tally win % (95% CI) / called % /
+  first call at % of window / EV ¢: current 73.7 / 60.7 / 50.6. Called 90% + hold 30 s + flip 95% 30 s:
+  5 min 97.0 (96.2–97.6) / 97.7 / 69 / −1.2 ± 1.3; 15 min 90.4 (87.8–92.5) / 99.4 / 61 / −3.6 ± 2.6;
+  1 h 84.3 (75.0–90.6) / 100 / 51 / +0.1 ± 7.4. Called 85% + hold 30 s: 94.9 / 85.9 / 74.7 (1 h).
+  Recommended to the owner (one setting for every window): called 0.90, called_exit 0.85,
+  call_hold_s 30, flip_confidence 0.95, flip_hold_s 30. A higher record comes from calling later at
+  a higher price; buying the first call stays at or below break-even after fees in every variant.
+  Best of 9 chosen on the same data. Raising `called` also changes when the paper strategies that
+  enter on CALLED trade (paper only; live is off).
