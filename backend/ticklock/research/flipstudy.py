@@ -41,13 +41,14 @@ from ticklock.research.stats import wilson
 from ticklock.signals import engine as engine_mod
 from ticklock.signals import ledger as ledger_mod
 from ticklock.signals.engine import Conditions, MarketCall, apply, evaluate
-from ticklock.signals.ledger import CallLedger
+from ticklock.signals.ledger import CallLedger, side_price
 from ticklock.venue.fees import DEFAULT_TAKER_THETA
 from ticklock.venue.models import Book, Level
 
 log = logging.getLogger("ticklock.research")
 
 SLIPPAGE = 0.01
+DIP_C = (5, 10, 20)   # resting buys this many cents under the first call's price
 # seconds between replayed decisions per window length: every second on 5 min, coarser on longer
 # windows so the study fits the server (holds of ≥ 10 s are still resolved)
 STRIDE = {"5m": 1, "15m": 2, "1h": 4}
@@ -152,8 +153,20 @@ def replay(md: MarketData, steps: list[Step], th: Thresholds) -> dict[str, Any] 
     if price is not None:
         paid = min(float(price) + SLIPPAGE, 1.0)
         ev = (1.0 if right else 0.0) - paid - float(md.theta) * paid * (1 - paid)
+    # the called side's lowest cost after the first call (decision points, every ≥ 5 s), and what a
+    # resting buy DIP_C below the call price would have done: filled only if the side got that cheap
+    t_call = md.open_s + float(fc["frac"]) * span
+    later = [float(q) for st in steps if st.t > t_call and (q := side_price(st.book, fc["side"])) is not None]
+    low = min(later) if later else None
+    dips: dict[str, Any] = {}
+    if price is not None and low is not None:
+        for c in DIP_C:
+            lim = float(price) - c / 100
+            if lim > 0 and low <= lim:
+                dips[str(c)] = (1.0 if right else 0.0) - lim - float(md.theta) * lim * (1 - lim)
     return {"called": True, "right": right, "win": right and not flipped, "flipped": flipped,
-            "frac": float(fc["frac"]), "price": None if price is None else float(price), "ev": ev}
+            "frac": float(fc["frac"]), "price": None if price is None else float(price), "ev": ev,
+            "low": low, "dips": dips}
 
 
 def _market(args: tuple[MarketData, dict[str, Any], dict[str, Any]]) -> tuple[str, list[dict[str, Any] | None]]:
@@ -164,6 +177,36 @@ def _market(args: tuple[MarketData, dict[str, Any], dict[str, Any]]) -> tuple[st
     if not steps:
         return md.horizon, [None] * len(VARIANTS)
     return md.horizon, [replay(md, steps, Thresholds(**{**base, **over})) for _, over in VARIANTS]
+
+
+def _mean_ci(xs: list[float]) -> tuple[float | None, float | None]:
+    if not xs:
+        return None, None
+    m = sum(xs) / len(xs)
+    if len(xs) < 2:
+        return m, None
+    sd = math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1))
+    return m, 1.96 * sd / math.sqrt(len(xs))
+
+
+def _lows(called: list[dict[str, Any]]) -> dict[str, Any]:
+    """After the first call: the side's average lowest cost (all calls, and the calls that were
+    right), and per resting-buy depth: how often it filled, how often a fill won, EV per fill."""
+    have = [g for g in called if g.get("low") is not None and g.get("price") is not None]
+    right = [g for g in have if g["right"]]
+    out: dict[str, Any] = {
+        "low": sum(g["low"] for g in have) / len(have) if have else None,
+        "low_price": sum(g["price"] for g in have) / len(have) if have else None,
+        "low_right": sum(g["low"] for g in right) / len(right) if right else None,
+        "low_right_price": sum(g["price"] for g in right) / len(right) if right else None, "dip": {}}
+    for c in DIP_C:
+        fills = [g for g in have if str(c) in (g.get("dips") or {})]
+        evs = [g["dips"][str(c)] for g in fills]
+        m, ci = _mean_ci(evs)
+        out["dip"][str(c)] = {"filled": len(fills) / len(have) if have else None, "fills": len(fills),
+                              "win": sum(g["right"] for g in fills) / len(fills) if fills else None,
+                              "ev": m, "ev_ci": ci}
+    return out
 
 
 def summarise(results: list[tuple[str, list[dict[str, Any] | None]]]) -> dict[str, Any]:
@@ -189,7 +232,8 @@ def summarise(results: list[tuple[str, list[dict[str, Any] | None]]]) -> dict[st
                           "flipped": flips / nc if nc else None,
                           "frac": sum(g["frac"] for g in called) / nc if nc else None,
                           "price": sum(prices) / len(prices) if prices else None,
-                          "ev": ev_mean, "ev_ci": (1.96 * ev_sd / math.sqrt(len(evs))) if ev_sd else None})
+                          "ev": ev_mean, "ev_ci": (1.96 * ev_sd / math.sqrt(len(evs))) if ev_sd else None,
+                          **_lows(called)})
         out[hz] = table
     return out
 
@@ -208,6 +252,18 @@ def table_lines(rep: dict[str, Any]) -> list[str]:
             lines.append(f"{r['variant']} | {r['markets']} | {pc(r['called_pct'])} | {pc(r['tally_win'])} "
                          f"({pc(r['tally_lo'])}–{pc(r['tally_hi'])}) | {pc(r['first_right'])} | {pc(r['flipped'])} | "
                          f"{pc(r['frac'])} | {pc(r['price'])} | {ev}")
+        lines.append(f"\n{hz} after the first call: variant | called side's price at the call ¢ | its lowest later ¢ "
+                     "| right calls: price → lowest ¢ | " + " | ".join(
+                         f"buy {c}¢ under: filled % / win % / EV ¢ per fill (95% CI) [fills]" for c in DIP_C))
+        for r in table:
+            d = r.get("dip") or {}
+            cells = []
+            for c in DIP_C:
+                x = d.get(str(c)) or {}
+                ev = "—" if x.get("ev") is None else f"{100 * x['ev']:+.1f} (±{100 * (x.get('ev_ci') or 0):.1f})"
+                cells.append(f"{pc(x.get('filled'))} / {pc(x.get('win'))} / {ev} [{x.get('fills', 0)}]")
+            lines.append(f"{r['variant']} | {pc(r.get('low_price'))} | {pc(r.get('low'))} | "
+                         f"{pc(r.get('low_right_price'))} → {pc(r.get('low_right'))} | " + " | ".join(cells))
     return lines
 
 

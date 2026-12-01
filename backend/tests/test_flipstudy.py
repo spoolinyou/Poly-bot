@@ -63,3 +63,20 @@ def test_summary_has_every_variant_with_intervals() -> None:
     assert names == [n for n, _ in flipstudy.VARIANTS]
     assert all(r["markets"] == 1 for r in rep["5m"])
     assert "tally win" in " ".join(flipstudy.table_lines({"windows": rep, "days": 1, "markets": 1}))
+
+
+def test_lowest_price_after_the_call_and_dip_buys() -> None:
+    # UP called early at 55c ask; the ask later dips to 40c, then UP wins
+    path = [100.80] * 290
+    md = _market(path)
+    for i, sn in enumerate(md.snapshots):
+        ask = Decimal("0.40") if 150 <= i < 160 else Decimal("0.55")
+        md.snapshots[i] = flipstudy.Snapshot(sn.t, sn.a_value, ask, ask - Decimal("0.02"))
+    steps = flipstudy.prepare(md, Calibrator.identity(), Thresholds())
+    r = flipstudy.replay(md, steps, Thresholds())
+    assert r is not None and r["called"] and r["right"]
+    assert r["price"] == pytest.approx(0.55) and r["low"] == pytest.approx(0.40)
+    assert set(r["dips"]) == {"5", "10"}                          # 20c under (35c) never traded
+    assert r["dips"]["10"] == pytest.approx(1 - 0.45 - 0.0695 * 0.45 * 0.55)
+    s = flipstudy._lows([r])
+    assert s["low"] == pytest.approx(0.40) and s["dip"]["5"]["filled"] == 1.0 and s["dip"]["20"]["filled"] == 0.0
