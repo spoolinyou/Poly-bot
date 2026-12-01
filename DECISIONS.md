@@ -1031,3 +1031,13 @@ equal columns. The full per-algo table stays on the market page.
   each fill; unsold exit size is held to settlement. It reports recorded vs re-priced vs held P&L.
 - A strategy counts as an edge only if its re-priced P&L interval is above zero, then on a later
   holdout, then in paper, with the D-gates (≥ 300 holdout trades, FDR, deflated Sharpe). Live stays off.
+- Audit result (run 46766540688, 30 days, 2,931 closed paper trades, re-priced 0.5 s late, book size
+  only, taker fee): `called_edge` recorded +4.3 ± 1.0¢ → re-priced +1.3 ± 1.0¢ per contract (n 1,185;
+  held to settlement −0.2 ± 2.3); with 2 s orders +1.0 ± 1.0; BTC +1.7 ± 1.1 (807). No exit was too
+  thin for the paper size. `favorite` 1 h +5.0 ± 4.5 (103). Every other strategy's interval includes
+  zero or is below it. Almost all paper trades are from the first half of the 30 days.
+- Exit study (run 46768005283, 14 days, 2,947 recorded markets, decisions every ≥ 5 s, 1¢ slippage
+  each way, taker fee both ways): buying at the call and selling early loses −6 to −10¢ per contract
+  on 5 and 15 min in train AND test for every (min_edge, exit_margin); held to settlement −2 to −4¢.
+  1 h: train positive when held (+10 to +16¢, n ≈ 40), test negative (−6 to −10¢, n ≈ 39) — noise.
+  So the paper early-exit profit did not persist in the last 14 days. Not an edge.
