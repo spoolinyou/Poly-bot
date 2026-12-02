@@ -70,3 +70,22 @@ async def test_task_failure_event_says_where_it_failed(monkeypatch) -> None:  # 
     assert seen and seen[0]["summary"] == "Engine task boom failed"
     assert any("test_engine_publish.py" in f and "boom" in f for f in seen[0]["data"]["where"])
     await eng.client.close()
+
+
+def test_chart_series_carries_the_algos_p_up_only_when_fresh_and_usable() -> None:
+    """Board tile graph 'Algos' P(Up)' needs the vote's history since the open, not just since page load."""
+    from types import SimpleNamespace
+
+    from ticklock.engine.runner import ENSEMBLE_EVERY_S
+    eng = Engine(Settings(VENUE_MODE="fixtures"))
+    a, b, c = _ctxs()[:3]
+    now = now_ms()
+    for ctx in (a, b, c):
+        ctx.fv = SimpleNamespace(p_up=0.6)  # type: ignore[assignment]
+    a.ensemble = {"at": now, "p_up": 0.71234567, "usable": True}
+    b.ensemble = {"at": now, "p_up": 0.8, "usable": False}                                   # warming up: not drawn
+    c.ensemble = {"at": now - 4 * ENSEMBLE_EVERY_S * 1000, "p_up": 0.8, "usable": True}     # stale: not drawn
+    eng.markets = {x.slug: x for x in (a, b, c)}
+    pts = eng._series_points(now)
+    assert pts[a.slug][0] == now and pts[a.slug][1] == 0.6 and pts[a.slug][3] == 0.71235
+    assert pts[b.slug][3] is None and pts[c.slug][3] is None

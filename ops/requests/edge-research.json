@@ -1,6 +1,6 @@
 {
-  "reason": "refit the ensemble with ten algos on the deployed code (D41, 2026-11-26)",
+  "reason": "D64: refit on the deployed commit and export the research model",
   "mode": "run",
-  "days": 45,
+  "days": 30,
   "rebuild": false
 }

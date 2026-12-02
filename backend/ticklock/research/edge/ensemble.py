@@ -27,7 +27,10 @@ from ticklock.research.edge import features
 from ticklock.research.edge.dataset import assign_split
 from ticklock.research.edge.stats import cluster_mean, fit_logit, logloss, pnl_per_contract, share_ci, sigmoid
 
-MODEL_VERSION = 3
+MODEL_VERSION = 5                 # 5: combiner weights are never negative (2026-11-27)
+# The file name carries the version, so a research job running older code (the daily schedule runs
+# from the default branch) writes a file this Engine never reads instead of replacing its model (D63).
+MODEL_FILE = f"ensemble-model-v{MODEL_VERSION}.json"
 # The Engine applies a model only if the code that fitted it computes features and votes exactly as
 # the Engine's own deployed code does (same files, byte for byte), and only while it is fresh.
 CODE_FILES = ("features.py", "series.py", "dataset.py", "livedata.py", "ensemble.py", "config.py")
@@ -36,7 +39,7 @@ MIN_SD = 1e-6                     # a scale this small (or coefficients this lar
 MAX_COEF = 1e3
 # An algo "votes" only with at least half of its inputs; the ensemble votes only with enough algos.
 MIN_INPUT_SHARE = 0.5
-MIN_VOTING = 6
+MIN_VOTING = 7
 MIN_COVERAGE = 0.9               # share of the last 3 h of spot data the store must hold
 
 
@@ -85,7 +88,15 @@ ALGOS: tuple[Algo, ...] = (
          ("pm_mid_ret_open", "pm_range_pos", "pm_mid_dev_120s")),
     Algo("futures", "Futures", "Kraken perpetual future: premium over spot vs its last hour, and its lead over spot",
          ("dv_basis_dev", "dv_perp_lead")),
+    # scalping algos (D53): the indicators scalpers use most, on 15-second and 1-minute bars
+    Algo("fast_trend", "Fast trend", "EMA 9/21 on 15-second bars, Hull MA slope, Supertrend, Parabolic SAR",
+         ("sc_ema9_21_15s", "sc_hma_slope", "sc_supertrend", "sc_psar")),
+    Algo("fast_osc", "Fast oscillators", "Stochastic RSI, Williams %R and RSI on 15-second bars, Fisher transform",
+         ("sc_stochrsi", "sc_willr_15s", "sc_rsi_15s", "sc_fisher")),
+    Algo("breakout", "Breakout & squeeze", "Opening-range breakout, Bollinger squeeze, 5-minute Donchian, VWAP since the open",
+         ("sc_orb", "sc_squeeze", "sc_donchian5", "sc_avwap_open")),
 )
+assert len(ALGOS) % 2 == 1, "an odd number of algos, so a vote can't tie (owner's request, D53)"
 ALGO_NAMES = tuple(a.name for a in ALGOS)
 HORIZONS = tuple(cfg.HORIZON_S)
 MIN_ROWS_PER_HORIZON = 1500
@@ -191,11 +202,28 @@ def fit_stack(df: pd.DataFrame) -> tuple[dict[str, Any], np.ndarray, np.ndarray]
         if m.sum() < (300 if h != "*" else 50):
             continue
         design = np.column_stack([np.ones(int(m.sum())), oof[m]])
-        b = fit_logit(design, y[m], penal=np.concatenate([[1e-6], np.full(len(ALGOS), RIDGE)]))
+        b = fit_nonneg(design, y[m], np.concatenate([[1e-6], np.full(len(ALGOS), RIDGE)]))
         stack[h] = {"intercept": float(b[0]), "coef": [float(v) for v in b[1:]]}
     if "*" not in stack:                                       # too little history: an equal-weight vote
         stack["*"] = {"intercept": 0.0, "coef": [1.0 / len(ALGOS)] * len(ALGOS)}
     return stack, oof, covered
+
+
+def fit_nonneg(design: np.ndarray, y: np.ndarray, penal: np.ndarray) -> np.ndarray:
+    """Combiner weights that are never negative (stacking with non-negative weights, Breiman 1996).
+    The algos all read overlapping price data; fitted freely, the combiner gave some of them negative
+    weights to cancel double counting, so an algo calling DOWN pushed the vote UP — "13/13 agree DOWN"
+    with green on the weight bar (owner, 2026-11-27). Here the most negative algo is dropped and the
+    rest refitted until none is negative; a dropped algo gets weight 0. Column 0 is the intercept."""
+    keep = list(range(design.shape[1]))
+    while True:
+        b = fit_logit(design[:, keep], y, penal=penal[keep])
+        if len(keep) == 1 or float(np.min(b[1:])) >= 0:
+            break
+        keep.pop(1 + int(np.argmin(b[1:])))
+    out = np.zeros(design.shape[1])
+    out[keep] = b
+    return out
 
 
 def combine(stack: dict[str, Any], logits: np.ndarray, horizons: np.ndarray) -> np.ndarray:
@@ -262,6 +290,8 @@ def validate(model: Any, now_s: float | None = None) -> dict[str, Any]:
         if not (isinstance(p, dict) and finite_list(p.get("coef"), len(ALGOS), MAX_COEF)
                 and isinstance(p.get("intercept"), (int, float)) and abs(p["intercept"]) <= MAX_COEF):
             raise InvalidModel("bad combiner numbers")
+        if min(p["coef"]) < 0:
+            raise InvalidModel("a combiner weight is negative (an algo's call would be turned around)")
     return model
 
 

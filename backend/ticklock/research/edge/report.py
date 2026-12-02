@@ -8,9 +8,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ticklock.research.edge import config as cfg
+from ticklock.research.edge.ensemble import ALGOS
 
 SECTIONS = ("summary", "coverage", "baselines", "lag", "rank_all", "rank_5m", "rank_15m", "rank_1h",
-            "fifths", "models", "rules", "cheap", "algos", "gaps")
+            "fifths", "models", "rules", "cheap", "edges", "algos", "gaps")
 
 
 def _f(x: Any, nd: int = 1, pct: bool = False, sign: bool = False) -> str:
@@ -30,6 +31,8 @@ def _ts(s: int | None) -> str:
 
 
 def _rule_name(r: dict[str, Any]) -> str:
+    if r.get("edge") is not None:
+        return f"edge≥{round(r['edge'] * 100)}c by {round(r['latest'] * 100)}% skip:{r['skip']}"
     mp = "any price" if r["max_price"] is None else f"≤{round(r['max_price'] * 100)}c"
     return f"p≥{round(r['bar'] * 100)}% {mp} by {round(r['latest'] * 100)}% skip:{r['skip']}"
 
@@ -118,7 +121,7 @@ def summary(rep: dict[str, Any]) -> list[str]:
     ev = rep.get("ensemble_eval") or {}
     if ev.get("status") == "ok":
         e, pr = ev["ensemble"], ev["price"]
-        out.append(f"Algorithm ensemble (7 algos, no price input), newest slice: right {_f(e['right'], 1, True)}% "
+        out.append(f"Algorithm ensemble ({len(ALGOS)} algos, no price input), newest slice: right {_f(e['right'], 1, True)}% "
                    f"(CI {_f(e['right_lo'], 1, True)}–{_f(e['right_hi'], 1, True)}) vs the price "
                    f"{_f(pr['right'], 1, True)}% (CI {_f(pr['right_lo'], 1, True)}–{_f(pr['right_hi'], 1, True)}); "
                    f"following its side: EV {_c(e['ev'])}c (CI {_c(e['ev_lo'])}…{_c(e['ev_hi'])}c).")
@@ -270,6 +273,15 @@ def rules(rep: dict[str, Any]) -> list[str]:
     return out
 
 
+def edges(rep: dict[str, Any]) -> list[str]:
+    rs = [r for r in rep.get("rules", []) if r.get("edge") is not None and r["source"] == "model"]
+    out = ["Edge rules (D64): buy the model's side when its probability beats the cost + slippage + fee by "
+           "the edge, first time by the checkpoint.", RULE_HEAD]
+    for r in sorted(rs, key=lambda r: (r["edge"], r["latest"], r["skip"])):
+        out.append(_rule_row(r) if r["n"] else f"{r['source']} | {_rule_name(r)} | 0 calls")
+    return out
+
+
 def cheap(rep: dict[str, Any]) -> list[str]:
     rs = [r for r in rep.get("rules", []) if r["max_price"] is not None and r["max_price"] <= 0.65 and r["skip"] == "none"]
     out = ["Rules that only call while the called side is cheap (≤55c or ≤65c), no skip filter — every one, "
@@ -302,7 +314,7 @@ def section(rep: dict[str, Any], name: str) -> list[str]:
         return summary(rep)
     if name.startswith("rank_"):
         return rank(rep, name[5:])
-    fn = {"coverage": coverage, "baselines": baselines, "lag": lag, "fifths": fifths, "models": models,
+    fn = {"edges": edges, "coverage": coverage, "baselines": baselines, "lag": lag, "fifths": fifths, "models": models,
           "rules": rules, "cheap": cheap, "gaps": gaps, "algos": algos}.get(name)
     if fn is None:
         return [f"unknown section {name}; one of {', '.join(SECTIONS)}"]

@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { get } from "../lib/api";
-import { ci, clock, pct } from "../lib/format";
+import { pct } from "../lib/format";
 import { HORIZON_LABEL } from "../lib/types";
 import { live } from "../lib/ws";
 
@@ -10,7 +10,8 @@ export type TallyCall = {
   outcome: "UP" | "DOWN"; flipped: boolean; win: boolean;
 };
 type Count = { n: number; right: number; accuracy: number | null; ci: number[] | null; flipped: number };
-export type Tally = Count & { horizons: (Count & { horizon: string })[]; calls: TallyCall[]; day: string; tz: string; rule: string };
+export type Tally = Count & { horizons: (Count & { horizon: string })[]; markets?: (Count & { asset: string; horizon: string })[];
+  calls: TallyCall[]; day: string; tz: string; rule: string };
 
 /** Green from 75% right, amber from 60%, red below (with fewer than 10 calls: neutral). */
 export function rateTone(acc: number | null, n: number): "good" | "ok" | "bad" | "none" {
@@ -19,10 +20,10 @@ export function rateTone(acc: number | null, n: number): "good" | "ok" | "bad" |
 }
 
 const TONE = {
-  good: "border-up/50 bg-up/10 text-up",
-  ok: "border-warn/50 bg-warn/10 text-warn",
-  bad: "border-down/50 bg-down/10 text-down",
-  none: "border-line bg-panel2 text-muted",
+  good: "border-up/30 bg-up/[0.05] text-up",
+  ok: "border-warn/30 bg-warn/[0.05] text-warn",
+  bad: "border-down/30 bg-down/[0.05] text-down",
+  none: "border-line2 text-muted",
 };
 
 function viewerZone(): string {
@@ -47,54 +48,49 @@ export function useTodayTally(): Tally | null {
   return t;
 }
 
-/** Today's signal calls: right / called, the share, by window, and one mark per call (D42). */
-export function TodayTally({ t, open = 0 }: { t: Tally | null; open?: number }) {
-  if (!t) return null;
-  const tone = rateTone(t.accuracy, t.n);
-  const wrong = t.n - t.right;
-  const flippedWrong = t.flipped;
+const H_ORDER = ["5m", "15m", "1h", "4h", "1d"];
+const A_ORDER = ["btc", "eth", "sol", "xrp"];
+
+const ordered = (want: string[], order: string[]) =>
+  order.filter((x) => want.includes(x)).concat([...new Set(want)].filter((x) => !order.includes(x)));
+
+/** Today's signal calls: one simple record per coin and timeframe — right / called and the % (D53).
+ *  Given the coins and timeframes on screen, every row and column is there from the first paint (a dash
+ *  until something settles), so the box never grows and pushes the cards below it down (mobile jitter). */
+export function TodayTally({ t, assets = [], horizons = [] }: { t: Tally | null; open?: number; assets?: string[]; horizons?: string[] }) {
+  const recs = t?.markets ?? [];
+  if (!t && assets.length === 0) return null;
+  const hs = ordered([...horizons, ...recs.map((r) => r.horizon)], H_ORDER);
+  const as = ordered([...assets, ...recs.map((r) => r.asset)], A_ORDER);
+  const cell = (a: string, h: string) => recs.find((r) => r.asset === a && r.horizon === h);
   return (
-    <div className={clsx("card", tone !== "none" && TONE[tone].split(" ")[0])} aria-label="Today's signal calls">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div>
-          <div className="text-[11px] uppercase text-muted" title={t.rule}>Today's calls · since 12:00 am</div>
-          <div className="num flex items-baseline gap-2">
-            <span className="text-2xl font-bold">{t.right}/{t.n}</span>
-            <span className={clsx("rounded border px-2 py-0.5 text-lg font-semibold", TONE[tone])}>{t.accuracy == null ? "—" : pct(t.accuracy, 0)}</span>
-            <span className="text-xs text-muted">right{t.ci ? ` · 95% range ${ci(t.ci)}` : ""}</span>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-1.5 text-xs">
-          {t.horizons.map((h) => (
-            <span key={h.horizon} className={clsx("num rounded border px-1.5 py-0.5", TONE[rateTone(h.accuracy, h.n)])}>
-              {HORIZON_LABEL[h.horizon] ?? h.horizon} {h.right}/{h.n} · {h.accuracy == null ? "—" : pct(h.accuracy, 0)}
-            </span>
-          ))}
-        </div>
-        <div className="ml-auto h-8 text-right text-xs leading-4 text-muted">
-          <div className={clsx(flippedWrong === 0 && "invisible")}><span className="text-warn">↺ {flippedWrong} flipped</span> (counted wrong)</div>
-          <div className={clsx(open === 0 && "invisible")}>{open} call{open === 1 ? "" : "s"} still open</div>
-        </div>
+    <div className="card" aria-label="Today's signal calls">
+      <div className="mb-1 flex items-baseline justify-between gap-2">
+        <span className="eyebrow flex items-center gap-2 whitespace-nowrap"><span aria-hidden className="h-1 w-1 rounded-full bg-fg/70" />Today's calls</span>
+        <span className="caption truncate" title={t?.rule}>since 12 am · a flip counts as wrong</span>
       </div>
-      {(
-        <div className="mt-2 flex h-2 overflow-hidden rounded bg-panel2" title={`${t.right} right · ${wrong - flippedWrong} wrong · ${flippedWrong} flipped`}>
-          <div className="bg-up/70" style={{ width: `${(t.right / t.n) * 100}%` }} />
-          <div className="bg-down/70" style={{ width: `${((wrong - flippedWrong) / t.n) * 100}%` }} />
-          <div className="bg-warn/70" style={{ width: `${(flippedWrong / t.n) * 100}%` }} />
-        </div>
+      {as.length === 0 || hs.length === 0 ? <p className="text-xs text-muted">No called signal has settled yet today.</p> : (
+        <table className="num mt-1 w-full text-xs">
+          <thead><tr><th className="py-1 text-left" />{hs.map((h) => <th key={h} className="py-1 text-center font-mono text-[10px] font-normal uppercase tracking-[0.08em] text-muted">{HORIZON_LABEL[h] ?? h}</th>)}</tr></thead>
+          <tbody>
+            {as.map((a) => (
+              <tr key={a}>
+                <td className="border-t border-line py-1.5 pr-2 font-sans text-[13px] font-medium uppercase">{a}</td>
+                {hs.map((h) => {
+                  const c = cell(a, h);
+                  return (
+                    <td key={h} className="border-t border-line px-0.5 py-1.5 text-center">
+                      {c ? <span className={clsx("inline-block min-w-[12.5ch] rounded-full border px-2 py-[2px] text-[11px]", TONE[rateTone(c.accuracy, c.n)])} title={c.flipped ? `${c.flipped} flipped (counted wrong)` : undefined}>
+                        {c.right}/{c.n} · {c.accuracy == null ? "—" : pct(c.accuracy, 0)}
+                      </span> : <span className="text-muted">—</span>}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
-      {t.calls.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-0.5" aria-label="Each call today, oldest first">
-          {t.calls.map((c) => (
-            <span key={c.slug} title={`${c.asset.toUpperCase()} ${HORIZON_LABEL[c.horizon] ?? c.horizon} · ended ${clock(c.window_end, false)} · called ${c.side}${c.flipped ? ", then flipped" : ""} · went ${c.outcome}`}
-                  className={clsx("flex h-3.5 w-3.5 items-center justify-center rounded-sm text-[9px] font-bold text-black/80",
-                                  c.win ? "bg-up" : c.flipped ? "bg-warn" : "bg-down")}>
-              {c.win ? "✓" : c.flipped ? "↺" : "✕"}
-            </span>
-          ))}
-        </div>
-      )}
-      {t.n === 0 && <p className="mt-1 text-xs text-muted">No called signal has settled yet today.</p>}
     </div>
   );
 }

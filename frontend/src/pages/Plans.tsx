@@ -21,7 +21,7 @@ export default function PlansPage() {
   };
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Plans</h1>
+      <h1 className="page-title">Plans</h1>
       {params.get("checkout") === "success" && <p className="rounded-lg border border-up/40 bg-up/10 p-2 text-sm text-up">Thanks! Your plan updates as soon as Stripe confirms the payment (usually seconds).</p>}
       {!data.enabled && <p className="rounded-lg border border-info/40 bg-info/10 p-2 text-sm text-info">Paid plans are switched off — every member gets everything, in real time, for free right now.</p>}
       <div className="grid gap-4 md:grid-cols-2">

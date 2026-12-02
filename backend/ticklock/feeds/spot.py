@@ -156,8 +156,14 @@ class Gemini(Adapter):
     def __init__(self, assets: list[str]) -> None:
         super().__init__(assets)
         self.books: dict[str, dict[str, dict[Decimal, Decimal]]] = {}
+        # best bid / ask kept up to date per change; None = must be found again (the best level left).
+        # Scanning the whole book on every message cost ~0.25 ms each on a 5,000-level book (D55).
+        self.best: dict[str, dict[str, Decimal | None]] = {}
 
     def subscribe(self) -> list[dict[str, Any]]:
+        # a (re)connection starts with a full snapshot: levels from before it would never be removed
+        self.books.clear()
+        self.best.clear()
         return [{"type": "subscribe", "subscriptions": [{"name": "l2", "symbols":
                  [self.SYM[a] for a in self.assets if a in self.SYM]}]}]
 
@@ -168,14 +174,22 @@ class Gemini(Adapter):
         asset = sym[:-3].lower() if sym.endswith("USD") else sym.lower()
         if typ == "l2_updates":
             book = self.books.setdefault(asset, {"buy": {}, "sell": {}})
+            best = self.best.setdefault(asset, {"buy": None, "sell": None})
             for side, px, qty in msg.get("changes") or []:
                 p, q = Decimal(px), Decimal(qty)
+                levels, top = book[side], best[side]
                 if q == 0:
-                    book[side].pop(p, None)
+                    if levels.pop(p, None) is not None and p == top:
+                        best[side] = None
                 else:
-                    book[side][p] = q
-            bid = max(book["buy"]) if book["buy"] else None
-            ask = min(book["sell"]) if book["sell"] else None
+                    levels[p] = q
+                    if top is not None and (p > top if side == "buy" else p < top):
+                        best[side] = p
+            if best["buy"] is None and book["buy"]:
+                best["buy"] = max(book["buy"])
+            if best["sell"] is None and book["sell"]:
+                best["sell"] = min(book["sell"])
+            bid, ask = best["buy"], best["sell"]
             out.append(SpotQuote(self.name, asset, bid, ask, None, None, local))
             for t in msg.get("trades") or []:
                 out.append(self._trade(t, local))

@@ -16,7 +16,7 @@ permissions:
 jobs:
   domain:
     name: Connect the custom domain
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     if: github.event_name != 'push' || github.actor == github.repository_owner
     timeout-minutes: 15
     outputs:

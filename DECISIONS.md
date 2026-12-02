@@ -791,3 +791,288 @@ crowded; only the weight of each vote needed to be more visible. Now: the origin
 a segment per algo — width = its share of the combined vote, colour = the side it pulls to, UP segments
 first — with the algo's name and share on hover/tap. Models without weights fall back to the original
 equal columns. The full per-algo table stays on the market page.
+
+## D53 — Thirteen algos (scalping indicators), "x/y agree", Today as a coin × timeframe table (2026-11-27, owner's requests)
+
+- **Odd number of algos (13)** so a vote can't tie (asserted in code). Three scalping algos, chosen from
+  what scalping guides use most on 1- and 5-minute charts (EMA, RSI, Stochastic RSI, Williams %R, VWAP,
+  Bollinger, ATR) and from the research evidence (short moving-average trend signals carry information
+  in crypto — JFQA CTREND, Glasgow trading-rule tests; order-flow imbalance is the strongest short-term
+  signal and is already the Order-flow algo; no study found on opening-range breakouts or squeezes):
+  - *Fast trend*: EMA 9/21 on 15-second bars, Hull MA (21) slope, Supertrend (10, 3), Parabolic SAR.
+  - *Fast oscillators*: Stochastic RSI (14, 14), Williams %R and RSI (14) on 15-second bars, Fisher (10).
+  - *Breakout & squeeze*: first-minute opening-range breakout, Bollinger squeeze × side, 5-minute
+    Donchian position, VWAP anchored at the window's open.
+  All computed identically live and in research (parity test over all 112 indicators). A vote needs 7
+  algos with inputs. FEATURE_VERSION 6, model 4: the algos stop voting until the next research run refits.
+- **Card header** says "x/y agree" again; the weight share is in its tooltip and the weight strip stays.
+- **Today's calls** is one record per coin and timeframe (right/called · %, coloured), no marks, no
+  combined total; flips still count as wrong (D42).
+
+## D54 — Board graphs visible; nothing on a phone resizes as data changes (2026-11-27, owner's report)
+- **Board graphs** were drawn but hidden: the tile body was `h-full`, so it filled the tile and the graphs
+  sat below it, clipped by `overflow-hidden`. Tiles are now flex columns (body grows, graphs keep their
+  height). Each graph's latest values moved into its legend (they were printed over the lines). The
+  "Algos' P(Up)" graph now has history from the window's open: the per-second chart series carries the
+  vote's P(Up) as a 4th value, only while the vote is fresh and usable (`Engine._series_points`).
+- **Mobile jitter**, two causes found by measuring the Live page at 360 px in five states:
+  1. The page was 554 px wide on a 360 px screen: the Data feeds table (min 520 px) stretched its grid
+     column. Every `card` now has `min-width: 0`, so a wide table scrolls inside its card.
+  2. Text that changes length moved what sat beside it. A `Fit` helper reserves the width of the widest
+     value a slot can show (drawn by CSS, so it adds no text): card badge (widest state + side), call
+     side and %, algos header (side, "13/13 agree", edge in fixed columns), distance and σ slots, bid/ask
+     %, flip tag (a "STEADY" tag when risk is low instead of none), last-window side, connection pill.
+     Today's calls shows every coin and timeframe on screen from the first paint (a dash until settled),
+     so it never grows and pushes the cards down.
+  Card height was already constant (538 px in every state); now positions are too.
+- Alternatives: `overflow-x: hidden` on the body (hides the symptom, leaves content cut off); monospace
+  text everywhere (uglier; ch widths are only exact for digits).
+- E2E: a tile's graphs draw inside it; no page is wider than the screen; live card heights don't change
+  over 8 s of updates.
+
+## D55 — Engine loop stalls after restarts: found with a stall watch, fixed by seeding in a child process (2026-11-27)
+- **Symptom:** the Engine's loop-lag max after each restart grew 199 → 717 → 1,208 → 1,391 ms (the
+  stale-feed slack is 500 ms; an `engine:loop` sample over it also makes research drop that minute).
+- **Finding it:** `engine/stallwatch.py` re-arms `faulthandler.dump_traceback_later` every 0.1 s; if
+  the loop doesn't return within 0.4 s, faulthandler's C watchdog (works even while another thread
+  holds the GIL) dumps every thread's stack, repeating every 0.4 s. Each stall is recorded as an
+  event with the stacks, each thread's CPU time during the stall (/proc/self/task) and the host's
+  busy/steal % (/proc/stat). The health check prints them, plus a 24 h timeline of slow loop samples.
+- **Evidence (server, restart at 11:45:54):** 0.59 s stall; the seeding thread (asyncpg decoding three
+  hours of recorded rows) used 280 ms of CPU, the loop thread 240 ms, together one core: the GIL.
+  The loop's own start-up work (opening feed connections) ran at half speed. The seed grows with the
+  recording, hence the growth per restart. Host 87% busy, 0% steal (t3.medium, unlimited credits).
+- **Fix:** `engine/seed.py` reads the recording in a short-lived spawned child process (own GIL,
+  `nice 10`) and returns compact numpy arrays; the Engine turns them into rows one minute at a time on
+  the loop, yielding between slices. Rows are identical to before (test). Hashed research files are
+  untouched, so the fitted model stays valid.
+- **Second restart (11:57, after the seed fix):** the seed thread was gone from the stalls; one 0.6 s
+  stall remained 5 s after start with the host 99% busy: the ensemble's first rounds (300 ms of CPU,
+  recomputing the 3 h composite while seeded rows changed it), the futures-candle fetch and the feeds'
+  own start-up, all at once on 2 vCPUs. Max lag since start 1,391 → 503 ms. So the start-up is now
+  staggered: feeds first; the seed after SEED_DELAY_S = 20 s; ensemble rounds and candle fetches only
+  once the seed is in (their votes are "warming up" until then anyway; the card says "loading the last
+  3 h of recorded data" for ~25 s). The first five stalls after a start are all recorded.
+- **Third restart (12:07, staggered):** loop-lag max since start 95.6 ms (was 1,391). The stall watch
+  still saw three 0.3 s blips in the first 8 s, with the loop thread alone on the CPU: start-up SQL
+  compile and Gemini parsing. The Gemini adapter scanned its whole book (thousands of levels) with
+  max()/min() on every update: 248 µs a message locally, a burst when the connect-time backlog
+  arrives. Now the best bid / ask is kept per change and rescanned only when the best level leaves:
+  3 µs a message (test: equals a full scan after each of 5,000 random messages). The book is also
+  cleared on each (re)subscribe: levels removed while disconnected used to stay forever.
+- **Fourth restart (12:15):** max 295 ms; the remaining blips were the loop thread compiling SQL. The
+  recorder inserted with `pg_insert(model).values(rows)`: a new statement with one bind per value on
+  every 1 s flush (233–235 ms of CPU for 2,000 rows; ~33 ms every second at the normal ~300 rows/s), and
+  over 32,767 values (~3,300 spot rows, e.g. a backlog after a stall) Postgres refused the batch and
+  those rows were lost (test reproduces it). Now `execute(stmt, rows)`: one cached statement, rows in
+  pages; 25–37 ms for 2,000 rows; at most 2,000 rows per table per flush.
+- **Verified (restart 12:32 UTC):** loop-lag max since start 25.2 ms, no stall recorded, recorder
+  errors 0 (before: 1,391 ms at 11:39).
+- **Measured locally** (3 h × 4 coins × 5 exchanges in Postgres, loop doing feed-like work): loop lag
+  max 206–226 ms → 8–20 ms; ticks over 100 ms 3–4 → 0; seeding time unchanged (3.1–4.0 s).
+- Alternatives: `sys.setswitchinterval` (shrinks each wait, not the contention); a worker thread
+  with smaller batches (the GIL is still shared); seeding nothing (algos warm up for 3 h).
+- Not this: the 5–15 s stalls of 11-26 22:58 – 11-27 06:33 (minutes after start, alongside the API's
+  25–37 s Performance query, fixed by D51). None since; the health check timeline keeps watch.
+
+## D56 — A window the Engine joined late is graded from its real first call (2026-11-27, owner's report)
+- **Report:** "BTC 15 min says 22/28 but it called DOWN first from 7–7:15 and the market went up."
+- **Cause (server data):** cpc-btc-updown-15m-2026-11-27-1200z was CALLED DOWN at 12:01:34 UTC (78.6%);
+  the Engine restarted at 12:14:48 (a deploy) and saw the window from 98.8%: its first read was a
+  LOCKED UP, the call ledger lives only in memory, so the record held no CALLED DOWN, and today's
+  tally counted a win. 99 of the day's 495 live records (from 05:00 UTC) came from an Engine that
+  joined late (restarts during today's deploys).
+- **Fix:** (1) when the Engine picks up a window already under way it rebuilds the ledger's first
+  lean / called / locked, flips and first side from `signal_events` (the call logged under a risk
+  pause counts too). Grading memory only: the live signal logic is unchanged. (2) At start it repairs
+  the last two days of records with `observed_from > 2%` from the same log, marks the D36 reversal
+  (final call graded wrong when it ended on the other side) and sets result LOSS then. Idempotent.
+- Alternatives: dropping late-joined windows from the tally (hides real calls); persisting the ledger
+  on every tick (more writes for the same information the signal log already holds).
+
+## D57 — Algos bar: every algo shown; combiner weights never negative (2026-11-27, owner's questions)
+- "Only 10 slots on the algos bar, shouldn't there be 13": the bar hid algos with under 0.5% of the
+  weight. Now every algo has a segment; near-zero weight is a thin grey sliver (E2E: 13 per live bar).
+- "If it says 13/13 agree DOWN, why is there green on the bar": "agree" counts each algo's own call;
+  the colour is the direction it pushes the combined vote (combiner weight × its call). The live model
+  had negative weights (5 min: fast trend −0.19, breakout −0.15, higher timeframes −0.05, order flow
+  −0.05, momentum −0.03; "position in the window" +1.01): the 13 algos read overlapping price data, so
+  the free fit cancelled double counting with negative weights and an algo calling DOWN pushed UP.
+- Fix: the combiner is fitted with non-negative weights (stacking with non-negative weights, Breiman
+  1996): the most negative algo is dropped and the rest refitted until none is negative; a dropped
+  algo weighs 0. MODEL_VERSION 5; a model with any negative weight is refused. Research stage, paper
+  only; the refit's "algos" section judges it like any change.
+- Alternative not taken: colour the bar by each algo's own call (hides how the vote is really made).
+
+## D58 — Redesign: the "hairline" look (2026-11-27, owner's references)
+- Owner sent three screen recordings to follow: a dark Framer product site (near-black, 1 px hairlines,
+  large light type, small uppercase nav, a section index, one thin line chart with a red crosshair and
+  a monospace tooltip, "FIG" captions, status dots), Shopify Editions (monospace numbered lists, panel
+  grids) and a dark agency site (green-black glow, faint perspective lines, one bright rising curve with
+  glowing points, big numbers, white pill buttons, a pill "Menu").
+- Applied at the design-system level so every page changes: tokens (ink #09090b, hairline #222228,
+  muted grey; colour kept for meaning: lime UP, red DOWN, violet a call, gold LOCKED), Geist and Geist
+  Mono (self-hosted, OFL, pinned 5.3.0; the CSP allows only own fonts), pill buttons (primary = white),
+  monospace labels/captions/numbers, dot state badges, numbered page heads with a two-tone title,
+  thin gauges, hairline progress, charts with horizontal gridlines only, red time crosshair and a
+  "Fig ·" caption, a full-screen phone menu behind a pill "Menu", staff pages under one "Staff" menu,
+  a sign-in page with the rising curve. Light mode has its own matching tokens.
+- Kept: every fixed-size slot from D54 (no jitter; E2E checks card heights and page width), the
+  chart library's attribution logo (its licence asks for it).
+- Alternatives: a component library (Radix/shadcn) — more dependencies for the same look; a full
+  monochrome palette — loses the meaning of colour on calls.
+
+## D59 — GitHub Actions minutes: CI split so a dashboard change runs only the dashboard's tests (2026-11-27)
+- The repository is private, so Actions is billed: GitHub Free includes $12 of compute a month
+  (≈ 2,000 minutes at $0.006/min on the standard Linux runner; docs.github.com "GitHub Actions
+  billing", read 2026-11-27). Nov 1–27 used 2,045 billable minutes (≈ $12.27): CI 1,420, edge research
+  204, health checks 137, deploys 112, E2E 59, others ~110. GitHub then stopped starting jobs
+  ("recent account payments have failed or your spending limit needs to be increased").
+- A CI run averaged ~11.4 billable minutes (backend 4.4, compose smoke 2.9, infra 2.1, frontend 1.0,
+  gitleaks 1.0), for every push that wasn't docs/ops-only, including dashboard-only pushes.
+- Now: `CI` skips pushes that only change frontend/; `CI · frontend` (frontend tests + gitleaks) runs
+  when frontend/ changes. Pull requests run both. A dashboard-only push: ~11 → ~2 minutes. Ask Claude
+  also watches the new workflow's failures.
+- Not done: making the repository public (Actions would be free, but the code, research and
+  infrastructure would be public) — the owner's call.
+- 2026-11-30: the infra job moved to `CI · infra` (runs when infra/ or workflows change). Estimated
+  month: ~1,600 billable minutes (~$9.60), inside the free $12. Self-hosted runners are free per the
+  same page; not on the trading server (jobs would share a machine with the bot and its keys).
+
+## D60 — Optional self-hosted runner on the owner's PC (2026-11-30)
+- Self-hosted runners don't use the account's Actions minutes (GitHub billing docs, read 2026-11-30).
+  Every job now runs on `${{ vars.RUNNER || 'ubuntu-24.04' }}`: with no repository variable nothing
+  changes; `RUNNER=self-hosted` sends all jobs to the owner's PC.
+- The PC runs Ubuntu 24.04 in WSL 2, prepared by infra/runner/setup-wsl-runner.sh (what the jobs use
+  from GitHub's image: git, jq, Python 3.12, Docker + Compose, Node 22 and Go from checksum-verified
+  official downloads, AWS CLI v2, GitHub CLI). /etc/wsl.conf turns off Windows drive mounts and
+  interop, so jobs can't reach the owner's Windows files. Guide: docs/self-hosted-runner.md.
+- Not on the trading server: jobs would share a machine with the bot and its keys.
+- Not a second free GitHub account: the Terms allow one free account per person.
+
+## D61 — Repository made public (owner, 2026-11-30): what changed for safety
+- Owner made the repository public so GitHub Actions minutes are free.
+- Owner's email was in config/deploy.env (public file and history) and printed in run logs (each
+  step's env). Removed from the file; the setup buttons read the repository secret OWNER_EMAIL
+  (or the variable); settings.sh masks it in logs. It stays in git history and in old run logs
+  until the owner deletes those runs / rewrites history (owner's call).
+- Pull requests (anyone can open one now) always run CI on GitHub's machines, never on a
+  self-hosted runner. Buttons still run only for the owner (D18); Fix with Claude answers only
+  OWNER comments.
+
+## D62 — Anti-flip settings and a flip study (2026-12-01, owner: "can we reduce the flips")
+- A call reversed the moment the other side reached CALLED (75%). Nov 30: first side right vs tally
+  win (flip = wrong) was 74.9 vs 69.3% (5 min), 65.1 vs 52.6% (15 min), 71.6 vs 54.5% (1 h): many flips
+  were wobbles on calls that ended right.
+- New thresholds (defaults = original behaviour, tested): `flip_confidence` (bar to reverse; the higher
+  of it and `called`), `flip_hold_s` (the other side must hold that bar this long), `call_hold_s` (the
+  first call must hold `called` this long). While waiting, the card shows LEAN on the new side.
+- `python -m ticklock.research.edge flips` (button mode `flips`) replays the real calling logic
+  over recorded markets at the backtester's decision points (every ≥ 5 s), six hours at a
+  time (1.4 GB container), for 13 variants; per window: called %, tally win % (95% CI), first side
+  right %, flipped %, call timing, price, EV of buying the first call (fee + 1¢, held to settlement).
+- Settings change only after the study, then backtest → paper → live gates. Live trading stays off.
+- Correction (first server run, 2026-12-01): it timed out at 100 min with no output. Replay is cheap
+  (~0.15 s a market); loading was not: the ORM loader parsed every recorded book second of a week.
+  Decisions are actually every ≥ 5 s (as the backtester), so holds resolve to ~5 s. Now a lean
+  raw-SQL loader (one index query per coin per chunk, only decision rows parsed), each 6 h chunk's
+  rows saved under `flips-cache/<settings+code hash>/`, and an 80-min budget: a run that hits it
+  reports what it covered as PARTIAL and the next run resumes. Alternative (raise the SSM timeout
+  to hours) rejected: no output until the end, and a kill loses everything.
+- Result (run 46579101938, backtest, 7 days, 570 trusted recorded markets: 473 × 5 min, 95 × 15 min,
+  2 × 1 h; 56 s). Tally win % (95% CI), current → `call_hold_s` 30 + `flip_confidence` 0.85 +
+  `flip_hold_s` 30: 5 min 77.4 (73.4–80.9) → 86.0 (82.5–88.8), flipped 22.0 → 12.8%, first call at
+  29 → 44% of the window, price 79 → 83¢, EV −2.5 ± 3.6 → −0.8 ± 3.2¢; 15 min 64.2 (54.2–73.1) →
+  74.7 (65.2–82.4), flipped 35.8 → 21.1%; 1 h: 2 markets, no conclusion. Flip-only settings can't
+  beat the first-side-right ceiling and leave EV unchanged; the 30 s first-call hold is what makes the
+  first call more often right (later and dearer). Best of 13 variants chosen on the same data, so the
+  gain is optimistic; no variant shows a trading edge (every EV interval includes zero or is below it).
+  Recommended for the calls (paper first): call hold 30 s, flip needs 85%, flip must hold 30 s.
+
+## D63 — The algos' model file name carries its version (2026-12-01)
+- Found in the health check after the D62 deploy: Engine `ensemble: model file refused: unknown model
+  version`. The daily scheduled edge job (cron 08:23 UTC, plus a run on 2026-11-30 21:30 UTC) runs
+  from the default branch `main`, still at 889c29d (2026-11-27, before D57). It refitted with that old
+  code and overwrote `ensemble-model.json` with a version-4 model; the Engine (version 5) correctly
+  refused it, so the 13 algos stopped voting from 2026-11-30 ~21:30 UTC.
+- Fix: the file is `ensemble-model-v{MODEL_VERSION}.json`; the research job writes and the Engine reads
+  only that name, so older code writes a file nobody reads. (The code-hash check already refused it;
+  now it can't replace a good model.) Then a refit on the deployed commit restores the algos.
+- Still needed: a model is valid 4 days, and the only daily refit runs from `main`. Until `main` has
+  the current code (owner's call: merge the branch), refits are by the research button on the
+  deployed commit. Alternative (a server timer running the refit) needs the setup button; not done.
+- Stricter calls (owner: "looking for 80% or greater"; run 46715965071, backtest, 14 days, 2,947
+  trusted recorded markets: 2,245 × 5 min, 619 × 15 min, 83 × 1 h). Tally win % (95% CI) / called % /
+  first call at % of window / EV ¢: current 73.7 / 60.7 / 50.6. Called 90% + hold 30 s + flip 95% 30 s:
+  5 min 97.0 (96.2–97.6) / 97.7 / 69 / −1.2 ± 1.3; 15 min 90.4 (87.8–92.5) / 99.4 / 61 / −3.6 ± 2.6;
+  1 h 84.3 (75.0–90.6) / 100 / 51 / +0.1 ± 7.4. Called 85% + hold 30 s: 94.9 / 85.9 / 74.7 (1 h).
+  Recommended to the owner (one setting for every window): called 0.90, called_exit 0.85,
+  call_hold_s 30, flip_confidence 0.95, flip_hold_s 30. A higher record comes from calling later at
+  a higher price; buying the first call stays at or below break-even after fees in every variant.
+  Best of 9 chosen on the same data. Raising `called` also changes when the paper strategies that
+  enter on CALLED trade (paper only; live is off).
+- Lowest price after the call (run 46758862389, same 14 days; decision points every ≥ 5 s). Called
+  90% + hold 30 s: price at call → average lowest later: 5 min 94.0 → 84.3¢ (right calls 94.4 → 89.2),
+  15 min 90.7 → 73.0 (91.2 → 81.8), 1 h 84.1 → 60.2 (84.3 → 68.3). Resting buys 5/10/20¢ under the
+  call price fill less often on calls that turn out right (adverse selection): every 5 and 15 min
+  dip buy loses −6 to −22¢ per fill after fees; 1 h ranges straddle zero (≤ 71 fills). Not a strategy.
+- Fixed-price buys after the call (run 46763561083, same 14 days). 5 min, current rule: of calls made
+  above the price, reached 70¢ 48.6% / 65¢ 46.3% / 60¢ 42.5%; fills won 63.1 / 57.9 / 51.9%; EV per
+  fill −9.2 ± 3.2 / −9.6 ± 3.2 / −10.8 ± 3.3¢. Losing for every rule and level on 5 and 15 min. 1 h,
+  current rule: +2 to +11¢ per fill but ± 12–18¢ on ≤ 60 fills: unproven, a paper candidate only.
+
+## D64 — Paper-fill audit before trusting any paper profit (2026-12-01)
+- Owner: "find an approach that makes money … don't stop looking". The only large positive sample is
+  the `called_edge` paper record (1,223 trades, +4.2 ± 0.9¢ per contract), and most of it comes from
+  early exits. The paper exit sells the whole position at the best bid with no size check, and paper
+  entries fill on the book the Engine saw with no latency. So before any search: `python -m
+  ticklock.research.edge audit` (button mode `audit`) re-prices every closed paper trade from the
+  recorded book 0.5 s after each decision, only the size on the book (top 10 levels), taker fee on
+  each fill; unsold exit size is held to settlement. It reports recorded vs re-priced vs held P&L.
+- A strategy counts as an edge only if its re-priced P&L interval is above zero, then on a later
+  holdout, then in paper, with the D-gates (≥ 300 holdout trades, FDR, deflated Sharpe). Live stays off.
+- Audit result (run 46766540688, 30 days, 2,931 closed paper trades, re-priced 0.5 s late, book size
+  only, taker fee): `called_edge` recorded +4.3 ± 1.0¢ → re-priced +1.3 ± 1.0¢ per contract (n 1,185;
+  held to settlement −0.2 ± 2.3); with 2 s orders +1.0 ± 1.0; BTC +1.7 ± 1.1 (807). No exit was too
+  thin for the paper size. `favorite` 1 h +5.0 ± 4.5 (103). Every other strategy's interval includes
+  zero or is below it. Almost all paper trades are from the first half of the 30 days.
+- Exit study (run 46768005283, 14 days, 2,947 recorded markets, decisions every ≥ 5 s, 1¢ slippage
+  each way, taker fee both ways): buying at the call and selling early loses −6 to −10¢ per contract
+  on 5 and 15 min in train AND test for every (min_edge, exit_margin); held to settlement −2 to −4¢.
+  1 h: train positive when held (+10 to +16¢, n ≈ 40), test negative (−6 to −10¢, n ≈ 39) — noise.
+  So the paper early-exit profit did not persist in the last 14 days. Not an edge.
+- Edge rules (pre-registered before the run): the research model (M1 logistic) beats the price on
+  5 min out of sample (gain +31.8, CI +7.9…+55.8, n 7,063; walk-forward +7.0, +2.0…+12.1), but the
+  rule grid only had confidence bars. Added 24 rules: buy the model's side the first time its
+  probability beats the cost + 1¢ slippage + taker fee (Θ 0.095) by 2/4/6/10¢, by 10/25/50% of the
+  window, skip none/all. They join the same Benjamini–Hochberg family and gates as the other rules.
+  Kept out of config.py so the live algos' model hash doesn't change.
+- Edge-rule result (run 46769821550, research model on the newest slice, never used for fitting or
+  choosing): every edge rule is positive; on 5 min the model beats the price, on 15 min it is worse
+  than the price (models table), so 15 min is excluded. `edge ≥ 4¢ by 25%, skip none`: 129 calls,
+  72% right at 58.7¢, +10.2¢ per contract (CI +1.4…+19.0); 5 min alone 118 calls, 73%, +11.0¢.
+  `edge ≥ 2¢ by 10%`: 204 calls, +7.3¢ (+0.1…+14.5). None passes the gate: under 300 calls and not
+  significant after Benjamini–Hochberg across ~480 rules. A candidate, not an edge.
+- So it goes to paper as strategy `research_edge` (stage "research", paper only): the research job
+  exports M1 (`research-m1-v1.json`, code-hashed, 4-day max age; `predict` equals the research M1
+  exactly, tested); the Engine reads it at 5/10/25% of each window (within 4% after the checkpoint),
+  with the ensemble's live inputs and coverage gate; the strategy buys the model's side on 5-minute
+  windows when P(side) − (aged-book price + 1¢) − taker fee ≥ 4¢, holds to settlement. Every risk
+  block, the spoof filter, sizing, jitter and re-check apply as for the algo strategy. Live stays off;
+  promotion needs its own ≥ 300 paper trades with the D-gates.
+- Clean review of `research_edge` (adversarial subagent, 2026-12-01). Fixed:
+  the probability is read once at its checkpoint, so it is priced at that moment (`read_price`,
+  `read_edge`) and an entry needs the bar cleared then and the price within 1¢ of it now (a falling
+  price would make a stale probability look like a bigger edge); the mid comes from the
+  spoof-filtered book and only from a quote research could have used (0 < bid < ask < 1, < 120 s
+  old), else the checkpoint is retried within its 2% slack; reads only on 5-minute windows and the
+  5/10/25% checkpoints; no resting (patient) entries for it; the model's code hash also covers
+  analysis.py and stats.py; the file is exported only when the research chose M1, and removed when
+  the newest run doesn't back it or fails; a bad file of any kind is refused, the old model dropped
+  and open reads cleared; `scale` and a future `trained_through` are validated; the ensemble's
+  status is no longer set by M1-only rounds; status heartbeat shows `research_model` and read
+  counts. Not changed (noted): the calibration map is stored rounded to 3 decimals (≤ 1e-3 in logit);
+  features are taken at the read second, up to 6 s after the checkpoint; the strategy has no
+  automated promotion path (the nightly backtest gate can't evaluate it; it stays in paper, stage
+  "research", until a dedicated gate on its own paper record is written); the daily schedule on
+  `main` writes a file this Engine refuses (safe; shown as "model file refused").

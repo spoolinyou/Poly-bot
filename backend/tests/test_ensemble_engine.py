@@ -42,10 +42,11 @@ async def test_the_engine_votes_on_open_markets_from_a_valid_model_file(tmp_path
     monkeypatch.setattr(ensemble, "MIN_COVERAGE", 0.0)       # this store holds no spot history,
     monkeypatch.setattr(ensemble, "MIN_VOTING", 0)            # so its algos have no inputs
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     monkeypatch.setattr(eng.spoof, "aged", lambda book, at: book)   # the test book's size counts as rested
     try:
         (tmp_path / "edge").mkdir()
-        (tmp_path / "edge" / "ensemble-model.json").write_text(json.dumps(model))
+        (tmp_path / "edge" / ensemble.MODEL_FILE).write_text(json.dumps(model))
         t0 = now_ms()
         cur, later = _ctx(_mk(t0 - 60_000)), _ctx(_mk(t0 + 120_000, "MARKET_STATUS_CLOSED"))
         cur.book = _book()
@@ -60,10 +61,15 @@ async def test_the_engine_votes_on_open_markets_from_a_valid_model_file(tmp_path
         assert row["ensemble"]["side"] == v["side"] and row["ensemble_status"] == "ok"
         # the vote is graded like the model's reads
         assert cur.ledger.e_observed_from == pytest.approx(0.2, abs=0.01)
+        # an older research job writes the unversioned file: the Engine never reads it (D63)
+        assert ensemble.MODEL_FILE != "ensemble-model.json"
+        (tmp_path / "edge" / "ensemble-model.json").write_text('{"version": 4, "algos": []}')
+        eng._load_ensemble_model()
+        assert eng.ensemble_status == "ok" and eng.ensemble_model is not None
         # a damaged file is refused and the last good model is kept
-        (tmp_path / "edge" / "ensemble-model.json").write_text('{"version": 1, "algos": []}')
+        (tmp_path / "edge" / ensemble.MODEL_FILE).write_text('{"version": 1, "algos": []}')
         import os
-        os.utime(tmp_path / "edge" / "ensemble-model.json", (1, 1))
+        os.utime(tmp_path / "edge" / ensemble.MODEL_FILE, (1, 1))
         eng._load_ensemble_model()
         assert eng.ensemble_status.startswith("model file refused") and eng.ensemble_model is None
     finally:
@@ -72,6 +78,7 @@ async def test_the_engine_votes_on_open_markets_from_a_valid_model_file(tmp_path
 
 async def test_no_model_file_means_no_vote_and_says_so(tmp_path: Path) -> None:
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         cur = _ctx(_mk(now_ms() - 60_000))
         eng.markets = {cur.slug: cur}
@@ -150,6 +157,7 @@ def test_the_ensembles_reads_are_graded_next_to_the_models() -> None:
 
 async def test_provisional_results_come_from_the_settlement_index(tmp_path: Path) -> None:
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         t0 = now_ms() - 400_000
         done = _ctx(_mk(t0))
@@ -160,22 +168,6 @@ async def test_provisional_results_come_from_the_settlement_index(tmp_path: Path
         eng.markets = {done.slug: done}
         eng._provisional_results(now_ms())
         assert eng.live_store.has_result(done.market.asset, done.market.horizon, end)
-    finally:
-        await eng.client.close()
-
-
-async def test_seeding_feeds_rows_in_small_batches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
-    try:
-        ts = datetime.fromtimestamp(1_794_000_000, UTC)
-        rows = [{"asset": "btc", "ts": ts, "value": 1.0, "received_ms": 0}] * 9_000
-        monkeypatch.setattr(eng, "_seed_rows_blocking", lambda: (rows, [], [("btc", "5m", 1_794_000_000, "UP")]))
-        sizes: list[int] = []
-        real = eng.live_store.on_rows
-        monkeypatch.setattr(eng.live_store, "on_rows", lambda k, r: (sizes.append(len(r)), real(k, r)))
-        await eng._seed_live_store()
-        assert max(sizes) <= 2_000 and sum(sizes) == 9_000
-        assert eng.live_store.has_result("btc", "5m", 1_794_000_000)
     finally:
         await eng.client.close()
 
@@ -192,6 +184,7 @@ async def test_exit_if_better_never_sells_the_ensembles_position_on_the_models_v
     from ticklock.engine.runner import OpenPosition
     from ticklock.model.fairvalue import FairValue
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         eng.runtime = eng.runtime.model_copy(update={"exit_policy": "exit_if_better"})
         cur = _ctx(_mk(now_ms() - 60_000))
@@ -219,6 +212,7 @@ async def test_the_card_gets_the_live_index_price_beside_the_60s_average(tmp_pat
     """The venue's 1 s value is the 60 s average that settles; in a move it trails the live price.
     The grid row carries the live estimate (constituent exchanges + fitted basis) as well."""
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         cur = _ctx(_mk(now_ms() - 60_000))
         est = eng.raw[cur.market.asset]
@@ -248,6 +242,7 @@ def test_the_raw_estimator_reports_its_newest_second() -> None:
 
 async def test_the_card_carries_the_flip_watch(tmp_path: Path) -> None:
     eng = Engine(Settings(VENUE_MODE="fixtures", DATA_DIR=str(tmp_path)))
+    eng.seed_done.set()                 # the start-up seed is done (D55); tested in test_seed.py
     try:
         cur = _ctx(_mk(now_ms() - 60_000))
         s0 = now_ms() // 1000 - 30

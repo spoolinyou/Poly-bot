@@ -147,7 +147,7 @@ export default function SettingsPage() {
   return (
     <div className="space-y-4">
       <div className="sticky top-14 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-ink/95 p-2 backdrop-blur">
-        <h1 className="mr-auto text-lg font-semibold">Settings <span className="text-sm font-normal text-muted">v{C.version} · {C.config_hash}</span></h1>
+        <h1 className="page-title mr-auto">Settings <span className="text-sm font-normal text-muted">v{C.version} · {C.config_hash}</span></h1>
         <input aria-label="Find a setting" className="input w-48" placeholder="Find a setting…" value={q} onChange={(e) => setQ(e.target.value)} />
         {dirty && <span className="text-xs text-warn">Unsaved changes</span>}
         <button className="btn-ghost" onClick={() => { sessionStorage.setItem(BACKTEST_DRAFT_KEY, JSON.stringify(draft)); nav("/backtest?from=settings"); }}

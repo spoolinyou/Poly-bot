@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { color, LineChart, type Pt } from "../components/Chart";
-import { Card, Empty, ErrorBox, Honest, Spinner, Stat, Tabs } from "../components/ui";
+import { Card, Empty, ErrorBox, Honest, Spinner, Stat, Tabs, TitleBlock } from "../components/ui";
 import { ci, num, pct, usd } from "../lib/format";
 import { useApi } from "../lib/hooks";
 import { STATE_STYLE } from "../lib/states";
@@ -73,14 +73,14 @@ export default function PerformancePage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-lg font-semibold">Performance</h1>
+      <div className="flex flex-wrap items-end gap-2">
+        <TitleBlock index="05" label="Performance" title="Performance" sub="Paper and live never mixed · every rate with its sample and 95% CI." />
         <Tabs value={mode} onChange={(v) => setP("mode", v)} options={[{ value: "paper", label: "Paper" }, { value: "live", label: "Live" }, { value: "backtest", label: "Backtest" }]} />
-        <select aria-label="Strategy" className="input w-auto" value={strategy} onChange={(e) => setP("strategy", e.target.value)}>
+        <select aria-label="Strategy" className="input select-pill" value={strategy} onChange={(e) => setP("strategy", e.target.value)}>
           <option value="">All strategies</option>
           {(perf.data?.strategies ?? []).map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
-        <select aria-label="Period" className="input w-auto" value={days} onChange={(e) => setP("days", e.target.value)}>
+        <select aria-label="Period" className="input select-pill" value={days} onChange={(e) => setP("days", e.target.value)}>
           {["7", "30", "90", "365"].map((d) => <option key={d} value={d}>Last {d} days</option>)}
         </select>
       </div>

@@ -13,10 +13,11 @@ const vote: EnsembleVote = {
 afterEach(cleanup);
 
 describe("EnsemblePanel", () => {
-  it("shows the side, its share of the weight and one strip segment per algo, no extra text", () => {
+  it("shows the side, how many algos agree (weight on hover) and the weight strip, no extra text", () => {
     const { container } = render(<EnsemblePanel v={{ ...vote, weight_up: 0.2, weight_side: 0.8 }} status="ok" />);
     expect(screen.getByText(/DOWN 78%/)).toBeTruthy();
-    expect(screen.getByText("80% of the weight")).toBeTruthy();
+    expect(screen.getByText("5/6 agree")).toBeTruthy();
+    expect(screen.getByText("5/6 agree").getAttribute("title")).toContain("80% of the vote's weight");
     expect(container.textContent).not.toContain("Biggest pulls");
     expect(container.querySelectorAll("[aria-label=\"Each algorithm's P(Up)\"] > div").length).toBe(7);   // no weights: old columns
   });

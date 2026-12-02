@@ -183,3 +183,27 @@ def test_edge_job_reads_the_recorded_data_exactly_and_cannot_write(tmp_path: Pat
     known = got["t"] >= md.t_open + 2
     assert (got.loc[known, "st_prev1"] == md.prior[-1][1]).all()
     assert (got.loc[~known, "st_prev1"] == md.prior[-2][1]).all() and (~known).sum() > 0
+
+
+async def test_start_up_seed_reads_the_recording_in_a_child_process() -> None:
+    """D55: the Engine's seed runs in a separate process (spawn) and returns the recorded values."""
+    from ticklock.engine.seed import fetch_in_child
+    assert DB
+    now = int(time.time())
+    eng = create_async_engine(DB)
+    secs = [now - 600 + k for k in range(5)]
+    try:
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM index_ticks WHERE asset = 'xrp' AND ts >= :lo"), {"lo": _dt(now - 700)})
+            await conn.execute(text("INSERT INTO index_ticks (asset, ts, value, tick_count, received_ms) "
+                                    "VALUES ('xrp', :ts, :v, 60, :r)"),
+                               [{"ts": _dt(s), "v": 2.0 + k / 100, "r": s * 1000 + 250} for k, s in enumerate(secs)])
+        arrays, _results = await fetch_in_child(DB, now)
+        xrp = next(a for a in arrays if a.asset == "xrp")
+        got = {xrp.t0 + i: float(xrp.index[i]) for i in range(xrp.n) if np.isfinite(xrp.index[i])}
+        assert [got.get(s) for s in secs] == pytest.approx([2.0 + k / 100 for k in range(5)])
+        assert {a.asset for a in arrays} == {"btc", "eth", "sol", "xrp"}
+    finally:
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM index_ticks WHERE asset = 'xrp' AND ts >= :lo"), {"lo": _dt(now - 700)})
+        await eng.dispose()

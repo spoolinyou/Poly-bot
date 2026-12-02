@@ -1,0 +1,50 @@
+name: "CI · infra"
+
+# Workflow lint, CloudFormation lint, shell syntax and the installer run twice in a clean
+# container — only when the infrastructure or workflows change (D59: saves ~2 Actions minutes on
+# every other push; the repository is private, so minutes are billed).
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["infra/**", ".github/workflows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-infra-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  infra:
+    name: Infra (workflows, template, installer)
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup checker compiles
+        run: python3 -m py_compile infra/scripts/check_setup.py
+      - name: Shell syntax
+        run: for f in infra/*.sh infra/bin/*.sh infra/scripts/*.sh infra/tests/*.sh; do bash -n "$f" || exit 1; done
+      - name: actionlint (built from source, verified by the Go checksum database)
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          "$(go env GOPATH)/bin/actionlint" -color
+      - name: cfn-lint (hash-pinned)
+        run: |
+          python3 -m venv /tmp/lint && /tmp/lint/bin/pip install -q --require-hashes -r infra/ci/requirements-lint.txt
+          /tmp/lint/bin/cfn-lint infra/aws/ticklock.yaml
+      - name: Installer runs twice in a clean Ubuntu 24.04 container (idempotent)
+        run: |
+          # Registries rate-limit shared runners ("toomanyrequests"): pull with retries first.
+          for i in 1 2 3 4 5; do docker pull -q public.ecr.aws/lts/ubuntu:24.04 && break; sleep $((i * 15)); done
+          docker run --rm -v "$PWD:/src:ro" public.ecr.aws/lts/ubuntu:24.04 bash -c '
+            set -e; cp -r /src /opt/repo; cd /opt/repo
+            bash infra/install.sh --container-test | tail -3
+            bash infra/install.sh --container-test | tail -3'
+

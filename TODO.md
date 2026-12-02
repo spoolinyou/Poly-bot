@@ -155,4 +155,39 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] API watch; Performance signal accuracy in SQL + cache + background warm; Calls counting off the loop
 - [x] Deployed (0a68cea): E2E 20/20; no slow request or stall recorded after the deploy
 - [x] Compact algos panel with a weight strip; logo with candles (deployed, E2E passed)
-- [ ] Engine loop-lag max after restarts (199 → 717 ms): still to find
+- [x] Engine loop-lag max after restarts (199 → 717 → 1,208 ms): found (GIL shared with the start-up seed) and fixed, D55
+
+## 26. Thirteen algos (D53)
+- [x] Scalping algos, "x/y agree", Today per coin and timeframe; deployed (1e3d028)
+- [x] Refit (run 45985048078, 13 algos): ensemble 70.1% vs price 69.7%, gain −0.1 (CI ±48): none beats the price
+- [x] Heartbeat `ensemble: ok` (80.8 ms) on the 13-algo model after the D54 backend deploy
+
+## 27. Board graphs and phone jitter (D54)
+- [x] Graphs were drawn but clipped under the tile body: tiles are flex columns; values in the legend; algos history in the series
+- [x] Page was 554 px wide on a 360 px phone (feeds table): cards min-width 0; fixed-width slots (`Fit`) for every changing text
+- [x] Frontend deployed; E2E 22 passed (page width + card size checks on phone and desktop)
+- [x] Backend deployed (algos history); E2E 24/24 incl. board graphs on desktop and phone; HEALTH_OK
+
+## 28. Engine loop stalls (D55)
+- [x] Stall watch (stacks, CPU per thread, host CPU) in events + health check; 24 h timeline of slow loop samples
+- [x] Seed in a child process, rows a minute at a time: local loop lag max 206–226 → 8–20 ms
+- [x] Restarts 12:07 / 12:15: loop_lag_max 95.6 / 295 ms (was 1,391); Gemini parsing and recorder inserts fixed
+- [x] Recorder fix deployed: restart 12:32 → loop_lag_max 25.2 ms, 0 stalls, recorder errors 0 (was 1,391 ms at 11:39)
+
+## 29. Today's tally after restarts (D56)
+- [x] Engine restores a late-joined window's first call from the signal log; start-up repair of 2 days of records
+- [x] Deployed: BTC 15 min 12:00 now first CALLED DOWN (10%) → counted wrong; 163 records repaired
+- [ ] Check `called_edge` paper result (+4.22 ± 0.89 ¢/contract/trade, n = 1,223, 866 closed before settlement): verify paper exit fills before trusting it
+
+## 30. Algos bar and combiner (D57)
+- [x] Every algo has a segment (E2E: 13 per live bar, desktop + phone)
+- [x] Non-negative combiner; refit 46006596459: ensemble 70.0% vs price 69.7% (no gain); Engine ensemble ok, all weights ≥ 0
+
+## 31. Redesign (D58)
+- [x] Design system, header and phone menu, Live cards, charts, page heads, sign-in; tests and build pass
+- [x] Deployed (repo public, Actions free); E2E 28/28; screenshot tour reviewed on real data (desktop + phone)
+  BLOCKED 2026-11-27 18:49 UTC: GitHub refused to start Actions jobs (account payment failed / spending limit). Owner: GitHub → Settings → Billing and plans. Then re-press deploy (ops/requests/deploy-frontend.json).
+
+## 32. Actions minutes (D59)
+- [x] CI split (backend / frontend); estimated −8 to −9 billable minutes per dashboard-only push
+- [x] Owner made the repository public (D61): Actions minutes free; jobs run again

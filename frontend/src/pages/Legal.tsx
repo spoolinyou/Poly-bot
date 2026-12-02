@@ -80,7 +80,7 @@ export function Legal() {
     <div className="mx-auto max-w-2xl px-4 py-10">
       <Link to="/grid" className="text-sm text-info">← Back to PolyCracker</Link>
       <article className="legal mt-4 space-y-3 text-sm leading-relaxed">
-        <h1 className="text-xl font-semibold">{p.title}</h1>
+        <h1 className="page-title">{p.title}</h1>
         <p className="text-xs text-muted">Last updated {UPDATED}. Plain-English template — have a lawyer review it before charging for access.</p>
         {p.body}
       </article>

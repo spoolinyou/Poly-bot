@@ -16,24 +16,38 @@ const tally: Tally = {
 };
 
 describe("today's tally", () => {
-  it("shows right / called and the share, with one mark per call", () => {
-    const { container } = render(<TodayTally t={tally} open={2} />);
-    expect(screen.getByText("9/12")).toBeTruthy();
-    expect(screen.getByText("75%")).toBeTruthy();
-    expect(container.textContent).toContain("1 flipped");
-    expect(container.textContent).toContain("2 calls still open");
-    const marks = container.querySelectorAll("[aria-label='Each call today, oldest first'] > span");
-    expect(marks.length).toBe(12);
-    expect([...marks].map((m) => m.textContent).join("")).toBe("✓✓✓✓✓✓✓✓✓✕✕↺");
+  const withMarkets: Tally = { ...tally, markets: [
+    { asset: "btc", horizon: "5m", n: 12, right: 9, accuracy: 0.75, ci: null, flipped: 1 },
+    { asset: "btc", horizon: "15m", n: 3, right: 2, accuracy: 2 / 3, ci: null, flipped: 0 },
+    { asset: "eth", horizon: "5m", n: 10, right: 5, accuracy: 0.5, ci: null, flipped: 0 },
+  ] };
+  it("shows one simple record per coin and timeframe, no marks and no combined total", () => {
+    const { container } = render(<TodayTally t={withMarkets} />);
+    expect(screen.getByText("9/12 · 75%")).toBeTruthy();
+    expect(screen.getByText("2/3 · 67%")).toBeTruthy();
+    expect(screen.getByText("5/10 · 50%")).toBeTruthy();
+    expect(container.querySelectorAll("tbody tr").length).toBe(2);                 // BTC and ETH
+    expect(container.querySelectorAll("thead th").length).toBe(3);                 // corner, 5m, 15m
+    expect(container.textContent).not.toMatch(/[✓✕↺]/);
+    expect(container.textContent).not.toContain("still open");
+    expect(screen.getByText("—")).toBeTruthy();                                    // ETH 15m: nothing yet
   });
-  it("colours the rate: green from 75%, amber from 60%, red below, neutral under 10 calls", () => {
+  it("colours each record: green from 75%, amber from 60%, red below, neutral under 10 calls", () => {
     expect(rateTone(0.8, 20)).toBe("good");
     expect(rateTone(0.65, 20)).toBe("ok");
     expect(rateTone(0.5, 20)).toBe("bad");
     expect(rateTone(0.9, 5)).toBe("none");
+    render(<TodayTally t={withMarkets} />);
+    expect(screen.getByText("5/10 · 50%").className).toContain("text-down");
+  });
+  it("keeps every coin and timeframe on screen from the first paint, so the box never grows", () => {
+    const { container } = render(<TodayTally t={null} assets={["eth", "btc"]} horizons={["15m", "5m"]} />);
+    expect(container.querySelectorAll("tbody tr").length).toBe(2);
+    expect(container.querySelectorAll("thead th").length).toBe(3);
+    expect(container.querySelectorAll("tbody td span.text-muted").length).toBe(4);   // a dash in every cell
   });
   it("says so when nothing has settled yet today", () => {
-    render(<TodayTally t={{ ...tally, n: 0, right: 0, accuracy: null, ci: null, flipped: 0, horizons: [], calls: [] }} />);
+    render(<TodayTally t={{ ...tally, n: 0, right: 0, accuracy: null, ci: null, flipped: 0, horizons: [], markets: [], calls: [] }} />);
     expect(screen.getByText(/No called signal has settled yet today/)).toBeTruthy();
   });
 });

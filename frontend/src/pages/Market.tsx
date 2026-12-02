@@ -125,7 +125,7 @@ export default function MarketPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Link to="/grid" className="text-sm text-info">← Live</Link>
-        <h1 className="text-lg font-semibold uppercase">{m.asset} <span className="font-normal normal-case text-muted">{HORIZON_LABEL[m.horizon] ?? m.horizon} · {clock(m.window_start, false)}–{clock(m.window_end, false)}</span></h1>
+        <h1 className="page-title uppercase">{m.asset} <span className="font-normal normal-case text-muted">{HORIZON_LABEL[m.horizon] ?? m.horizon} · {clock(m.window_start, false)}–{clock(m.window_end, false)}</span></h1>
         {row ? <StateBadge state={row.blocked && row.call_state ? row.call_state : row.state} side={row.side} /> : settled ? <StateBadge state="RESOLVED" side={m.outcome === "UP" ? "UP" : "DOWN"} /> : null}
         {row?.blocked && <span title="The call still stands and is graded; only trading is paused." className="rounded border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[11px] font-semibold text-warn">TRADE PAUSED · {row.blocked}</span>}
         <span className="num ml-auto text-sm text-muted">{settled ? `settled ${m.outcome}` : left > 0 ? `${countdown(left)} left` : "settling…"}</span>

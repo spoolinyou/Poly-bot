@@ -126,7 +126,11 @@ def daily_tally(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
                 "flipped": sum(1 for x in items if x["flipped"])}
 
     by_h: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_m: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for x in seq:
         by_h[x["horizon"]].append(x)
+        by_m[(x["asset"], x["horizon"])].append(x)
     return {**count(seq), "horizons": [{"horizon": h, **count(v)} for h, v in sorted(by_h.items())],
+            # one record per coin and timeframe: what the Today panel shows (D53)
+            "markets": [{"asset": a, "horizon": h, **count(v)} for (a, h), v in sorted(by_m.items())],
             "calls": seq[-300:]}

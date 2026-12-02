@@ -305,3 +305,33 @@ def test_the_futures_inputs_live_equal_research_once_the_engine_has_the_candles(
     assert math.isfinite(want["dv_basis_dev"]) and got["dv_basis_dev"] == pytest.approx(want["dv_basis_dev"], rel=1e-6)
     for k in ("dv_perp_lead", "htf_ret_1h", "htf_ret_2h", "pm_mid_ret_open", "pm_range_pos", "pm_mid_dev_120s"):
         assert (math.isnan(want[k]) and math.isnan(got[k])) or got[k] == pytest.approx(want[k], rel=1e-6, abs=1e-9), k
+
+
+def test_the_combiner_never_turns_an_algos_call_around() -> None:
+    """Owner, 2026-11-27: "13/13 agree DOWN, so why is there green on the bar?" — the free combiner
+    gave correlated algos negative weights. Weights are now ≥ 0; a useless algo gets 0."""
+    rng = np.random.default_rng(5)
+    n = 4000
+    truth = rng.normal(0, 1, n)
+    y = (rng.random(n) < 1 / (1 + np.exp(-truth))).astype(float)
+    err = rng.normal(0, 1.0, n)
+    good = truth + err                                # an algo with a big error
+    shadow = err + rng.normal(0, 0.2, n)              # an algo that mostly reads that same error
+    noise = rng.normal(0, 1, n)
+    design = np.column_stack([np.ones(n), good, good + rng.normal(0, 0.1, n), shadow, noise])
+    pen = np.concatenate([[1e-6], np.full(4, ensemble.RIDGE)])
+    from ticklock.research.edge.stats import fit_logit
+    assert float(np.min(fit_logit(design, y, penal=pen)[1:])) < 0          # free fit: some weight is negative
+    b = ensemble.fit_nonneg(design, y, pen)
+    assert float(np.min(b[1:])) >= 0 and b[1] + b[2] > 0.5                 # none negative; the signal is kept
+
+
+def test_a_model_with_a_negative_combiner_weight_is_refused(worlds: dict[str, Any]) -> None:
+    df, ev = worlds["stale"]
+    model = json.loads(json.dumps(ensemble.fit_model(df, T0, ev)))
+    assert all(min(p["coef"]) >= 0 for p in model["stack"].values())          # what the research now writes
+    ensemble.validate(copy.deepcopy(model))
+    st = next(iter(model["stack"].values()))
+    st["coef"][0] = -0.2
+    with pytest.raises(ensemble.InvalidModel, match="negative"):
+        ensemble.validate(model, None)

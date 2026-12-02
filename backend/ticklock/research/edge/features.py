@@ -124,6 +124,19 @@ _s("ci_donchian_pos", G7, "dir", "Position inside the 20-minute high–low range
 _s("ci_obv_slope", G7, "dir", "On-balance volume over 20 minutes, as a share of volume")
 _s("ci_mfi14", G7, "dir", "Money-flow index (14), centred")
 _s("ci_vol_spike", G7, "state", "Last minute's volume relative to the 20-minute average")
+# scalping indicators (D53): 15-second and 1-minute bars
+_s("sc_ema9_21_15s", G7, "dir", "Fast trend: EMA(9) minus EMA(21) on 15-second bars")
+_s("sc_hma_slope", G7, "dir", "Fast trend: slope of the Hull moving average (21) on 15-second bars")
+_s("sc_supertrend", G7, "dir", "Fast trend: Supertrend (10, 3) on 1-minute bars — side times distance in ATRs")
+_s("sc_psar", G7, "dir", "Fast trend: Parabolic SAR (0.02, 0.2) on 1-minute bars — side times distance in ATRs")
+_s("sc_stochrsi", G7, "dir", "Fast oscillator: Stochastic RSI (14, 14) on 1-minute bars, centred")
+_s("sc_willr_15s", G7, "dir", "Fast oscillator: Williams %R over 20 bars of 15 seconds, centred")
+_s("sc_rsi_15s", G7, "dir", "Fast oscillator: RSI(14) on 15-second bars, centred")
+_s("sc_fisher", G7, "dir", "Fast oscillator: Fisher transform (10) of 1-minute bars")
+_s("sc_orb", G3, "dir", "Breakout: where the price sits against the window's first-minute high-low range")
+_s("sc_squeeze", G7, "dir", "Breakout: Bollinger squeeze (bands narrow against the last 40 minutes) times the side of the middle band")
+_s("sc_donchian5", G7, "dir", "Breakout: position in the last 5 minutes' high-low range")
+_s("sc_avwap_open", G3, "dir", "Breakout: price minus the volume-weighted average since the window opened, in volatility units")
 _s("htf_ret_5m", G7, "dir", "Higher timeframe: spot return over 5 minutes, in volatility units")
 _s("htf_ret_15m", G7, "dir", "Higher timeframe: spot return over 15 minutes, in volatility units")
 _s("htf_ret_1h", G7, "dir", "Higher timeframe: spot return over 1 hour, in volatility units")
@@ -474,6 +487,157 @@ def _classic(av: AssetView, out: dict[str, float]) -> None:
     out["vol_of_vol"] = _div(float(rv.std()), float(rv.mean()))
 
 
+_SCALP = [s.name for s in SPECS if s.name.startswith("sc_")]
+
+
+def _wma(x: np.ndarray, n: int) -> np.ndarray:
+    w = np.arange(1, n + 1, dtype=float)
+    return np.convolve(x, w[::-1] / w.sum(), mode="valid")
+
+
+def _atr(hi: np.ndarray, lo: np.ndarray, c: np.ndarray, n: int) -> np.ndarray:
+    prev = np.concatenate([[c[0]], c[:-1]])
+    tr = np.maximum(hi - lo, np.maximum(np.abs(hi - prev), np.abs(lo - prev)))
+    out = np.empty_like(tr)
+    acc = float(tr[:n].mean())
+    for i in range(tr.shape[0]):
+        acc = acc if i < n else (acc * (n - 1) + float(tr[i])) / n
+        out[i] = acc
+    return out
+
+
+def _supertrend(hi: np.ndarray, lo: np.ndarray, c: np.ndarray, atr: np.ndarray, mult: float) -> tuple[int, float]:
+    hl2 = (hi + lo) / 2
+    up_b, dn_b = hl2 - mult * atr, hl2 + mult * atr
+    fu, fd, d = float(up_b[0]), float(dn_b[0]), 1
+    for i in range(1, c.shape[0]):
+        fu = max(float(up_b[i]), fu) if c[i - 1] > fu else float(up_b[i])
+        fd = min(float(dn_b[i]), fd) if c[i - 1] < fd else float(dn_b[i])
+        if d == 1 and c[i] < fu:
+            d = -1
+        elif d == -1 and c[i] > fd:
+            d = 1
+    return d, (fu if d == 1 else fd)
+
+
+def _psar(hi: np.ndarray, lo: np.ndarray, step: float = 0.02, top: float = 0.2) -> tuple[int, float]:
+    d, sar, ep, af = 1, float(lo[0]), float(hi[0]), step
+    for i in range(1, hi.shape[0]):
+        sar = sar + af * (ep - sar)
+        if d == 1:
+            sar = min(sar, float(lo[i - 1]), float(lo[max(i - 2, 0)]))
+            if lo[i] < sar:
+                d, sar, ep, af = -1, ep, float(lo[i]), step
+            elif hi[i] > ep:
+                ep, af = float(hi[i]), min(af + step, top)
+        else:
+            sar = max(sar, float(hi[i - 1]), float(hi[max(i - 2, 0)]))
+            if hi[i] > sar:
+                d, sar, ep, af = 1, ep, float(hi[i]), step
+            elif lo[i] < ep:
+                ep, af = float(lo[i]), min(af + step, top)
+    return d, sar
+
+
+def _rsi_series(c: np.ndarray, n: int) -> np.ndarray:
+    d = np.diff(c)
+    up, dn = np.maximum(d, 0), np.maximum(-d, 0)
+    out = np.full(d.shape[0], np.nan)
+    if d.shape[0] < n:
+        return out
+    au, ad = float(up[:n].mean()), float(dn[:n].mean())
+    for i in range(n - 1, d.shape[0]):
+        if i >= n:
+            au, ad = (au * (n - 1) + float(up[i])) / n, (ad * (n - 1) + float(dn[i])) / n
+        out[i] = 100.0 * au / (au + ad) if au + ad > 0 else 50.0
+    return out
+
+
+def _scalping(av: AssetView, mv: MarketView, out: dict[str, float]) -> None:
+    """Scalping indicators (D53): fast trend, fast oscillators and breakouts, on bars that end at t."""
+    comp = av.comp
+    if comp.shape[0] < 3601 or not np.isfinite(comp[-3601:]).mean() > 0.9:
+        out.update(dict.fromkeys(_SCALP, NAN))
+        return
+    seg = comp[-3601:]
+    idx = np.where(np.isfinite(seg), np.arange(seg.shape[0]), 0)
+    np.maximum.accumulate(idx, out=idx)
+    seg = seg[idx]
+    if not np.isfinite(seg).all():
+        out.update(dict.fromkeys(_SCALP, NAN))
+        return
+    px = float(seg[-1])
+    # 1-minute bars over the hour, 15-second bars over the last 30 minutes
+    c1 = seg[::60]
+    m1 = seg[1:].reshape(60, 60)
+    hi1, lo1 = m1.max(axis=1), m1.min(axis=1)
+    cl1 = c1[1:]
+    s15 = seg[-1801:]
+    c15 = s15[::15]
+    m15 = s15[1:].reshape(120, 15)
+    hi15, lo15 = m15.max(axis=1), m15.min(axis=1)
+    sig1 = float(np.std(np.diff(np.log(c1))))
+    sig15 = float(np.std(np.diff(np.log(c15))))
+    unit15 = px * sig15
+    # fast trend
+    out["sc_ema9_21_15s"] = _div(float(_ema(c15, 9)[-1] - _ema(c15, 21)[-1]), unit15)
+    hma = _wma(2 * _wma(c15, 10)[-(c15.shape[0] - 20):] - _wma(c15, 21), 4)
+    out["sc_hma_slope"] = _div(float(hma[-1] - hma[-2]), unit15) if hma.shape[0] >= 2 else NAN
+    atr = _atr(hi1, lo1, cl1, 10)
+    a_now = float(atr[-1])
+    d_st, line = _supertrend(hi1, lo1, cl1, atr, 3.0)
+    out["sc_supertrend"] = d_st * min(_div(abs(px - line), a_now), 3.0) if a_now > 0 else 0.0
+    d_ps, sar = _psar(hi1, lo1)
+    out["sc_psar"] = d_ps * min(_div(abs(px - sar), a_now), 3.0) if a_now > 0 else 0.0
+    # fast oscillators
+    rs = _rsi_series(c1, 14)[-14:]
+    rs = rs[np.isfinite(rs)]
+    out["sc_stochrsi"] = ((float(rs[-1]) - float(rs.min())) / (float(rs.max()) - float(rs.min())) - 0.5
+                          if rs.shape[0] >= 2 and rs.max() > rs.min() else 0.0)
+    hh, ll = float(hi15[-20:].max()), float(lo15[-20:].min())
+    out["sc_willr_15s"] = (px - ll) / (hh - ll) - 0.5 if hh > ll else 0.0
+    out["sc_rsi_15s"] = _rsi(c15, 14) / 50.0
+    hl2 = (hi1 + lo1) / 2
+    v = f = 0.0
+    for i in range(9, hl2.shape[0]):
+        w = hl2[i - 9:i + 1]
+        mx, mn = float(w.max()), float(w.min())
+        x = 2.0 * ((float(hl2[i]) - mn) / (mx - mn) - 0.5) if mx > mn else 0.0
+        v = max(-0.999, min(0.999, 0.33 * x + 0.67 * v))
+        f = 0.5 * math.log((1 + v) / (1 - v)) + 0.5 * f
+    out["sc_fisher"] = max(-3.0, min(3.0, f))
+    # breakouts
+    elapsed = int(av.t - mv.t_open)
+    orb = NAN
+    if 75 <= elapsed <= comp.shape[0]:
+        first = comp[-elapsed:][:60]
+        first = first[np.isfinite(first)]
+        if first.shape[0] >= 30:
+            h, lw = float(first.max()), float(first.min())
+            orb = max(-3.0, min(3.0, (px - (h + lw) / 2) / ((h - lw) / 2))) if h > lw else 0.0
+    out["sc_orb"] = orb
+    widths = np.asarray([float(np.std(cl1[i - 20:i])) for i in range(20, cl1.shape[0] + 1)])
+    sma20 = float(cl1[-20:].mean())
+    if widths.shape[0] >= 10 and widths.max() > widths.min():
+        rank = float((widths[:-1] < widths[-1]).mean())
+        out["sc_squeeze"] = (1.0 if px >= sma20 else -1.0) * (1.0 - rank)
+    else:
+        out["sc_squeeze"] = 0.0
+    last5 = seg[-300:]
+    h5, l5 = float(last5.max()), float(last5.min())
+    out["sc_donchian5"] = (px - (h5 + l5) / 2) / ((h5 - l5) / 2) if h5 > l5 else 0.0
+    vw = NAN
+    if 30 <= elapsed <= comp.shape[0]:
+        p_ = comp[-elapsed:]
+        q_ = np.nan_to_num(av.buy[-elapsed:]) + np.nan_to_num(av.sell[-elapsed:])
+        ok = np.isfinite(p_)
+        if ok.sum() >= 20:
+            qq = q_[ok]
+            vwap = float((p_[ok] * qq).sum() / qq.sum()) if qq.sum() > 0 else float(p_[ok].mean())
+            vw = _div(px - vwap, px * (sig1 / math.sqrt(60.0)) * math.sqrt(elapsed))
+    out["sc_avwap_open"] = vw
+
+
 def _crowd(mv: MarketView, out: dict[str, float]) -> None:
     t = mv.t
     now = float(mv.best_mids(np.asarray([t]))[0]) if mv.best_ts.shape[0] else NAN
@@ -587,6 +751,9 @@ def compute(ctx: Ctx) -> dict[str, float]:
                 out["dv_basis_dev"] = float(basis[-1] - np.median(basis[fin])) / (s30 * math.sqrt(60))
                 if fin[-2] and int(av.perp_t[sel[-1]] - av.perp_t[sel[-2]]) == 60:
                     out["dv_perp_lead"] = float(basis[-1] - basis[-2]) / (s30 * math.sqrt(60))
+
+    # ---- scalping indicators (D53)
+    _scalping(av, mv, out)
 
     # ---- higher timeframes
     for name, hh in (("htf_ret_5m", 300), ("htf_ret_15m", 900), ("htf_ret_1h", 3600), ("htf_ret_2h", 7200)):

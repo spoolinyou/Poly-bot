@@ -164,7 +164,7 @@ export default function BacktestPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Backtest settings</h1>
+      <h1 className="page-title">Backtest settings</h1>
       <p className="text-xs text-muted">Runs the live settings and your candidate over the same recent settled markets, so you can see what a change would have done before you save it. Takes about a minute.</p>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="Candidate settings" className="lg:col-span-2">

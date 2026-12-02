@@ -126,6 +126,10 @@ class MarketCall:
     reversed_call: bool = False            # set at grading: the call ended on the other side (DECISIONS D36)
     call_state: State = State.WATCHING     # like state, but the model's call while trading is blocked
     history: list[tuple[int, str, str | None]] = field(default_factory=list)   # (ms, state, side)
+    # how long the leading side has held the call bar and the flip bar (anti-flip, D62)
+    lead_side: str | None = None
+    lead_called_since_ms: int | None = None
+    lead_flip_since_ms: int | None = None
 
 
 def evaluate(call: MarketCall, *, now_ms: int, fv: FairValue | None, p_cal_up: float | None,
@@ -158,7 +162,8 @@ def evaluate(call: MarketCall, *, now_ms: int, fv: FairValue | None, p_cal_up: f
     quotes = side_quotes(book, p_cal_up, theta)
     inputs.update({"conf": conf, "edge_up": quotes["UP"].edge, "edge_down": quotes["DOWN"].edge})
 
-    model = _model_signal(call, slug, side, conf, p_cal_up, quotes, fv, th, inputs)
+    _track_lead(call, side, conf, now_ms, th)
+    model = _model_signal(call, slug, side, conf, p_cal_up, quotes, fv, th, inputs, now_ms)
     if cond.risk_reasons:
         # Trading is blocked; the call itself is still made, recorded and graded.
         return Signal(slug, State.NO_TRADE_RISK, model.side, model.confidence, p_cal_up, model.edge, model.price,
@@ -166,8 +171,31 @@ def evaluate(call: MarketCall, *, now_ms: int, fv: FairValue | None, p_cal_up: f
     return model
 
 
+def flip_bar(th: Thresholds) -> float:
+    """Confidence the other side needs to reverse a call: never below the call bar itself."""
+    return max(th.called, th.flip_confidence)
+
+
+def _track_lead(call: MarketCall, side: str, conf: float, now_ms: int, th: Thresholds) -> None:
+    """Since when the leading side has stayed at or above the call bar and the flip bar."""
+    if side != call.lead_side:
+        call.lead_side, call.lead_called_since_ms, call.lead_flip_since_ms = side, None, None
+    if conf < th.called:
+        call.lead_called_since_ms = None
+    elif call.lead_called_since_ms is None:
+        call.lead_called_since_ms = now_ms
+    if conf < flip_bar(th):
+        call.lead_flip_since_ms = None
+    elif call.lead_flip_since_ms is None:
+        call.lead_flip_since_ms = now_ms
+
+
+def _held(since_ms: int | None, now_ms: int, hold_s: int) -> bool:
+    return since_ms is not None and now_ms - since_ms >= hold_s * 1000
+
+
 def _model_signal(call: MarketCall, slug: str, side: str, conf: float, p_cal_up: float, quotes: dict[str, Quote],
-                  fv: FairValue, th: Thresholds, inputs: dict[str, Any]) -> Signal:
+                  fv: FairValue, th: Thresholds, inputs: dict[str, Any], now_ms: int = 0) -> Signal:
     """The model's call from confidence, distance and price alone (no risk filters)."""
     q = quotes[side]
     # Sticky LOCKED handling first: the call stands no matter what.
@@ -185,10 +213,18 @@ def _model_signal(call: MarketCall, slug: str, side: str, conf: float, p_cal_up:
         return Signal(slug, State.LOCKED, side, conf, p_cal_up, q.edge, q.price,
                       f"{conf:.1%} with the index {z:.1f}σ from the price to beat", inputs)
 
-    # A previous CALLED side that now points the other way is a flip.
+    # A previous CALLED side that now points the other way is a flip — once the other side has reached
+    # the flip bar and held it long enough (D62; by default: the call bar, at once).
     if call.called_side and call.called_side != side and conf >= th.called:
-        return Signal(slug, State.FLIPPED, side, conf, p_cal_up, q.edge, q.price,
-                      f"call reversed from {call.called_side} to {side}", inputs)
+        if conf >= flip_bar(th) and _held(call.lead_flip_since_ms, now_ms, th.flip_hold_s):
+            return Signal(slug, State.FLIPPED, side, conf, p_cal_up, q.edge, q.price,
+                          f"call reversed from {call.called_side} to {side}", inputs)
+        return Signal(slug, State.LEAN, side, conf, p_cal_up, q.edge, q.price,
+                      f"{side} leads, not yet a flip from {call.called_side} (needs {flip_bar(th):.0%} held "
+                      f"{th.flip_hold_s} s)", inputs)
+    if call.called_side is None and conf >= th.called and not _held(call.lead_called_since_ms, now_ms, th.call_hold_s):
+        return Signal(slug, State.LEAN, side, conf, p_cal_up, q.edge, q.price,
+                      f"above the call bar, confirming ({th.call_hold_s} s)", inputs)
 
     still_called = call.called_side == side and conf >= th.called_exit
     if conf >= th.called or still_called:

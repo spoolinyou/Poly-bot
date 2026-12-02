@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ConfidenceGauge, DEFAULT_THRESHOLDS, firstCallProgress, LockTrack, MarketGauges, lockProgress, rememberCall, sideConfidence, sideSigma } from "../components/Gauges";
-import { Empty, StateBadge, Spinner } from "../components/ui";
+import { Empty, StateBadge, Spinner, TitleBlock } from "../components/ui";
 import { get, put } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { cents, countdown, num, pct } from "../lib/format";
@@ -156,7 +156,7 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
     const sigma = sideSigma(r);
     const prog = lockProgress(conf, sigma, r.state, th);
     return (
-      <div className="flex h-full flex-col gap-1.5">
+      <div className="flex flex-1 flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <StateBadge state={r.state} side={r.side} />
           <span className="num whitespace-nowrap text-[11px] text-muted">{when}</span>
@@ -174,13 +174,13 @@ function TileBody({ r, density, now, ts, th }: { r: GridRow; density: Density; n
   }
   const compact = density === "compact";
   return (
-    <div className="flex h-full flex-col gap-2">
+    <div className="flex flex-1 flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="num text-xs text-muted">{when}</span>
-        <StateBadge state={r.state} side={r.side} />
+        <StateBadge fixed state={r.state} side={r.side} />
       </div>
       <MarketGauges r={r} th={th} size={compact ? 92 : 132} compact={compact} />
-      <dl className={clsx("num grid grid-cols-2 gap-x-3 gap-y-0.5", compact ? "text-[11px]" : "text-xs")}>
+      <dl className={clsx("grid grid-cols-2 gap-x-3 gap-y-1 [&>dd]:num [&>dt]:text-muted", compact ? "text-[11px]" : "text-[12px]")}>
         <dt className="text-muted" title="Live price minus the price to beat (the 60 s average that settles trails it in a move)">Distance (live)</dt>
         <dd className={clsx("text-right", dist != null && (dist >= 0 ? "text-up" : "text-down"))}>
           {dist == null ? "—" : `${dist >= 0 ? "+" : "−"}${num(Math.abs(dist))}`}{r.z != null && <span className="text-muted"> ({r.z.toFixed(1)}σ)</span>}
@@ -289,9 +289,9 @@ export default function BoardPage() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-lg font-semibold">My board</h1>
-        <span role="status" className={clsx("mr-auto text-[11px]", sync === "error" ? "text-warn" : "text-muted")} title={err ?? undefined}>
+      <div className="flex flex-wrap items-end gap-2">
+        <TitleBlock index="04" label="Board" title="My board" sub="The markets and graphs you choose to watch." />
+        <span role="status" className={clsx("caption self-end pb-1", sync === "error" ? "text-warn" : "text-muted")} title={err ?? undefined}>
           {sync === "loading" ? "loading your layout…" : sync === "saving" ? "saving…" : sync === "saved" ? "saved to your account" : "couldn't sync — using this device's copy"}
         </span>
         {editing && (
@@ -325,24 +325,25 @@ export default function BoardPage() {
             const density = densityFor(t, layout.cols, layout.rows);
             const head = (
               <div className="mb-2 flex items-baseline justify-between gap-2">
-                <span className={clsx("font-semibold uppercase", density === "mini" ? "text-xs" : "text-sm")}>
-                  {t.asset} <span className="font-normal normal-case text-muted">· {HORIZON_LABEL[t.horizon] ?? t.horizon}</span>
+                <span className="flex items-baseline gap-2 whitespace-nowrap">
+                  <span className={clsx("font-medium uppercase leading-none tracking-[-0.02em]", density === "mini" ? "text-sm" : "text-[19px]")}>{t.asset}</span>
+                  <span className="eyebrow">{HORIZON_LABEL[t.horizon] ?? t.horizon}</span>
                 </span>
                 {r && !r.traded && density !== "mini" && <span className="text-[10px] text-muted">watch only</span>}
               </div>
             );
             const graphs = r && (t.graphs ?? []).length > 0 && (
-              <div className={clsx("mt-2 grid gap-2 border-t border-line pt-2", (t.graphs ?? []).length > 1 && t.w > 1 && "sm:grid-cols-2")}>
+              <div className={clsx("mt-2 grid shrink-0 gap-2 border-t border-line pt-2", (t.graphs ?? []).length > 1 && t.w > 1 && "sm:grid-cols-2")}>
                 {(t.graphs ?? []).map((g, k) => <TileGraph key={k} r={r} kind={g} height={density === "mini" ? 44 : 64} />)}
               </div>
             );
             const body = r ? <><TileBody r={r} density={density} now={now} ts={grid.ts} th={th} />{graphs}</>
               : <p className="text-xs text-muted">No open {t.asset.toUpperCase()} {HORIZON_LABEL[t.horizon] ?? t.horizon} window right now — the next one appears here automatically.</p>;
             const style = { gridColumn: `span ${t.w}`, gridRow: `span ${t.h}` };
-            const cls = clsx("card overflow-hidden", density === "mini" && "p-2.5", r?.state === "LOCKED" && "border-lock/60", r?.state === "HALTED" && "border-down/50");
+            const cls = clsx("card flex flex-col overflow-hidden", density === "mini" && "p-2.5", r?.state === "LOCKED" && "border-lock/60", r?.state === "HALTED" && "border-down/50");
             if (editing) {
               return (
-                <div key={t.id} style={style} className={clsx(cls, "border-dashed border-info/60")}>
+                <div key={t.id} style={style} className={clsx(cls, "border-dashed border-line2")}>
                   {head}
                   <TileEditor t={t} layout={layout} index={i} assets={assets} horizons={horizons}
                     update={(p) => updateTile(i, p)} move={(d) => moveTile(i, d)} remove={() => setLayout({ ...layout, tiles: layout.tiles.filter((_, j) => j !== i) })} />
@@ -350,11 +351,11 @@ export default function BoardPage() {
               );
             }
             return r ? (
-              <Link key={t.id} to={`/market/${r.slug}`} style={style} className={clsx(cls, "block transition hover:border-info")}>{head}{body}</Link>
+              <Link key={t.id} to={`/market/${r.slug}`} style={style} className={clsx(cls, "transition hover:border-line2 hover:bg-panel")}>{head}{body}</Link>
             ) : <div key={t.id} style={style} className={cls}>{head}{body}</div>;
           })}
           {editing && (
-            <button type="button" onClick={addTile} className="card flex items-center justify-center border-dashed text-sm text-muted hover:border-info hover:text-info">
+            <button type="button" onClick={addTile} className="card flex items-center justify-center border-dashed border-line2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted hover:border-fg/40 hover:text-fg">
               + Add market{free > 0 ? ` (${free} free cell${free === 1 ? "" : "s"})` : ""}
             </button>
           )}

@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper"
+        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper; flips = anti-flip settings replayed on recorded markets; audit = paper trades re-priced from recorded books; exits = buy at the call, sell early, train/test"
         type: choice
-        options: [run, show, dips]
+        options: [run, show, dips, flips, audit, exits]
         default: run
       days:
         description: "How many days back to use (clean recordings only)"
@@ -41,7 +41,7 @@ jobs:
     name: Measure the edge
     # A request-file push starts this button only when the repository owner made it (DECISIONS D18).
     if: github.event_name != 'push' || github.actor == github.repository_owner
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 200
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -69,7 +69,7 @@ jobs:
             days="$(jq -r '.days // 30' ops/requests/edge-research.json)"
             rebuild="$(jq -r '.rebuild // false' ops/requests/edge-research.json)"
           fi
-          case "$mode" in show|dips) ;; *) mode=run ;; esac
+          case "$mode" in show|dips|flips|audit|exits) ;; *) mode=run ;; esac
           [[ "$days" =~ ^[0-9]{1,3}$ ]] || days=30
           opts="--days $days"
           [ "$rebuild" = true ] && opts="$opts --rebuild"
@@ -90,6 +90,27 @@ jobs:
           SSM_OUTPUT_FILE=/tmp/run.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/run.sh 6000
           # OK = full report; INCOMPLETE = too little data yet (the last full report is kept); anything else fails
           grep -Eq 'EDGE_RUN_OK|EDGE_RUN_INCOMPLETE' /tmp/run.out
+      - name: Anti-flip settings replayed over recorded markets (flips, D62)
+        if: env.EDGE_MODE == 'flips'
+        run: |
+          d="${EDGE_OPTS#--days }"; d="${d%% *}"; [ "$d" -le 14 ] 2>/dev/null || d=7
+          bash infra/scripts/edge_job.sh "$REF" flips --days "$d" > /tmp/flips.sh
+          SSM_OUTPUT_FILE=/tmp/flips.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/flips.sh 6000
+          grep -Eq 'EDGE_FLIPS_OK|EDGE_FLIPS_EMPTY' /tmp/flips.out
+      - name: Paper trades re-priced from recorded books (audit, D64)
+        if: env.EDGE_MODE == 'audit'
+        run: |
+          d="${EDGE_OPTS#--days }"; d="${d%% *}"; [ "$d" -le 60 ] 2>/dev/null || d=30
+          bash infra/scripts/edge_job.sh "$REF" audit --days "$d" > /tmp/audit.sh
+          SSM_OUTPUT_FILE=/tmp/audit.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/audit.sh 3000
+          grep -Eq 'EDGE_AUDIT_OK|EDGE_AUDIT_EMPTY' /tmp/audit.out
+      - name: Buy at the call, sell early, train and test (exits, D64)
+        if: env.EDGE_MODE == 'exits'
+        run: |
+          d="${EDGE_OPTS#--days }"; d="${d%% *}"; [ "$d" -le 30 ] 2>/dev/null || d=14
+          bash infra/scripts/edge_job.sh "$REF" exits --days "$d" > /tmp/exits.sh
+          SSM_OUTPUT_FILE=/tmp/exits.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/exits.sh 6000
+          grep -Eq 'EDGE_EXITS_OK|EDGE_EXITS_EMPTY' /tmp/exits.out
       - name: After a call, how often the called side gets cheaper before the close (dips)
         if: env.EDGE_MODE == 'dips'
         run: |
@@ -172,6 +193,11 @@ jobs:
         run: |
           bash infra/scripts/edge_job.sh "$REF" show algos > /tmp/s10.sh
           SSM_OUTPUT_FILE=/tmp/s10.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s10.sh 600
+      - name: Edge rules (model probability beats the cost by a margin, D64)
+        if: env.EDGE_MODE != 'dips'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" show edges > /tmp/s11.sh
+          SSM_OUTPUT_FILE=/tmp/s11.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s11.sh 600
       - name: Remove the fetch token
         if: always()
         run: |

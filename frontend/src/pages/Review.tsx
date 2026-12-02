@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { color, ToggleChart, type ChartItem, type Pt } from "../components/Chart";
 import { buyPrice, SidePrices, type Quote } from "../components/SidePrices";
-import { Card, Empty, ErrorBox, Spinner, StateBadge } from "../components/ui";
+import { Card, Empty, ErrorBox, Spinner, StateBadge, TitleBlock } from "../components/ui";
 import { callLabel, callMarks, callsOf, type SignalEvent } from "../lib/calls";
 import { clock, num, pct } from "../lib/format";
 import { useApi } from "../lib/hooks";
@@ -136,15 +136,15 @@ export default function ReviewPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-lg font-semibold">Review — every market, one at a time</h1>
-        <select aria-label="Window" className="input w-auto" value={horizon} onChange={(e) => setHorizon(e.target.value)}>
+      <div className="flex flex-wrap items-end gap-2">
+        <TitleBlock index="03" label="Review" title="Every market, one at a time" sub="Replay a window: the price, the calls, the book." />
+        <select aria-label="Window" className="input select-pill" value={horizon} onChange={(e) => setHorizon(e.target.value)}>
           <option value="">All windows</option>{["5m", "15m", "1h", "4h", "1d"].map((h) => <option key={h} value={h}>{h}</option>)}
         </select>
-        <select aria-label="Coin" className="input w-auto" value={asset} onChange={(e) => setAsset(e.target.value)}>
+        <select aria-label="Coin" className="input select-pill" value={asset} onChange={(e) => setAsset(e.target.value)}>
           <option value="">All coins</option>{["btc", "eth", "sol", "xrp"].map((a) => <option key={a} value={a}>{a.toUpperCase()}</option>)}
         </select>
-        <select aria-label="Period" className="input w-auto" value={days} onChange={(e) => setDays(e.target.value)}>
+        <select aria-label="Period" className="input select-pill" value={days} onChange={(e) => setDays(e.target.value)}>
           <option value="1">Last 24 h</option><option value="2">Last 2 days</option><option value="7">Last 7 days</option>
         </select>
       </div>

@@ -2,14 +2,39 @@ import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
 import { STATE_STYLE } from "../lib/states";
 
-export function StateBadge({ state, side }: { state: string; side?: string | null }) {
-  const s = STATE_STYLE[state] ?? STATE_STYLE.WATCHING;
+/**
+ * Holds the width of the widest text it could show, so a value that changes length never moves or
+ * resizes anything around it (mobile jitter). The candidates share its grid cell, drawn invisibly by CSS.
+ */
+export function Fit({ widest, children, align = "left", className }: { widest: string[]; children: ReactNode; align?: "left" | "right" | "center"; className?: string }) {
+  const place = align === "right" ? "justify-self-end" : align === "center" ? "justify-self-center" : "justify-self-start";
   return (
-    <span title={s.help} className={clsx("inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold tracking-wide", s.cls)}>
+    <span className={clsx("inline-grid whitespace-nowrap", className)}>
+      {/* drawn by CSS only: it takes up width but adds no text for readers, copy-paste or search */}
+      {widest.map((w, i) => <span key={i} aria-hidden data-fit={w} className="fit-sizer col-start-1 row-start-1" />)}
+      <span className={clsx("col-start-1 row-start-1", place)}>{children}</span>
+    </span>
+  );
+}
+
+const SIDED = ["CALLED", "LOCKED", "LOCKED_AT_RISK", "FLIPPED", "LEAN", "RESOLVED"];
+const BADGE_WIDEST = Object.entries(STATE_STYLE).map(([k, v]) => `${v.label}${SIDED.includes(k) ? " ▼ DOWN" : ""}`);
+
+/** `fixed`: always as wide as the widest state, for places that update in place (cards, tiles). */
+export function StateBadge({ state, side, fixed }: { state: string; side?: string | null; fixed?: boolean }) {
+  const s = STATE_STYLE[state] ?? STATE_STYLE.WATCHING;
+  const body = (
+    <>
       {s.label}
-      {side && ["CALLED", "LOCKED", "LOCKED_AT_RISK", "FLIPPED", "LEAN", "RESOLVED"].includes(state) && (
+      {side && SIDED.includes(state) && (
         <span className={side === "UP" ? "text-up" : "text-down"}>{side === "UP" ? "▲ UP" : "▼ DOWN"}</span>
       )}
+    </>
+  );
+  return (
+    <span title={s.help} className={clsx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-[3px] font-mono text-[9.5px] font-medium uppercase leading-none tracking-[0.06em]", s.cls, fixed && "justify-center")}>
+      <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+      {fixed ? <Fit widest={BADGE_WIDEST} align="center"><span className="inline-flex items-center gap-1">{body}</span></Fit> : body}
     </span>
   );
 }
@@ -33,18 +58,18 @@ export function CallPanel({ state, side, confidence, pUp, firstCall, callState, 
   const tone = leanSide === "UP" ? "text-up" : leanSide === "DOWN" ? "text-down" : "text-muted";
   const bar = leanSide === "UP" ? "bg-up" : "bg-down";
   return (
-    <div className={clsx("mt-2 rounded-lg border px-3 py-2", committed ? (leanSide === "UP" ? "border-up/50 bg-panel2" : "border-down/50 bg-panel2") : "border-line", tone)} data-testid="call-panel">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className={clsx("text-xl font-bold tracking-wide", !committed && "opacity-70")}>
+    <div className={clsx("mt-3 rounded-md border px-3 py-2.5", committed ? (leanSide === "UP" ? "border-up/30 bg-up/[0.035]" : "border-down/30 bg-down/[0.035]") : "border-line bg-panel2/30", tone)} data-testid="call-panel">
+      <div className="flex items-end justify-between gap-2">
+        <Fit widest={["▼ DOWN"]} className={clsx("pb-0.5 text-[17px] font-medium tracking-tight", !committed && "opacity-70")}>
           {leanSide == null ? "—" : leanSide === "UP" ? "▲ UP" : "▼ DOWN"}
-        </span>
-        <span className="num text-xl font-bold">{conf == null ? "—" : `${(conf * 100).toFixed(0)}%`}</span>
+        </Fit>
+        <Fit widest={["100%"]} align="right" className="num text-[30px] font-light leading-none tracking-[-0.04em]">{conf == null ? "—" : `${(conf * 100).toFixed(0)}%`}</Fit>
       </div>
-      <div className="mt-1 h-1.5 overflow-hidden rounded bg-ink/60" aria-hidden>
+      <div className="mt-2 h-[2px] overflow-hidden rounded bg-line2" aria-hidden>
         {conf != null && <div className={clsx("h-full", bar)} style={{ width: `${Math.max(0, (conf - 0.5) / 0.5) * 100}%` }} />}
       </div>
       {/* always two lines tall: a pause reason or first-call note never changes the height */}
-      <div className="mt-1 h-8 overflow-hidden text-[11px] leading-4 text-muted line-clamp-2">
+      <div className="mt-1.5 h-8 overflow-hidden text-[11px] leading-4 text-muted line-clamp-2">
         {blocked ? (call === "WATCHING" ? "Watching — no call yet" : "No trade right now — see reason below")
           : call === "NO_TRADE_NO_EDGE" ? "CALLED — but the price already reflects it, so no trade"
           : committed ? `${STATE_STYLE[call]?.label ?? call} — the bot is ${(conf ?? 0) >= 0.97 ? "very " : ""}confident`
@@ -72,7 +97,7 @@ export function Card({ title, actions, children, className }: { title?: ReactNod
     <section className={clsx("card", className)}>
       {(title || actions) && (
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-fg">{title}</h2>
+          <h2 className="eyebrow flex items-center gap-2"><span aria-hidden className="h-1 w-1 rounded-full bg-fg/70" />{title}</h2>
           <div className="flex items-center gap-2">{actions}</div>
         </div>
       )}
@@ -83,16 +108,16 @@ export function Card({ title, actions, children, className }: { title?: ReactNod
 
 export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "up" | "down" | "warn" }) {
   return (
-    <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
-      <div className="text-[11px] uppercase tracking-wide text-muted">{label}</div>
-      <div className={clsx("num text-lg font-semibold", tone === "up" && "text-up", tone === "down" && "text-down", tone === "warn" && "text-warn")}>{value}</div>
-      {sub && <div className="text-xs text-muted">{sub}</div>}
+    <div className="rounded-lg border border-line bg-panel/60 px-3 py-2.5">
+      <div className="eyebrow">{label}</div>
+      <div className={clsx("num mt-1 text-xl font-light tracking-tight", tone === "up" && "text-up", tone === "down" && "text-down", tone === "warn" && "text-warn")}>{value}</div>
+      {sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}
     </div>
   );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="rounded-lg border border-dashed border-line p-6 text-center text-sm text-muted">{children}</div>;
+  return <div className="rounded-lg border border-dashed border-line2 p-8 text-center text-sm text-muted">{children}</div>;
 }
 
 export function ErrorBox({ error }: { error: string | null | undefined }) {
@@ -101,7 +126,7 @@ export function ErrorBox({ error }: { error: string | null | undefined }) {
 }
 
 export function Spinner() {
-  return <div className="h-5 w-5 animate-spin rounded-full border-2 border-line border-t-info" aria-label="Loading" />;
+  return <div className="h-4 w-4 animate-spin rounded-full border border-line2 border-t-fg" aria-label="Loading" />;
 }
 
 export function Modal({ open, title, children, onClose }: { open: boolean; title: string; children: ReactNode; onClose: () => void }) {
@@ -112,11 +137,11 @@ export function Modal({ open, title, children, onClose }: { open: boolean; title
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={title} className="card max-h-[90vh] w-full max-w-lg overflow-auto" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="font-semibold">{title}</h3>
-          <button className="btn-ghost px-2 py-1" onClick={onClose} aria-label="Close">✕</button>
+          <h3 className="text-base font-medium tracking-tight">{title}</h3>
+          <button className="btn-ghost h-8 w-8 p-0" onClick={onClose} aria-label="Close">✕</button>
         </div>
         {children}
       </div>
@@ -170,10 +195,10 @@ export function Confirm({ open, title, body, danger, needCode, onCancel, onConfi
 
 export function Tabs<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-panel2 p-1" role="tablist">
+    <div className="inline-flex flex-wrap gap-0.5 rounded-full border border-line bg-panel/60 p-0.5" role="tablist">
       {options.map((o) => (
         <button key={o.value} role="tab" aria-selected={o.value === value} onClick={() => onChange(o.value)}
-          className={clsx("rounded-md px-3 py-1 text-xs font-medium", o.value === value ? "bg-info text-ink" : "text-muted hover:text-fg")}>
+          className={clsx("rounded-full px-3 py-1 font-mono text-[10.5px] uppercase tracking-[0.08em]", o.value === value ? "bg-fg text-ink" : "text-muted hover:text-fg")}>
           {o.label}
         </button>
       ))}
@@ -185,8 +210,8 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
   return (
     <label className={clsx("flex cursor-pointer items-center gap-3 text-sm", disabled && "cursor-not-allowed opacity-60")}>
       <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
-        className={clsx("relative h-6 w-11 rounded-full border border-line transition", checked ? "bg-up" : "bg-panel2")}>
-        <span className={clsx("absolute top-0.5 h-4.5 w-4.5 rounded-full bg-fg transition", checked ? "left-5.5" : "left-0.5")} />
+        className={clsx("relative h-6 w-11 rounded-full border transition", checked ? "border-up/60 bg-up/80" : "border-line2 bg-panel2")}>
+        <span className={clsx("absolute top-0.5 h-4.5 w-4.5 rounded-full transition", checked ? "left-5.5 bg-ink" : "left-0.5 bg-fg")} />
       </button>
       {label}
     </label>
@@ -195,4 +220,47 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
 
 export function Honest({ children }: { children?: ReactNode }) {
   return <p className="text-xs text-muted">{children ?? "Every rate shows its sample size and 95% confidence interval, after fees and slippage. Paper and live are never mixed."}</p>;
+}
+
+/**
+ * A page's head, as in the references: a small numbered monospace label, then a two-tone title
+ * (the statement in white, the explanation in grey), with controls on the right.
+ */
+export function PageHeader({ index, label, title, sub, actions }: {
+  index?: string; label?: string; title: ReactNode; sub?: ReactNode; actions?: ReactNode;
+}) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-3 pb-1 pt-2 sm:pt-4">
+      <div className="min-w-0">
+        {(index || label) && (
+          <div className="eyebrow mb-2 flex items-center gap-2">
+            {index && <span className="text-faint">{index}</span>}
+            {index && label && <span aria-hidden className="h-px w-5 bg-line2" />}
+            {label && <span>{label}</span>}
+          </div>
+        )}
+        <h1 className="page-title">
+          {title}
+          {sub && <span className="block text-muted">{sub}</span>}
+        </h1>
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </header>
+  );
+}
+
+/** The title part of a page head, for pages whose head row also holds controls. */
+export function TitleBlock({ index, label, title, sub }: { index?: string; label?: string; title: ReactNode; sub?: ReactNode }) {
+  return (
+    <div className="mr-auto min-w-0 pt-2 sm:pt-4">
+      {(index || label) && (
+        <div className="eyebrow mb-2 flex items-center gap-2">
+          {index && <span className="text-faint">{index}</span>}
+          {index && label && <span aria-hidden className="h-px w-5 bg-line2" />}
+          {label && <span>{label}</span>}
+        </div>
+      )}
+      <h1 className="page-title">{title}{sub && <span className="block text-muted">{sub}</span>}</h1>
+    </div>
+  );
 }

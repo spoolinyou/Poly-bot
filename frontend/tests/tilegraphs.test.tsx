@@ -25,12 +25,11 @@ describe("board tile graphs", () => {
     expect(screen.queryByText("+ Add graph")).toBeNull();
     expect(screen.getByText("Graphs (4/4)")).toBeTruthy();
   });
-  it("draws a line with its last value, or says it is still collecting", () => {
-    const { container } = render(<Spark fmt={(v) => v.toFixed(0)} refY={5} lines={[{ label: "a", color: "#fff", pts: [[1, 2], [2, 4], [3, 9]] }]} />);
+  it("draws a line, or says it is still collecting", () => {
+    const { container } = render(<Spark refY={5} lines={[{ label: "a", color: "#fff", pts: [[1, 2], [2, 4], [3, 9]] }]} />);
     expect(container.querySelectorAll("polyline").length).toBe(1);
-    expect(container.textContent).toContain("9");
     cleanup();
-    render(<Spark fmt={(v) => String(v)} lines={[{ label: "a", color: "#fff", pts: [[1, 2]] }]} />);
+    render(<Spark lines={[{ label: "a", color: "#fff", pts: [[1, 2]] }]} />);
     expect(screen.getByText("collecting…")).toBeTruthy();
   });
 });

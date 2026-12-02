@@ -30,6 +30,8 @@ def _levels(levels: list[Any], n: int = 10) -> list[list[str]]:
     return [[str(lv.price), str(lv.qty)] for lv in levels[:n]]
 
 
+FLUSH_MAX_ROWS = 2000      # per table per flush (about 30 ms of loop time); a backlog drains over a few seconds
+
 class Recorder:
     def __init__(self, enabled: bool = True, book_min_interval_ms: int = 250) -> None:
         self.enabled = enabled
@@ -125,11 +127,14 @@ class Recorder:
             if not q:
                 continue
             rows: list[dict[str, Any]] = []
-            while q and len(rows) < 5000:
+            while q and len(rows) < FLUSH_MAX_ROWS:
                 rows.append(q.popleft())
             try:
                 async with session_scope() as s:
-                    await s.execute(pg_insert(model).values(rows).on_conflict_do_nothing())
+                    # one cached statement, rows sent in pages (D55). `.values(rows)` compiled a new
+                    # statement with a bind per value on every flush: ~0.12 ms of the event loop per
+                    # row, and over 32,767 values (~3,300 spot rows) Postgres refused the whole batch.
+                    await s.execute(pg_insert(model).on_conflict_do_nothing(), rows)
                 written += len(rows)
             except Exception as exc:
                 self.write_errors += 1

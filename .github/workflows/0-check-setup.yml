@@ -36,7 +36,7 @@ jobs:
     # A request-file push starts this button only when the repository owner made it, so a bot
     # (e.g. 'Fix with Claude', which works on claude/* branches) can never press it.
     if: github.event_name != 'push' || github.actor == github.repository_owner
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +82,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
-          OWNER_EMAIL: ${{ vars.OWNER_EMAIL }}
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL || vars.OWNER_EMAIL }}
           # true/false only: flags a secret saved on the Variables tab by mistake
           SAVED_AS_VARIABLE_TICKLOCK_GH_TOKEN: ${{ vars.TICKLOCK_GH_TOKEN != '' }}
           SAVED_AS_VARIABLE_CLOUDFLARE_API_TOKEN: ${{ vars.CLOUDFLARE_API_TOKEN != '' }}

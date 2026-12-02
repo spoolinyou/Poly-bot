@@ -6,5 +6,7 @@ while IFS='=' read -r k v; do
   [[ -z "$k" || "$k" =~ ^# ]] && continue
   override="VAR_$k"
   val="${!override:-$v}"
+  # personal values are blanked in the (public) run logs from here on
+  if [[ "$k" == OWNER_EMAIL && -n "$val" && -n "${GITHUB_ENV:-}" ]]; then echo "::add-mask::$val"; fi
   echo "$k=$val" >> "${GITHUB_ENV:-/dev/stdout}"
 done < "$root/config/deploy.env"

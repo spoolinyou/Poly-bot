@@ -1,0 +1,51 @@
+name: "CI · frontend"
+
+# The dashboard's tests, typecheck and build, and the secret scan, when frontend/ changes (D59).
+# Split from ci.yml so a dashboard-only push doesn't run the backend, smoke and installer jobs.
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["frontend/**", ".github/workflows/ci-frontend.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-frontend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (vitest, typecheck, build)
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install (locked, integrity-checked)
+        run: node --version && npm ci --no-audit --no-fund
+      - name: Unit tests
+        run: npm test
+      - name: Typecheck and build
+        run: npm run build
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: gitleaks (built from source, verified by the Go checksum database)
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.21.2
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --config .gitleaks.toml --redact --verbose --exit-code 1

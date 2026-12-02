@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { EnsemblePanel, FlipWatchLine, WeightBar } from "../src/pages/Grid";
+import { EnsemblePanel, VoteStrip, FlipWatchLine, WeightBar } from "../src/pages/Grid";
 import type { EnsembleVote } from "../src/lib/types";
 
 afterEach(cleanup);
@@ -23,13 +23,27 @@ describe("vote weights", () => {
   });
   it("draws one segment per algo, as wide as its share, coloured by the side it pulls to", () => {
     const { container } = render(<EnsemblePanel v={vote} status="ok" />);
-    expect(screen.getByText("85% of the weight")).toBeTruthy();
+    expect(screen.getByText("2/5 agree")).toBeTruthy();
     const segs = [...container.querySelectorAll("[role=img] > div")] as HTMLElement[];
     expect(segs.length).toBe(5);
     expect(segs.slice(0, 3).every((d) => d.className.includes("bg-up"))).toBe(true);           // UP segments first
     expect(segs[4].style.flexGrow).toBe("0.55");                                               // the 55% DOWN algo, last and widest
     expect(segs[4].getAttribute("title")).toMatch(/Crowd drift: pulls DOWN with 55% of the weight/);
     expect(container.textContent).not.toContain("Biggest pulls");
+  });
+});
+
+describe("weight bar with all thirteen algos", () => {
+  it("draws every algo, including ones the combiner gives almost no weight", () => {
+    const algos = Array.from({ length: 13 }, (_, i) => ({
+      name: `a${i}`, label: `Algo ${i}`, p_up: 0.6, inputs: 4, of: 4, votes: true,
+      share: i < 3 ? 0 : 0.1, toward: (i % 2 ? "UP" : "DOWN") as "UP" | "DOWN" }));
+    const { container } = render(<VoteStrip algos={algos} />);
+    const segs = [...container.querySelectorAll("[role=img] > div")] as HTMLElement[];
+    expect(segs.length).toBe(13);
+    const thin = segs.filter((d) => d.getAttribute("title")?.includes("almost no weight"));
+    expect(thin.length).toBe(3);
+    expect(thin.every((d) => d.className.includes("bg-line") && d.style.minWidth === "3px")).toBe(true);
   });
 });
 

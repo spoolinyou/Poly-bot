@@ -39,6 +39,9 @@ from ticklock.engine.live import (
     LiveBus,
 )
 from ticklock.engine.recorder import Recorder
+from ticklock.engine.seed import SEED_SLICE_S, SeedArrays
+from ticklock.engine.seed import fetch_in_child as seed_fetch_in_child
+from ticklock.engine.stallwatch import StallWatch
 from ticklock.eventsink import store_and_notify
 from ticklock.execution.brokers import PROBE_METHOD, Entry, FillReport, LiveBroker, PaperBroker, stored_convention_ok
 from ticklock.execution.patient import RestingOrder, cancel_reason, fast_move, limit_for, paper_fills
@@ -51,8 +54,8 @@ from ticklock.model.fairvalue import FairValue, FairValueInputs, fair_value
 from ticklock.model.rawindex import RawIndexEstimator, raw_from_a
 from ticklock.model.vol import IndexVol
 from ticklock.research.edge import ensemble as ensemble_mod
-from ticklock.research.edge.livedata import SPAN_S as LIVE_SPAN_S
-from ticklock.research.edge.livedata import LiveStore, seed_rows_from_asset
+from ticklock.research.edge import m1live
+from ticklock.research.edge.livedata import LiveStore
 from ticklock.risk.engine import (
     BreakerState,
     ClosedTrade,
@@ -79,7 +82,7 @@ from ticklock.signals.engine import (
     resolve,
 )
 from ticklock.signals.flipwatch import flip_watch
-from ticklock.signals.ledger import CallLedger, side_price
+from ticklock.signals.ledger import CallLedger, merge_restored, reads_from_log, side_price
 from ticklock.store import current_settings, get_control, set_control, upsert_market
 from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
@@ -94,9 +97,15 @@ log = logging.getLogger("ticklock.engine")
 MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
 ENSEMBLE_EVERY_S = 5.0
+OWN_PROBABILITY = {"algo_ensemble", "research_edge"}   # strategies trading on their own P(UP), held to settlement
+CP_SLACK = 0.02               # a research checkpoint is read within 2% of the window after it (6 s on 5 min, D64)
+RESEARCH_HORIZONS = ("5m",)   # the research model beats the price only there (D64)
+RESEARCH_MAX_CP = 0.25        # the paper strategy only uses the early checkpoints
 PERP_EVERY_S = 30.0          # Kraken perpetual candles for the futures algo
+# Start-up order (D55): the feeds connect first; the 3 h seed starts after this, and the algos (and
+# their perpetual candles) wait for it. On the 2-vCPU server everything at once stalled the loop.
+SEED_DELAY_S = 20.0
 ENSEMBLE_LATE_MS = 10_000    # a checkpoint read may come at most this long after the checkpoint
-SEED_BATCH = 2_000
 EDGE_SLIPPAGE = 0.01         # as in the research (edge config SLIPPAGE)     # how often the algorithm ensemble re-votes on each open market (D38)
 
 
@@ -128,6 +137,8 @@ class MarketCtx:
     graded: bool = False
     result: str | None = None         # WIN | LOSS | VOID once graded (shown as the slot's "last" call)
     ensemble: dict[str, Any] | None = None   # the algorithm ensemble's latest vote (D38)
+    research: dict[str, Any] | None = None   # the research model's latest checkpoint read (D64)
+    research_cps: set[float] = field(default_factory=set)   # checkpoints already read this window
     # one reading a second for the flip watch: (second, P(UP) of the call, z) — D41
     p_hist: deque[tuple[float, float, float | None]] = field(default_factory=lambda: deque(maxlen=90))
     e_hist: deque[tuple[float, float]] = field(default_factory=lambda: deque(maxlen=20))   # (s, ensemble P(UP))
@@ -238,6 +249,8 @@ class Engine:
         self.loop_lag_ms: float | None = None
         self.loop_lag_max_ms = 0.0
         self._lag_window_max_ms = 0.0     # worst lag since the last feed-health sample
+        self.stallwatch = StallWatch(events.emit)   # what was running when the loop stalled
+        self.seed_done = asyncio.Event()             # set once the live store is seeded (or seeding failed)
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
         self.recent_signals: deque[dict[str, Any]] = deque(maxlen=40)   # the dashboard's signal feed
@@ -248,6 +261,11 @@ class Engine:
         self.ensemble_model_mtime: float | None = None
         self.ensemble_status = "waiting for the first research run"
         self.ensemble_ms: float | None = None
+        # The research model (D64): read at the research checkpoints for the paper strategy `research_edge`.
+        self.m1_model: dict[str, Any] | None = None
+        self.m1_mtime: float | None = None
+        self.m1_status = "waiting for the first research run"
+        self.research_counts: dict[str, int] = {"reads": 0, "bad_quote": 0}
         self._feed_alerted: dict[str, str] = {}
         self._tasks: list[asyncio.Task[Any]] = []
         self._stop = asyncio.Event()
@@ -256,6 +274,7 @@ class Engine:
     # ================================================================== lifecycle
     async def run(self) -> None:
         await self._load_state()
+        await self._repair_call_records()
         # Fixtures mode is offline: no spot-exchange connections.
         exchanges = [] if self.s.venue_mode == "fixtures" else [e for e in self.runtime.spot_exchanges]
         self.spot = SpotFeeds(exchanges, ["btc", "eth", "sol", "xrp"])
@@ -278,7 +297,8 @@ class Engine:
                  self._seed_live_store(),
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
-                 self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands()]
+                 self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands(),
+                 self.stallwatch.run()]
         self._tasks = [asyncio.create_task(c) for c in coros]
         await self._stop.wait()
         for t in self._tasks:
@@ -522,7 +542,7 @@ class Engine:
                 if ctx is None:
                     ctx = MarketCtx(mk, spec, MarketCall(mk.slug))
                     self.markets[mk.slug] = ctx
-                    ctx.gauge_call = await self._recover_gauge_call(mk.slug)
+                    await self._recover_call_state(ctx)
                     if spec.status is not RuleStatus.RECOGNIZED:
                         await events.emit("SYSTEM", "WARN", f"Rules text not recognized for {mk.slug}: NO-TRADE",
                                           reason=spec.reason, trace_id=trace_for(mk.slug),
@@ -561,7 +581,7 @@ class Engine:
                     log.info("%s open (%.1f s after its window started)", ctx.slug, (at - mk.window_start_ms) / 1000)
 
     def _load_ensemble_model(self) -> None:
-        path = Path(self.s.data_dir) / "edge" / "ensemble-model.json"
+        path = Path(self.s.data_dir) / "edge" / ensemble_mod.MODEL_FILE
         try:
             mtime = path.stat().st_mtime
         except OSError:
@@ -589,44 +609,93 @@ class Engine:
         self.ensemble_status = "ok"
         log.info("ensemble model loaded (trained through %s, %s rows)", model.get("trained_through"), model.get("rows"))
 
+    def _load_m1_model(self) -> None:
+        path = Path(self.s.data_dir) / "edge" / m1live.MODEL_FILE
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            self.m1_model, self.m1_mtime = None, None
+            self.m1_status = "waiting for the first research run (no model file)"
+            return
+        if self.m1_model is not None and time.time() - float(self.m1_model.get("trained_through") or 0) > m1live.MAX_AGE_S:
+            self.m1_model, self.m1_status = None, "model is more than 4 days old"
+            for c in self.markets.values():
+                c.research = None
+        if mtime == self.m1_mtime:
+            return
+        self.m1_mtime = mtime
+        self.m1_model = None                 # a replaced file never leaves the old model trading
+        try:
+            self.m1_model = m1live.validate(json.loads(path.read_text()), time.time())
+        except Exception as exc:             # any bad file is refused; the Engine carries on
+            self.m1_status = f"model file refused: {str(exc)[:120]}"
+            log.warning("research model refused: %s", exc)
+            for c in self.markets.values():
+                c.research = None
+            return
+        self.m1_status = "ok"
+        log.info("research model loaded (trained through %s, %s rows)", self.m1_model.get("trained_through"),
+                 self.m1_model.get("rows"))
+
+    def _research_read(self, ctx: MarketCtx, f: dict[str, float], at: int) -> None:
+        """At each early research checkpoint (5/10/25% of a 5-minute window, read within CP_SLACK of
+        it), the research model's P(UP) from the same inputs and the mid of the spoof-filtered book,
+        priced at that moment (D64). Reads only what the research could have read: a quote with
+        0 < bid < ask < 1 that is under 120 s old; otherwise the checkpoint is retried until its slack ends."""
+        model = self.m1_model
+        if model is None or ctx.market.horizon not in RESEARCH_HORIZONS or ctx.book is None:
+            return
+        w = max(1, ctx.market.window_end_ms - ctx.market.window_start_ms)
+        frac = (at - ctx.market.window_start_ms) / w
+        cp = next((c for c in model["checkpoints"] if c <= RESEARCH_MAX_CP and c <= frac < c + CP_SLACK
+                   and c not in ctx.research_cps), None)
+        if cp is None:
+            return
+        book = self.spoof.aged(ctx.book, at)
+        bid, ask = book.best_bid, book.best_ask
+        if bid is None or ask is None or not (0 < bid < ask < 1) or at - book.local_ms > 120_000:
+            self.research_counts["bad_quote"] += 1
+            return
+        ctx.research_cps.add(cp)
+        mid = float(bid + ask) / 2
+        p_up = m1live.predict(model, mid, cp, ctx.market.horizon, f)
+        side = "UP" if p_up >= 0.5 else "DOWN"
+        read = {"p_up": round(p_up, 4), "side": side, "conf": round(max(p_up, 1 - p_up), 4), "cp": cp,
+                "frac": round(frac, 4), "mid": round(mid, 4), "at": at,
+                "model": f"{model.get('code', '')[:8]}@{model.get('trained_through')}"}
+        priced = self._price_vote(ctx, read, at)
+        read["read_price"], read["read_edge"] = priced["price"], priced["edge"]
+        ctx.research = read
+        self.research_counts["reads"] += 1
+
     async def _seed_live_store(self) -> None:
         """Fill the ensemble's live inputs from the recording, so it doesn't need three hours after a
-        restart before the slow indicators have history. Read-only. The database read and the row
-        building run in a worker thread; the rows are then fed in small batches so the event loop never
-        stalls (a stall would trip the stale-feed halt). Until the store has three hours of data the
-        algos' votes are shown as warming up and are neither graded nor traded."""
+        restart before the slow indicators have history. Read-only. The database read runs in a child
+        process (engine/seed.py: a worker thread here held the interpreter lock and stalled the loop,
+        D55); its arrays become rows a minute at a time, yielding to the loop between slices.
+        Until the store has three hours of data the algos' votes are shown as warming up and are
+        neither graded nor traded."""
         try:
-            idx, spot, results = await asyncio.to_thread(self._seed_rows_blocking)
-            for kind, rows in (("index", idx), ("spot", spot)):
-                for k in range(0, len(rows), SEED_BATCH):
-                    self.live_store.on_rows(kind, rows[k:k + SEED_BATCH])
+            await asyncio.sleep(SEED_DELAY_S)
+            arrays, results = await self._seed_fetch()
+            n_idx = n_spot = 0
+            for arr in arrays:
+                for lo in range(0, arr.n, SEED_SLICE_S):
+                    idx, spot = arr.rows(lo, min(arr.n, lo + SEED_SLICE_S))
+                    self.live_store.on_rows("index", idx)
+                    self.live_store.on_rows("spot", spot)
+                    n_idx, n_spot = n_idx + len(idx), n_spot + len(spot)
                     await asyncio.sleep(0)
             for a, hz, tc, outcome in results:
                 self.live_store.result(a, hz, tc, outcome)
-            log.info("ensemble inputs seeded from the recording (%d index, %d spot rows)", len(idx), len(spot))
+            log.info("ensemble inputs seeded from the recording (%d index, %d spot rows)", n_idx, n_spot)
         except Exception:
             log.exception("seeding the ensemble's inputs failed (the algos warm up over three hours)")
+        finally:
+            self.seed_done.set()
 
-    def _seed_rows_blocking(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
-        from ticklock.research.edge import loader as edge_loader
-
-        async def fetch() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, int, str]]]:
-            now = now_ms() // 1000
-            eng = edge_loader.read_only_engine(self.s.database_url)
-            idx: list[dict[str, Any]] = []
-            spot: list[dict[str, Any]] = []
-            try:
-                async with eng.connect() as conn:
-                    for a in ("btc", "eth", "sol", "xrp"):
-                        i, sp = seed_rows_from_asset(await edge_loader.load_asset(conn, a, now - LIVE_SPAN_S + 60, now - 5))
-                        idx += i
-                        spot += sp
-                    res = [(m["asset"], m["horizon"], int(m["t_close"]), m["outcome"])
-                           for m in await edge_loader.list_markets(conn, now - 6 * 3600, now)]
-            finally:
-                await eng.dispose()
-            return idx, spot, res
-        return asyncio.run(fetch())
+    async def _seed_fetch(self) -> tuple[list[SeedArrays], list[tuple[str, str, int, str]]]:
+        return await seed_fetch_in_child(self.s.database_url, now_ms() // 1000)
 
     def _sibling_of(self, ctx: MarketCtx) -> tuple[str, str, int] | None:
         mk = ctx.market
@@ -640,7 +709,7 @@ class Engine:
     async def _fetch_perp(self) -> None:
         """Kraken perpetual 1-minute candles for the futures algo (public, no key), the same source and
         function the research uses. Off the event loop; a failure only leaves that algo without inputs."""
-        if self.ensemble_model is None:
+        if self.ensemble_model is None or not self.seed_done.is_set():
             return
         from ticklock.research.edge.loader import fetch_perp
         now = now_ms() // 1000
@@ -679,9 +748,18 @@ class Engine:
 
     async def _ensemble(self) -> None:
         self._load_ensemble_model()
+        self._load_m1_model()
         model = self.ensemble_model
-        if model is None:
+        if model is None and self.m1_model is None:
             return
+        if not self.seed_done.is_set():
+            # no votes until the last 3 h are loaded: they'd be "warming up" anyway, and each round
+            # would recompute the whole composite while seeding changes it (D55)
+            if model is not None:
+                self.ensemble_status = "loading the last 3 h of recorded data"
+            return
+        if model is not None and self.ensemble_status == "loading the last 3 h of recorded data":
+            self.ensemble_status = "ok"
         at = now_ms()
         t = at // 1000
         self._provisional_results(at)
@@ -702,6 +780,16 @@ class Engine:
         # The features are heavy (3 h of indicators per coin): computed off the event loop.
         feats, cov = await asyncio.to_thread(compute)
         self.ensemble_ms = round((time.perf_counter() - started) * 1000, 1)
+        warm_ok = {a: cov.get(a, 0.0) >= ensemble_mod.MIN_COVERAGE for a in assets}
+        for ctx in live:
+            f = feats.get(ctx.slug)
+            if f is not None and warm_ok.get(ctx.market.asset) and warm_ok.get("btc"):
+                try:
+                    self._research_read(ctx, f, at)
+                except Exception:                   # a research read must never stop the algos or the Engine
+                    log.exception("research model read failed")
+        if model is None:
+            return
         model_id = f"{model.get('code', '')[:8]}@{model.get('trained_through')}"
         for ctx in live:
             f = feats.get(ctx.slug)
@@ -987,15 +1075,56 @@ class Engine:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
 
-    async def _recover_gauge_call(self, slug: str) -> dict[str, Any] | None:
-        """The gauge's first call after a restart, in its own session: a failed read must neither stop
-        discovery nor abort the discovery transaction."""
+    async def _repair_call_records(self) -> None:
+        """Records of the last two days written by an Engine that joined the window late get their real
+        first call back from the signal log (signals/repair.py). Idempotent; never stops the start."""
+        from ticklock.signals.repair import repair_late_records
         try:
             async with session_scope() as s:
-                return await self._gauge_call_from_db(s, slug)
+                n = await repair_late_records(s, from_ms(now_ms() - 2 * 86_400_000))
+            if n:
+                await events.emit("SYSTEM", "INFO", f"Repaired {n} call record(s) written after a late start",
+                                  fault=False, data={"repaired": n},
+                                  reason="their first call is now the window's real first call, from the signal log")
         except Exception as exc:
-            log.debug("first call for %s not recovered: %s", slug, exc)
-            return None
+            log.warning("call record repair skipped: %s", exc)
+
+    async def _recover_call_state(self, ctx: MarketCtx) -> None:
+        """After a restart, a window already under way gets back what was called in it before: the
+        gauge's first call, and the call ledger's first lean / called / locked, flips and first side,
+        so it is graded from its real first call (today's tally, D36). Only grading memory: the live
+        signal logic is untouched. Own session: a failed read must neither stop discovery nor abort
+        the discovery transaction."""
+        try:
+            async with session_scope() as s:
+                ctx.gauge_call = await self._gauge_call_from_db(s, ctx.slug)
+                mk = ctx.market
+                if now_ms() <= mk.window_start_ms:
+                    return
+                rows = (await s.execute(select(m.SignalEvent).where(m.SignalEvent.slug == ctx.slug)
+                                        .order_by(m.SignalEvent.ts).limit(2000))).scalars().all()
+            if not rows:
+                return
+            self._restore_ledger(ctx, [(int(r.ts.timestamp() * 1000), (r.inputs or {}).get("call") or r.state, r.side,
+                                        float(r.confidence) if r.confidence is not None else None,
+                                        float(r.market_price) if r.market_price is not None else None) for r in rows])
+        except Exception as exc:
+            log.warning("call state for %s not recovered: %s", ctx.slug, exc)
+
+    @staticmethod
+    def _restore_ledger(ctx: MarketCtx, events: list[tuple[int, str, str | None, float | None, float | None]]) -> None:
+        mk = ctx.market
+        reads, flips, first_side, last_call = reads_from_log(events, mk.window_start_ms, mk.window_end_ms,
+                                                             mk.fee_coefficient or DEFAULT_TAKER_THETA)
+        ctx.ledger.reads = merge_restored(ctx.ledger.reads, reads)
+        ctx.ledger.flips += flips
+        if ctx.ledger.last_call is None:
+            ctx.ledger.last_call = last_call
+        if ctx.call.first_side is None:
+            ctx.call.first_side = first_side
+        if reads:
+            log.info("%s: restored %s from the signal log (first side %s, %d flips)", ctx.slug,
+                     "/".join(sorted(reads)), first_side, flips)
 
     @staticmethod
     async def _gauge_call_from_db(s: Any, slug: str) -> dict[str, Any] | None:
@@ -1115,7 +1244,8 @@ class Engine:
                                 ctx.p_spot, ctx.p_index_only,
                                 float(at - ctx.book_changed_ms) if ctx.book_changed_ms else None,
                                 self._cross_window_gap(ctx, sig.side),
-                                self._price_vote(ctx, ctx.ensemble, at) if ctx.ensemble else None, at)
+                                self._price_vote(ctx, ctx.ensemble, at) if ctx.ensemble else None, at,
+                                self._price_vote(ctx, ctx.research, at) if ctx.research else None)
             intent = decide(spec, ectx, th.called_size_fraction)
             if intent is None:
                 continue
@@ -1195,13 +1325,17 @@ class Engine:
                                            self.runtime.config_hash(), spec.version)
         await asyncio.sleep(random.uniform(*hard_rules.ENTRY_JITTER_MS) / 1000)
         book = ctx.book
-        if spec.id == "algo_ensemble":
+        if spec.id in OWN_PROBABILITY:
             # re-check after the jitter: the whole decision again, on the vote and book as they are now
             again = None
-            if ctx.signal is not None and ctx.fv is not None and ctx.ensemble is not None:
+            vote = ctx.ensemble if spec.id == "algo_ensemble" else ctx.research
+            if ctx.signal is not None and ctx.fv is not None and vote is not None:
                 t2 = now_ms()
+                priced = self._price_vote(ctx, vote, t2)
                 again = decide(spec, EntryContext(ctx.signal, mk.horizon, ctx.fv.seconds_left, mk.window_s, False,
-                                                  None, None, None, None, self._price_vote(ctx, ctx.ensemble, t2), t2),
+                                                  None, None, None, None,
+                                                  priced if spec.id == "algo_ensemble" else None, t2,
+                                                  priced if spec.id == "research_edge" else None),
                                self.runtime.thresholds.called_size_fraction)
             still_ok = ctx.signal is not None and may_enter(ctx.signal) and again is not None
             same_side = again is not None and again.side == sig.side
@@ -1215,7 +1349,7 @@ class Engine:
             return
         limit = decision.limit
         cfg = self.runtime.entry
-        if cfg.mode == "patient":
+        if cfg.mode == "patient" and spec.id != "research_edge":   # its read holds only at the checkpoint
             quote = self._side_ask(book, sig.side or "UP")
             target = limit_for(quote, decision.limit, cfg)   # side terms (max_price is YES terms)
             if target is None or quote is None:
@@ -1428,7 +1562,7 @@ class Engine:
         for key, pos in list(self.positions.items()):
             if pos.slug != ctx.slug or pos.qty <= 0 or pos.mode != "paper":
                 continue    # live exits are left to resolution until exit fills are verified live
-            if pos.strategy_id == "algo_ensemble":
+            if pos.strategy_id in OWN_PROBABILITY:
                 continue    # judged on the model's view it would be sold against its own; held to settlement
             hold = p_up if pos.side == "UP" else 1 - p_up
             bid = ctx.book.best_bid if pos.side == "UP" else (Decimal(1) - ctx.book.best_ask
@@ -1542,8 +1676,10 @@ class Engine:
                                             "recorder_errors": self.recorder.write_errors,
                                             "loop_lag_ms": round(self.loop_lag_ms or 0.0, 1),
                                             "loop_lag_max_ms": round(self.loop_lag_max_ms, 1),
+                                            "stalls": self.stallwatch.stalls,
                                             "spoof_state": self.spoof.size(),
                                             "ensemble": self.ensemble_status, "ensemble_ms": self.ensemble_ms,
+                                            "research_model": self.m1_status, "research_reads": dict(self.research_counts),
                                             **self._gate_counts(),
                                             "started_ms": self.started_ms, "commit": self.s.git_commit})
 
@@ -1648,6 +1784,21 @@ class Engine:
             rows.append(row)
         return rows
 
+    def _series_points(self, at: int) -> dict[str, list[Any]]:
+        """One chart point per open market: [ms, model P(Up), market mid, algos' P(Up)]. The algos' value is
+        there only while their vote is fresh and usable (board tile graphs, D47)."""
+        pts: dict[str, list[Any]] = {}
+        for c in list(self.markets.values()):
+            if c.graded or c.fv is None or c.fv.p_up is None:
+                continue
+            bid = c.book.best_bid if c.book else None
+            ask = c.book.best_ask if c.book else None
+            mid = float((bid + ask) / 2) if bid is not None and ask is not None else None
+            ens = c.ensemble if c.ensemble and at - c.ensemble["at"] <= 3 * ENSEMBLE_EVERY_S * 1000 else None
+            algo = round(float(ens["p_up"]), 5) if ens and ens.get("usable") and ens.get("p_up") is not None else None
+            pts[c.slug] = [at, round(c.fv.p_up, 5), mid, algo]
+        return pts
+
     async def _publish(self) -> None:
         at = now_ms()
         rows = self._slot_rows(at)
@@ -1680,15 +1831,7 @@ class Engine:
         sec = at // 1000
         if sec != self._last_series_sec:
             self._last_series_sec = sec
-            pts: dict[str, list[Any]] = {}
-            for c in list(self.markets.values()):
-                if c.graded or c.fv is None or c.fv.p_up is None:
-                    continue
-                bid = c.book.best_bid if c.book else None
-                ask = c.book.best_ask if c.book else None
-                mid = float((bid + ask) / 2) if bid is not None and ask is not None else None
-                pts[c.slug] = [at, round(c.fv.p_up, 5), mid]
-            await self.bus.append_series(pts)
+            await self.bus.append_series(self._series_points(at))
 
     def _bot_snapshot(self, at: int) -> dict[str, Any]:
         now = datetime.now(UTC)

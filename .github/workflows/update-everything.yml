@@ -14,7 +14,7 @@ permissions:
 jobs:
   gate:
     name: Who pressed it
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     if: github.event_name != 'push' || github.actor == github.repository_owner
     steps:
       - run: echo "Started by $GITHUB_ACTOR via $GITHUB_EVENT_NAME"

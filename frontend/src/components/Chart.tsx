@@ -30,7 +30,8 @@ export const color = {
   info: () => cssVar("--color-info", "#984ef4"),
   lock: () => cssVar("--color-lock", "#f9cb59"),
   warn: () => cssVar("--color-warn", "#ff9f43"),
-  muted: () => cssVar("--color-muted", "#9a92bd"),
+  muted: () => cssVar("--color-muted", "#8b8b96"),
+  fg: () => cssVar("--color-fg", "#ededf0"),
   cyan: () => cssVar("--color-cyan", "#13eef6"),
   gold: () => cssVar("--color-gold", "#f4dc9a"),
 };
@@ -66,16 +67,20 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
     const c = createChart(box.current, {
       height,
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: cssVar("--color-muted", "#9a92bd"), fontSize: 11 },
-      grid: { vertLines: { color: cssVar("--color-line", "#2a2146") + "55" }, horzLines: { color: cssVar("--color-line", "#2a2146") + "55" } },
-      rightPriceScale: { borderColor: cssVar("--color-line", "#2a2146") },
-      timeScale: { borderColor: cssVar("--color-line", "#2a2146"), timeVisible: true, secondsVisible: true,
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: cssVar("--color-faint", "#5c5c67"), fontSize: 10,
+                fontFamily: cssVar("--font-mono", "ui-monospace, monospace") },
+      grid: { vertLines: { visible: false }, horzLines: { color: cssVar("--color-line", "#222228") } },
+      rightPriceScale: { borderVisible: false },
+      timeScale: { borderVisible: false, timeVisible: true, secondsVisible: true,
                    tickMarkFormatter: (t: Time) => clock((t as number) * 1000) },
       // 12-hour clock in the viewer's time zone (the library's default is 24-hour UTC)
       localization: { timeFormatter: (t: Time) => clock((t as number) * 1000),
                       ...(percent ? { priceFormatter: (p: number) => `${(p * 100).toFixed(1)}%` } : {}),
                       ...(unit ? { priceFormatter: (p: number) => `${p.toFixed(0)}${unit}` } : {}) },
-      crosshair: { mode: 0 },
+      // the references' crosshair: a thin red line through time, a quiet one through price, mono labels
+      crosshair: { mode: 0,
+        vertLine: { color: cssVar("--color-down", "#ff4d6d"), width: 1, style: LineStyle.Solid, labelBackgroundColor: cssVar("--color-panel2", "#16161a") },
+        horzLine: { color: cssVar("--color-line2", "#303038"), width: 1, style: LineStyle.Dashed, labelBackgroundColor: cssVar("--color-panel2", "#16161a") } },
     });
     chart.current = c;
     const s = series.current;
@@ -97,7 +102,7 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
       seen.add(l.id);
       let s = series.current.get(l.id);
       if (!s) {
-        s = c.addSeries(LineSeries, { color: l.color, lineWidth: l.width ?? 2, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, title: titles ? l.label : "", priceLineVisible: false, lastValueVisible: true,
+        s = c.addSeries(LineSeries, { color: l.color, lineWidth: l.width ?? 1, crosshairMarkerRadius: 3, crosshairMarkerBorderWidth: 0, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, title: titles ? l.label : "", priceLineVisible: false, lastValueVisible: true,
                                         ...(fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: fixed[0], maxValue: fixed[1] } }) } : {}) });
         series.current.set(l.id, s);
       }
@@ -128,7 +133,12 @@ export function LineChart({ lines, refs = [], marks = [], height = 260, percent 
     }
   }, [lines, refs, marks, range?.[0], range?.[1]]);
 
-  return <div ref={box} role="img" aria-label={label} style={{ height }} className="w-full" />;
+  return (
+    <figure className="w-full">
+      <div ref={box} role="img" aria-label={label} style={{ height }} className="w-full" />
+      <figcaption className="caption mt-2 truncate">Fig · {label}</figcaption>
+    </figure>
+  );
 }
 
 /** One thing a chart can show: a line, a horizontal reference, or a set of markers. */
@@ -171,15 +181,15 @@ export function ToggleChart({ items, storageKey, label, height = 260, percent, r
   }, [items, shown]);
   return (
     <div>
-      <div className="mb-1 flex flex-wrap gap-1" role="group" aria-label={`${label}: show or hide`}>
+      <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label={`${label}: show or hide`}>
         {items.map((it) => {
           const on = isOn(it);
           const empty = it.kind === "line" && it.line.data.length === 0;
           return (
             <button key={it.id} type="button" aria-pressed={on} disabled={empty} onClick={() => toggle(it.id, on)}
                     title={empty ? "Nothing recorded for this market" : on ? "Hide" : "Show"}
-                    className={clsx("flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]",
-                                    on ? "border-line bg-panel2 text-fg" : "border-line/60 text-muted line-through opacity-60", empty && "opacity-30")}>
+                    className={clsx("flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em]",
+                                    on ? "border-line2 text-fg" : "border-line text-faint line-through", empty && "opacity-30")}>
               <span aria-hidden className={clsx("inline-block", it.kind === "marks" ? "h-2 w-2 rounded-full" : it.kind === "labels" ? "text-[9px]" : "h-0.5 w-3",
                                                    (it.kind === "ref" || (it.kind === "line" && it.line.dashed)) && "border-t border-dashed bg-transparent")}
                     style={it.kind === "labels" ? undefined : it.kind === "ref" || (it.kind === "line" && it.line.dashed) ? { borderColor: it.color } : { background: it.color }}>
@@ -190,7 +200,7 @@ export function ToggleChart({ items, storageKey, label, height = 260, percent, r
           );
         })}
       </div>
-      {lines.length === 0 ? <div style={{ height }} className="flex items-center justify-center rounded border border-dashed border-line text-xs text-muted">Everything is hidden: tap a chip above.</div>
+      {lines.length === 0 ? <div style={{ height }} className="flex items-center justify-center rounded-md border border-dashed border-line2 text-xs text-muted">Everything is hidden: tap a chip above.</div>
         : <LineChart lines={lines} refs={refs} marks={marks} height={height} percent={percent} label={label} range={range} fixed={fixed} unit={unit} titles={false} />}
     </div>
   );

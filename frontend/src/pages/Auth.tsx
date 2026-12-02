@@ -9,20 +9,38 @@ import { Logo } from "../components/Brand";
 type AuthResp = { user: User; mfa_required?: boolean };
 type PublicSettings = { app_name: string; open_signup: boolean; email_enabled: boolean };
 
+/** The rising curve behind the sign-in pages: a thin line with three glowing points (decoration). */
+function Curve() {
+  return (
+    <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <radialGradient id="glow"><stop offset="0" stopColor="var(--color-up)" stopOpacity="0.9" /><stop offset="1" stopColor="var(--color-up)" stopOpacity="0" /></radialGradient>
+      </defs>
+      <path d="M -20 1040 C 220 900, 260 640, 420 600 S 600 560, 660 380 S 820 150, 1040 60" fill="none" stroke="var(--color-fg)" strokeOpacity="0.16" strokeWidth="1.2" />
+      <path d="M 420 600 S 600 560, 660 380" fill="none" stroke="var(--color-fg)" strokeOpacity="0.35" strokeWidth="1.2" strokeDasharray="3 6" />
+      {[[420, 600], [660, 380], [880, 170]].map(([x, y], i) => (
+        <g key={i}><circle cx={x} cy={y} r={26} fill="url(#glow)" opacity={0.25} /><circle cx={x} cy={y} r={3.5} fill="var(--color-fg)" opacity={0.85} /></g>
+      ))}
+    </svg>
+  );
+}
+
 function Shell({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
-      <Link to="/grid" className="mb-4 block" aria-label="PolyCracker home">
-        <Logo kind="polycracker" size={220} className="shadow-[0_0_60px_-10px_rgb(19_238_246/0.45)] ring-1 ring-info/40" />
-      </Link>
-      <div className="card w-full max-w-sm">
-        <h1 className="mb-4 text-base font-semibold">{title}</h1>
-        {children}
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10">
+      <Curve />
+      <div className="relative w-full max-w-sm">
+        <Link to="/grid" className="mx-auto mb-8 block w-fit" aria-label="PolyCracker home">
+          <Logo kind="polycracker" size={120} className="ring-1 ring-line2 shadow-[0_0_80px_-20px_rgb(143_227_76/0.45)]" />
+        </Link>
+        <div className="eyebrow mb-2 text-center">PolyCracker · members</div>
+        <h1 className="page-title mb-6 text-center">{title}</h1>
+        <div className="card bg-panel/90 p-5 backdrop-blur">{children}</div>
+        {footer && <div className="mt-5 text-center text-xs text-muted">{footer}</div>}
+        <p className="caption mt-8 text-center">
+          Not financial advice · <Link className="hover:text-fg" to="/legal/terms">Terms</Link> · <Link className="hover:text-fg" to="/legal/privacy">Privacy</Link>
+        </p>
       </div>
-      {footer && <div className="mt-4 text-center text-xs text-muted">{footer}</div>}
-      <p className="mt-6 max-w-sm text-center text-[11px] text-muted">
-        Not financial advice. <Link className="underline" to="/legal/terms">Terms</Link> · <Link className="underline" to="/legal/privacy">Privacy</Link>
-      </p>
     </div>
   );
 }
