@@ -127,7 +127,7 @@ def _all_coins() -> list[Coin]:
 
 
 class SquawkStop(BaseModel):
-    """SquawkBot exit settings. The threshold and dip modes each keep their own copy (D66)."""
+    """SquawkBot exit settings. The threshold and dip modes each keep their own copy (D67)."""
     stop_enabled: bool = True
     stop_basis: Literal["offset", "absolute"] = "offset"
     stop_offset: Decimal = Field(Decimal("0.15"), ge=Decimal("0.01"), le=Decimal("0.98"))
@@ -193,7 +193,7 @@ def _profile(window_s: int, enabled: bool) -> SquawkProfile:
 
 
 class SquawkParams(BaseModel):
-    """SquawkBot (D66): per-window profiles plus sizing shared by both modes."""
+    """SquawkBot (D67): per-window profiles plus sizing shared by both modes."""
     m5: SquawkProfile = Field(default_factory=lambda: _profile(300, False))
     m15: SquawkProfile = Field(default_factory=lambda: _profile(900, True))
     h1: SquawkProfile = Field(default_factory=lambda: _profile(3600, False))

@@ -1,4 +1,4 @@
-"""SquawkBot inside the Engine (D66). Paper only: while hard_rules.LIVE_EXITS_ENABLED is off the Engine's
+"""SquawkBot inside the Engine (D67). Paper only: while hard_rules.LIVE_EXITS_ENABLED is off the Engine's
 `_mode_for` never returns live for a SquawkBot strategy, and this desk refuses to act on a live mode.
 
 On each tick the Engine hands the desk a market, its Conditions and CrackerBot's signal. The desk builds
@@ -358,7 +358,7 @@ class SquawkDesk:
         await self._grade(ctx, outcome)
 
     async def halt_all(self, reason: str) -> None:
-        """Kill switch: every resting SquawkBot order is cancelled; positions ride to resolution (D69)."""
+        """Kill switch: every resting SquawkBot order is cancelled; positions ride to resolution (D70)."""
         for key, sm in list(self.markets.items()):
             ctx = self.eng.markets.get(key[1])
             if ctx is None:
@@ -501,7 +501,7 @@ class SquawkDesk:
 def _intent(side: str, action: str) -> str:
     if action == "BUY":
         return "ORDER_INTENT_BUY_LONG" if side == "UP" else "ORDER_INTENT_BUY_SHORT"
-    return "ORDER_INTENT_SELL_LONG" if side == "UP" else "ORDER_INTENT_SELL_SHORT"   # paper record only (D67)
+    return "ORDER_INTENT_SELL_LONG" if side == "UP" else "ORDER_INTENT_SELL_SHORT"   # paper record only (D68)
 
 
 def _yes(side: str, limit: Decimal) -> Decimal:

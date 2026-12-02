@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     ex = sub.add_parser("exits", help="buy at the call, sell early: replayed on recorded markets, train/test (D64)")
     ex.add_argument("--out", default=DEFAULT_OUT)
     ex.add_argument("--days", type=int, default=14)
-    q = sub.add_parser("squawk", help="SquawkBot backtest on the recorded books (D66): holdout P&L, optional sweep")
+    q = sub.add_parser("squawk", help="SquawkBot backtest on the recorded books (D67): holdout P&L, optional sweep")
     q.add_argument("--out", default=DEFAULT_OUT)
     q.add_argument("--days", type=int, default=30)
     q.add_argument("--sweep", action="store_true", help="sweep the research grid on the in-sample slice, then "

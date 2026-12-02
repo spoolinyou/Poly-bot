@@ -77,7 +77,7 @@ async def _crackerbot_job(params: dict[str, Any], current: RuntimeSettings, cand
 
 
 async def squawk_job(settings: RuntimeSettings, params: dict[str, Any], cal: Any) -> dict[str, Any]:
-    """SquawkBot backtest from the dashboard (D66): the simulator on the recorded books, plus CrackerBot's
+    """SquawkBot backtest from the dashboard (D67): the simulator on the recorded books, plus CrackerBot's
     strategies on the same markets for the side-by-side (CrackerBot at its fixed $5 stake, all markets)."""
     from ticklock.model.calibration import Calibrator
     from ticklock.research import squawk_sim

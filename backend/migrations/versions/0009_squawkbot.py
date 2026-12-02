@@ -1,4 +1,4 @@
-"""SquawkBot (D66): exit details on bot trades, and the triggers a risk filter blocked or a dip never filled.
+"""SquawkBot (D67): exit details on bot trades, and the triggers a risk filter blocked or a dip never filled.
 
 Revision ID: 0009
 Revises: 0008

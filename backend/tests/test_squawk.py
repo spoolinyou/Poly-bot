@@ -341,7 +341,7 @@ def test_exits_never_sell_more_than_held_below_the_floor_or_on_the_other_side(
     assert sum((q for _, q, _, _ in x.sold), D(0)) + x.held == D(qty)
 
 
-# ================================================================== D68: resting exit sells (hard rule)
+# ================================================================== D69: resting exit sells (hard rule)
 @pytest.mark.hard_rule
 def test_resting_exit_sell_limits() -> None:
     ok = {"order_qty": D("10"), "order_limit": D("0.60"), "order_side": "UP", "held_qty": D("10"),

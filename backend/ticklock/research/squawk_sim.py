@@ -1,11 +1,11 @@
-"""SquawkBot simulator (D66, D70): an event-driven replay of recorded books and trades.
+"""SquawkBot simulator (D67, D71): an event-driven replay of recorded books and trades.
 
 For every trusted settled market (degraded recordings excluded, data from 2026-11-09 on) it rebuilds what
 the Engine would have seen on its 250 ms tick — the latest recorded book, replayed through the same spoof
 filter, the same risk filters and halts, CrackerBot's logged call as of that moment — and drives the same
 `ticklock.squawk.SquawkMarket` the Engine drives. Nothing after time t is used to decide at t.
 
-Fills (D70):
+Fills (D71):
 * IOC entries: decided on the book at t, filled on the aged book at t + latency (300 ms) + the entry jitter
   (50–400 ms, seeded), after the same re-check the Engine makes; partial fills, the 2-tick cap, ≤ 20% of
   the rested depth. IOC exits: the aged book at t + latency.

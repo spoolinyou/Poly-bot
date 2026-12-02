@@ -18,7 +18,7 @@ from ticklock.signals.engine import Signal, State
 CRACKERBOT = "crackerbot"
 SQUAWK = "squawk"
 # Bot families whose strategies sell before resolution (stops, take-profits): they can't go live
-# while selling early is unverified on the venue (hard_rules.LIVE_EXITS_ENABLED, D67).
+# while selling early is unverified on the venue (hard_rules.LIVE_EXITS_ENABLED, D68).
 EXIT_BOTS = frozenset({SQUAWK})
 
 
@@ -214,7 +214,7 @@ CRACKERBOT_SPECS: list[StrategySpec] = [
                  {"min_edge": 0.04, "max_frac_elapsed": 0.25, "horizons": ("5m",), "max_age_ms": 10_000}),
 ]
 
-# SquawkBot (D66): enters on price and time left, exits with a stop-loss. Its rules live in
+# SquawkBot (D67): enters on price and time left, exits with a stop-loss. Its rules live in
 # ticklock.squawk (pure, shared by the Engine and the simulator); its settings in RuntimeSettings.squawk.
 SQUAWK_SPECS: list[StrategySpec] = [
     StrategySpec("squawk_cross", "SquawkBot · threshold", 1,

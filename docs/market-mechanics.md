@@ -187,7 +187,7 @@ so nothing below was confirmed by an order; the public market list was read live
 | (b) Fee on selling | Same taker formula: Fee Schedule "Example 3: Sell 100 contracts at $0.30 … Seller (taker): 0.0695 × 100 × 0.30 × 0.70". API taker Θ = 0.0695 ("no matter your recent volume"); maker fills no fee (effective 2026-11-25 21:45 ET); "Fees are only charged when a trade executes" | ✅ docs |
 | (b) Fee on settlement | None stated: "Winning contracts settle at $1.00 … Losing contracts settle at $0.00" (Contract settlement); "payout $1.00 per contract" (Crypto Schema) | ✅ docs (no fee mentioned) |
 | (c) Resting GTD sell | `TIME_IN_FORCE_GOOD_TILL_DATE` + `goodTillTime` and post-only `participateDontInitiate` are on Create Order with no restriction by intent; no limit on `goodTillTime` stated | ✅ docs (no restriction stated) · ❓ not confirmed by a live order |
-| Live fee coefficient | Live `GET /v1/markets?categories=crypto&closed=false` (2026-11-30): **16 of 16** open Up/Down markets list `feeCoefficient: 0.11` (the app Tier 1 rate since 2026-11-25), `minimumTradeQty: 0.01`, tick 0.01 | ✅ live. Note: 0.11 is above the 0.095 fallback, so 0.095 is no longer the worst case (DECISIONS D67) |
+| Live fee coefficient | Live `GET /v1/markets?categories=crypto&closed=false` (2026-11-30): **16 of 16** open Up/Down markets list `feeCoefficient: 0.11` (the app Tier 1 rate since 2026-11-25), `minimumTradeQty: 0.01`, tick 0.01 | ✅ live. Note: 0.11 is above the 0.095 fallback, so 0.095 is no longer the worst case (DECISIONS D68) |
 
 **Consequence (hard rule):** `LIVE_EXITS_ENABLED = False` in `backend/ticklock/hard_rules.py`. While it is
 False no SquawkBot strategy can reach live (API, nightly gate and Engine all refuse; tests in

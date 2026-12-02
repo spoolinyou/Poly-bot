@@ -105,7 +105,7 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
             pvals[spec.id] = hs["p_value"]
             if hs["sharpe"] is not None:
                 sharpes.append(hs["sharpe"])
-        # SquawkBot is judged on its own simulator's holdout (D66): same gates, same multiple-testing pool.
+        # SquawkBot is judged on its own simulator's holdout (D67): same gates, same multiple-testing pool.
         report["squawk"] = await _squawk_holdout(runtime, per, pvals, sharpes)
         fdr = stats.benjamini_hochberg(pvals, q=0.10)
         var_sr = (sum((x - sum(sharpes) / len(sharpes)) ** 2 for x in sharpes) / max(1, len(sharpes) - 1)) \
