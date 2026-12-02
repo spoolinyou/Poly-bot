@@ -10,15 +10,19 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper; flips = anti-flip settings replayed on recorded markets; audit = paper trades re-priced from recorded books; exits = buy at the call, sell early, train/test"
+        description: "run = rebuild the report from the newest data; show = print the last report; dips = after a call, how often the called side gets cheaper; flips = anti-flip settings replayed on recorded markets; audit = paper trades re-priced from recorded books; exits = buy at the call, sell early, train/test; squawk = SquawkBot backtest (holdout P&L)"
         type: choice
-        options: [run, show, dips, flips, audit, exits]
+        options: [run, show, dips, flips, audit, exits, squawk]
         default: run
       days:
         description: "How many days back to use (clean recordings only)"
         default: "30"
       rebuild:
         description: "Recompute finished days instead of using the cache"
+        type: boolean
+        default: false
+      sweep:
+        description: "squawk only: also sweep the research grid on the older 70% and judge each pick once on the holdout"
         type: boolean
         default: false
   schedule:
@@ -50,6 +54,7 @@ jobs:
       IN_MODE: ${{ inputs.mode }}
       IN_DAYS: ${{ inputs.days }}
       IN_REBUILD: ${{ inputs.rebuild }}
+      IN_SWEEP: ${{ inputs.sweep }}
       REF: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,16 +68,18 @@ jobs:
           echo "AWS_DEFAULT_REGION=$AWS_REGION" >> "$GITHUB_ENV"
           v="$(aws ssm get-parameter --region "$AWS_REGION" --name /ticklock/config/INSTANCE_ID --query Parameter.Value --output text)"
           echo "INSTANCE_ID=$v" >> "$GITHUB_ENV"
-          mode="$IN_MODE"; days="$IN_DAYS"; rebuild="$IN_REBUILD"
+          mode="$IN_MODE"; days="$IN_DAYS"; rebuild="$IN_REBUILD"; sweep="$IN_SWEEP"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             mode="$(jq -r '.mode // "run"' ops/requests/edge-research.json)"
             days="$(jq -r '.days // 30' ops/requests/edge-research.json)"
             rebuild="$(jq -r '.rebuild // false' ops/requests/edge-research.json)"
+            sweep="$(jq -r '.sweep // false' ops/requests/edge-research.json)"
           fi
-          case "$mode" in show|dips|flips|audit|exits) ;; *) mode=run ;; esac
+          case "$mode" in show|dips|flips|audit|exits|squawk) ;; *) mode=run ;; esac
           [[ "$days" =~ ^[0-9]{1,3}$ ]] || days=30
           opts="--days $days"
-          [ "$rebuild" = true ] && opts="$opts --rebuild"
+          [ "$rebuild" = true ] && [ "$mode" != squawk ] && opts="$opts --rebuild"
+          [ "$sweep" = true ] && [ "$mode" = squawk ] && opts="$opts --sweep"
           {
             echo "EDGE_MODE=$mode"
             echo "EDGE_OPTS=$opts"
@@ -143,63 +150,70 @@ jobs:
         run: |
           bash infra/scripts/edge_job.sh "$REF" dips --show flip > /tmp/d4.sh
           SSM_OUTPUT_FILE=/tmp/d4.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/d4.sh 600
+      - name: SquawkBot backtest on the recorded books (holdout P&L; sweep when asked)
+        if: env.EDGE_MODE == 'squawk'
+        run: |
+          # shellcheck disable=SC2086  # EDGE_OPTS is a checked, space-separated option list
+          bash infra/scripts/edge_job.sh "$REF" squawk $EDGE_OPTS > /tmp/sq.sh
+          SSM_OUTPUT_FILE=/tmp/sq.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/sq.sh 9000
+          grep -Eq 'SQUAWK_SIM_OK|SQUAWK_SIM_EMPTY' /tmp/sq.out
       - name: Summary, coverage, spot-to-Polymarket delay, what is not recorded
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show summary coverage lag gaps > /tmp/s1.sh
           SSM_OUTPUT_FILE=/tmp/s1.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s1.sh 600
       - name: Baselines (follow the price, the existing model, distance from the price to beat)
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show baselines > /tmp/s2.sh
           SSM_OUTPUT_FILE=/tmp/s2.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s2.sh 600
       - name: Every feature ranked by what it adds beyond the price (all windows)
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show rank_all > /tmp/s3.sh
           SSM_OUTPUT_FILE=/tmp/s3.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s3.sh 600
       - name: The same ranking for 5-minute windows
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show rank_5m > /tmp/s4.sh
           SSM_OUTPUT_FILE=/tmp/s4.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s4.sh 600
       - name: The same ranking for 15-minute windows
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show rank_15m > /tmp/s5.sh
           SSM_OUTPUT_FILE=/tmp/s5.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s5.sh 600
       - name: The same ranking for 1-hour windows
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show rank_1h > /tmp/s6.sh
           SSM_OUTPUT_FILE=/tmp/s6.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s6.sh 600
       - name: Strongest features by fifths, and the combined models
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show fifths models > /tmp/s7.sh
           SSM_OUTPUT_FILE=/tmp/s7.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s7.sh 600
       - name: Call rules judged on the newest slice
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show rules > /tmp/s8.sh
           SSM_OUTPUT_FILE=/tmp/s8.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s8.sh 600
       - name: Rules that only call while the side is cheap
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show cheap > /tmp/s9.sh
           SSM_OUTPUT_FILE=/tmp/s9.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s9.sh 600
       - name: The algorithm ensemble (7 algos voting UP or DOWN) against the price
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show algos > /tmp/s10.sh
           SSM_OUTPUT_FILE=/tmp/s10.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s10.sh 600
       - name: Edge rules (model probability beats the cost by a margin, D64)
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show edges > /tmp/s11.sh
           SSM_OUTPUT_FILE=/tmp/s11.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s11.sh 600
       - name: Edge rules on the walk-forward period (second sample, D64)
-        if: env.EDGE_MODE != 'dips'
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
         run: |
           bash infra/scripts/edge_job.sh "$REF" show edges_wf > /tmp/s12.sh
           SSM_OUTPUT_FILE=/tmp/s12.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s12.sh 600
@@ -212,11 +226,11 @@ jobs:
         run: |
           {
             echo "## Edge research — $(date -u '+%Y-%m-%d %H:%M UTC')"
-            echo "Backtest on recorded live data. Final-slice numbers are out of sample; fees (Θ = 0.095) and 1¢ slippage are included. Nothing here is a paper or live result."
-            for f in dips d0 d1 d2 d3 d4 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10; do
+            echo "Backtest on recorded live data. Final-slice numbers are out of sample; fees and slippage are included (SquawkBot: the higher of each market's Θ and 0.095). Nothing here is a paper or live result."
+            for f in sq dips d0 d1 d2 d3 d4 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10; do
               [ -f "/tmp/$f.out" ] || continue
               echo ""; echo '```'
-              cut -c1-900 "/tmp/$f.out"
+              if [ "$f" = sq ]; then cut -c1-2400 "/tmp/$f.out"; else cut -c1-900 "/tmp/$f.out"; fi
               echo '```'
             done
           } >> "$GITHUB_STEP_SUMMARY"

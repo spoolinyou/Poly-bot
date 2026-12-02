@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Card, Confirm, Empty, ErrorBox, Honest, ModeTag, Spinner, TitleBlock } from "../components/ui";
 import { post } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -9,12 +10,19 @@ import { useApi } from "../lib/hooks";
 type TS = { n: number; wins: number; win_rate: number | null; win_ci: [number, number]; pnl: number; expectancy: number | null; profit_factor: number | null; max_drawdown: number; sharpe: number | null; fees: number; slippage: number; p_value: number };
 type Strat = {
   id: string; name: string; description: string; stage: string; status_reason: string; research_only: boolean;
+  bot?: string; live_blocked?: string | null;
   stats: Partial<TS>; paper: TS | null; live: TS | null;
   gate_report: { gate_paper?: { checks: Record<string, boolean>; deflated_sharpe_prob: number; passed: boolean }; gate_live?: { checks: Record<string, boolean>; days: number } };
   paper_since: string | null; live_since: string | null; updated_at: string;
 };
 type Run = { id: number; started_at: string; finished_at: string | null; status: string; report: Record<string, any> };
 type Resp = { strategies: Strat[]; last_run: Run | null; running: boolean };
+
+export const BOT_LABEL: Record<string, string> = { crackerbot: "CrackerBot", squawk: "SquawkBot" };
+const BOT_NOTE: Record<string, string> = {
+  crackerbot: "Trades CrackerBot's calls (the model and its algos).",
+  squawk: "Enters on price and time left, exits with a stop-loss. Paper only until selling early is verified on the venue.",
+};
 
 const CHECK_LABEL: Record<string, string> = {
   positive_ev_after_costs: "Holdout EV > 0 after fees and slippage",
@@ -84,7 +92,18 @@ export default function StrategiesPage() {
           {run.report?.error && <p className="mt-1 text-xs text-down">{run.report.error}</p>}
         </Card>
       )}
-      {data.strategies.length === 0 ? <Empty>No strategies registered yet — the first research run creates them.</Empty> : data.strategies.map((s) => {
+      {data.strategies.length === 0 && <Empty>No strategies registered yet — the first research run creates them.</Empty>}
+      {Object.entries(BOT_LABEL).map(([bot, botName]) => {
+        const group = data.strategies.filter((s) => (s.bot ?? "crackerbot") === bot);
+        if (!group.length) return null;
+        return (
+          <section key={bot} className="space-y-3" data-bot={bot}>
+            <div className="flex flex-wrap items-baseline gap-2 pt-2">
+              <h2 className="text-lg font-light">{botName}</h2>
+              <span className="text-xs text-muted">{BOT_NOTE[bot]}</span>
+              {bot === "squawk" && <Link className="text-xs underline" to="/squawk">SquawkBot page →</Link>}
+            </div>
+            {group.map((s) => {
         const gp = s.gate_report?.gate_paper;
         const gl = s.gate_report?.gate_live;
         return (
@@ -92,13 +111,14 @@ export default function StrategiesPage() {
             actions={admin && !s.research_only ? (
               <div className="flex flex-wrap gap-1">
                 {s.stage === "research" && <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setPending({ id: s.id, name: s.name, to: "paper" })}>Paper-trade it</button>}
-                {s.stage === "eligible" && <button className="btn-danger px-2 py-1 text-xs" onClick={() => setPending({ id: s.id, name: s.name, to: "live" })}>Promote to live…</button>}
+                {s.stage === "eligible" && !s.live_blocked && <button className="btn-danger px-2 py-1 text-xs" onClick={() => setPending({ id: s.id, name: s.name, to: "live" })}>Promote to live…</button>}
                 {(s.stage === "live" || s.stage === "eligible") && <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setPending({ id: s.id, name: s.name, to: "paper" })}>Back to paper</button>}
                 {s.stage !== "retired" && s.stage !== "research" && <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setPending({ id: s.id, name: s.name, to: "research" })}>Stop paper trading</button>}
               </div>
             ) : null}>
             <p className="mb-2 text-sm text-muted">{s.description}</p>
             {s.status_reason && <p className="mb-2 text-xs">{s.status_reason}</p>}
+            {s.live_blocked && <p className="mb-2 text-xs text-warn">Live is blocked by a hard rule: {s.live_blocked}.</p>}
             <div className="space-y-1">
               <StatsLine label="Backtest holdout" s={s.stats} mode="backtest" />
               <StatsLine label="Paper" s={s.paper} mode="paper" />
@@ -109,6 +129,9 @@ export default function StrategiesPage() {
               <div><div className="mb-1 text-xs font-semibold">Gate to live</div>{gl ? <><Checks checks={gl.checks} /><div className="mt-1 text-[11px] text-muted">{gl.days} days on paper</div></> : <p className="text-xs text-muted">Starts once the strategy is paper trading.</p>}</div>
             </div>
           </Card>
+        );
+            })}
+          </section>
         );
       })}
       <Confirm open={!!pending} needCode danger={pending?.to === "live"}

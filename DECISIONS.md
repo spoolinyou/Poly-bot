@@ -1096,3 +1096,134 @@ equal columns. The full per-algo table stays on the market page.
   5-minute windows; all four coins positive. With the risk filters on (`skip all`) the samples are
   small (12–22 calls) and the intervals wide. Added paper strategy `research_edge_2c` (2¢ bar, else
   identical) to collect forward trades about twice as fast; both stay paper.
+
+## D66 — SquawkBot is built on the deployed branch; its decisions are D66–D73, migration 0009 (2026-11-30, renumbered twice on 2026-12-02)
+- The build prompt said "new DECISIONS start at D53". On the branch the server ran when this build started
+  (`claude/ticklock-project-setup-58oowt`, deploy of 2026-11-30 17:44 UTC) D53–D61 already existed; `main`
+  then stopped at D52 and was 48 commits behind. Building on `main` would have rolled back D53–D61 on the next
+  deploy (the D47 trap). **Chosen:** start from the deployed branch.
+- While this build ran, another session deployed D62–D64 (anti-flip settings, versioned algos model, paper-fill
+  audit) and brought `main` up to it (PR #47, 2026-12-01), then D65 (model files named by their code,
+  a4dfa03, deployed 2026-12-02 00:55 UTC). This branch first numbered its entries D62–D69; they are now
+  D66–D73, and the other session's commits are merged in, so none of D62–D65 is lost. Migration **0009** is
+  the next free number (no branch has one).
+- Alternative: renumber the other session's D62–D64 — rejected; its commits and run summaries cite them.
+
+## D67 — SquawkBot: a second bot that enters on price and time left and exits with a stop (2026-11-30, owner's request)
+- Two strategies under bot family `squawk` (`StrategySpec.bot`): `squawk_cross` ("SquawkBot · threshold") and
+  `squawk_dip` ("SquawkBot · dip"). Each has its own PaperBook, stage and P&L; the UI also shows a SquawkBot total.
+- All rules are pure code in `backend/ticklock/squawk.py` (no I/O): the entry state machine (threshold
+  confirm, per-(strategy, slug) dip arming) and the exit state machine (stop trigger with confirmation,
+  floor, IOC then resting floor sell, take-profit). The Engine and the simulator (`research/squawk_sim.py`)
+  call the same functions; a parity test feeds both the same book stream.
+- "The risk filters and halts in NO_ENTRY" are read as the two non-model members of NO_ENTRY: a halt
+  (`Conditions.halt_reasons`, incl. the kill switch) and a risk filter (`Conditions.risk_reasons`: spread,
+  thin/spoof-like book, chop, volatility spike, macro event). Model states (WATCHING, FLIPPED,
+  LOCKED_AT_RISK) don't gate SquawkBot because it doesn't trade on the model — except with the optional
+  `require_model_agree` filter (CALLED/LOCKED on the same side). A blocked trigger is still recorded and
+  graded at settlement (D29), in table `squawk_triggers`.
+- Prices: UP buys at the best ask, DOWN at 1 − best bid; the held position is valued at its sell price
+  (UP best bid, DOWN 1 − best ask). Only aged, unflagged levels count (D30). Sizes are capped by the
+  usual 20% depth rule, the 3%-of-balance risk cap, exposure caps and loss breakers.
+- Positions stay keyed (strategy_id, slug); one entry per market by default; no re-entry after a stop by default.
+
+## D68 — Live exits stay off until selling early is verified; fee coefficient is now 0.11 (2026-11-30)
+- docs.polymarket.us (read 2026-11-30, `docs/market-mechanics.md` "Selling before resolution"): UP can be
+  sold with `ORDER_INTENT_SELL_LONG`, but how a NO position is closed is contradictory (SELL_SHORT in the
+  API enum vs "buy YES back" on the Orders page), SELL_SHORT's price terms are the open NO-side question,
+  and an oversized sell can open a short. Selling pays the taker fee; settlement pays none.
+- **Chosen:** hard rule `LIVE_EXITS_ENABLED = False`. While False: `validate_order` refuses every sell intent,
+  `LiveBroker.submit_exit` refuses, the Engine runs SquawkBot in paper whatever its stage, the API refuses a
+  promotion to live and the nightly gate never auto-promotes it. Tests in `test_hard_rules.py` and
+  `tests/api/test_api.py`.
+- **Fee finding:** the live market list shows `feeCoefficient: 0.11` on 16/16 open Up/Down markets (the
+  app Tier 1 taker rate since 2026-11-25), above the 0.095 fallback D35 called the highest tier. API
+  orders pay 0.0695 per the docs. The SquawkBot simulator reports P&L at the market's own Θ and at 0.095
+  ("conservative", as asked) — and the headline uses whichever of the two costs more, so the headline can't
+  understate fees. Flagged: 0.095 is no longer the worst case; the Engine's fallback is unchanged.
+- Alternative: implement live exits with SELL_LONG only for UP — rejected until one real order proves a sell
+  closes without flipping.
+
+## D69 — A resting exit sell may outlive a fast move only if it can't hurt (2026-11-30)
+- The hard rule "cancel resting orders on fast moves" stays exactly as D46 implements it for entries.
+- A resting exit sell (the floor sell after a stop) is exempt, because cancelling it on a fast move —
+  usually the move that triggered the stop — would leave the position unprotected. It is exempt only when
+  all three hold, checked by `squawk.exit_order_problem` before every placement and every tick:
+  (1) its quantity never exceeds the held quantity; (2) its price is never below the floor
+  (entry − max loss per share); (3) it can never open or flip a position (sell side = held side, reduce-only).
+  Any failure cancels it at once. Hard-rule tests cover each condition.
+
+## D70 — Halts, the dead-man switch and the kill switch cancel exit sells too (2026-11-30)
+- On a halt, a lost heartbeat or the kill switch, resting exit sells are cancelled like every other order
+  and the position rides to resolution (the dead-man cancel-all already covers live orders; paper follows
+  the same rule). Risk filters (spread, thin book, chop…) never block an exit: they only stop entries.
+- On restart the Engine re-places paper floor sells for SquawkBot positions still open (live has none).
+- While a market is halted no exit order is sent (a halt stops all new orders); a position that was only
+  holding keeps its stop and may fire after the halt clears. A position whose floor sell was cancelled by
+  the halt stays RIDING to resolution, as asked: no second floor sell after a halt.
+
+## D71 — How the SquawkBot simulator fills, splits and sweeps (2026-11-30)
+- **What it replays:** trusted settled markets only (the backtests' degraded-recording test), data from
+  2026-11-09 and from the first `engine:loop` sample on. For each market it rebuilds the Engine's 250 ms
+  tick: the latest recorded book replayed through the same `SpoofFilter`, the same halts and risk filters
+  (shared code: `risk.engine.market_risk_reasons`), CrackerBot's logged call as of that moment
+  (`signal_events`), the index second already published (t − 1 s). Same `SquawkMarket` as the Engine.
+- **Fills:** IOC entries decide on the book at t and fill on the aged book at t + 300 ms latency + the
+  50–400 ms entry jitter (seeded), after the Engine's re-check; IOC exits at t + 300 ms. Taker fee per fill,
+  banker's-rounded, capped by the rounded total. Resting dip buys and floor sells fill only when the price
+  trades ≥ 1¢ through the limit, at the limit, maker fee 0. A resting buy sits below the market, so its
+  size is capped at 20% of the whole rested side (an IOC: 20% of the depth at ≤ its limit).
+- **Fees reported three ways:** each market's own Θ, Θ 0.095 (D35) and the higher of the two. The headline
+  is the higher ("conservative") unless the dashboard's switch is off (then the market's Θ).
+- **Split:** oldest 70% of markets (by window end) in-sample, newest 30% holdout, a one-hour gap between
+  (D34). Headlines are holdout. The sweep (research only, D45) runs on the in-sample slice alone; per
+  strategy it picks the best *lower* 95% bound of EV per trade with ≥ 30 trades, reports BH-FDR (q = 0.10)
+  across the whole grid and deflated Sharpe, then judges each pick once on the holdout.
+- **Sweep shortcut:** an entry setting is simulated once (stop off), then each stop setting is replayed on
+  that position with the same exit driver. Exact when one entry per market and no re-entry (the defaults
+  and the grid); a test proves it equals a full run.
+- **Nightly:** the gates are unchanged; SquawkBot's holdout figure (last 21 days) joins the same BH-FDR
+  pool and deflated-Sharpe check as CrackerBot's candidates.
+- **Not simulated (printed on every report):** caps that span markets (open positions, exposure, loss
+  breakers) and the global order-rate limit; chop is counted from the 1 s index crossing the price to beat
+  (the Engine uses its model's z); books are recorded at most every 250 ms.
+- **1-minute backfill:** entries only, held to resolution, labelled "BACKFILL — stops not simulated", in
+  its own report; never merged with recorded results.
+- Alternatives: a second, event-time simulator (faster, but its decisions could drift from the Engine's);
+  re-running every (entry × stop) pair in full (≈ 5× slower on the server's single research CPU).
+
+## D72 — SquawkBot in the Engine: paper only, one desk, restart and halt rules (2026-11-30)
+- `engine/squawk_desk.py` runs both SquawkBot strategies on every open 5m/15m/1h market whose profile is
+  on (independent of CrackerBot's `windows`). It builds the observation with `squawk.observe` from the
+  Engine's own Conditions (halts, risk filters), the aged book and CrackerBot's call — the same function the
+  simulator uses; a parity test feeds both one book stream and requires identical decision lists.
+- Entries: market must read OPEN; breakers, the open-position cap, exposure caps (per strategy, as
+  CrackerBot's paper books) and SquawkBot's own order-rate limiter (sells count too) apply. IOC buys wait
+  the 50–400 ms jitter and re-check the condition on the book as it is then. Paper fills use the aged book.
+- Sells are never blocked by a risk filter. If the rate limit is reached a due sell waits one tick (the
+  self-imposed limit is ~300× under the venue's, so this can't threaten the venue limit either way).
+- Exit state is saved on the trade (`bot_trades.details`, migration 0009); the counterfactual held P&L and
+  the exit price are written at settlement (`held_pnl`, `exit_price`). Blocked triggers and unfilled dip
+  armings go to `squawk_triggers` and are graded at settlement with the conservative fee.
+- Restart: open SquawkBot paper positions are rebuilt from their saved state and a resting floor sell is
+  re-placed (as the build asked). The dead-man switch acts on live venue orders, of which SquawkBot has none
+  while live exits are off; the kill switch cancels SquawkBot's paper floor sells (position rides) and its
+  resting dip buys.
+- `exit_policy = exit_if_better` never touches SquawkBot positions (they have their own exits).
+
+## D73 — SquawkBot on the dashboard (2026-11-30)
+- New page `/squawk` (nav "SquawkBot", all signed-in members; the backtest form is admin-only). Tabs Paper /
+  Live / Backtest, never mixed. Every P&L card is the rule-8 figure from `research/pnl.py`: net P&L after
+  fees and slippage with its label (PAPER / LIVE / BACKTEST, and in-sample / holdout), n and win rate with a
+  Wilson 95% CI, EV per trade and per $1 contract with 95% CIs clustered by clock hour, fees, slippage, max
+  drawdown, profit factor, the break-even win rate at the average entry, the stop count and the stops' net
+  effect against holding (saved on losers / cost on winners); settings hash, date range and data source
+  underneath. Fewer than 100 trades shows a warning instead of letting the number stand alone.
+- Trades list with exit types and a link to the market; each row opens the side's buy/sell price path with
+  the entry, stop trigger and floor drawn on it (from the existing `/api/markets/{slug}/series`).
+- `/api/performance` takes `?bot=crackerbot|squawk`; Strategies and Bot group by `bot`; a SquawkBot strategy
+  shows "Live is blocked by a hard rule" and no promote button.
+- Settings: group "SquawkBot" laid out per window (15 min open) and per part (window, threshold entry, dip
+  entry, threshold stop, dip stop); prices shown in ¢, times as min:sec (stored in seconds), confirmation
+  times in ms. Checked at 390 px and 1280 px in Chromium against a local API with throwaway data: no page
+  wider than the screen.

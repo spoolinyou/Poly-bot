@@ -25,7 +25,7 @@ from ticklock.model.fairvalue import FairValueInputs, fair_value
 from ticklock.model.rawindex import raw_from_a
 from ticklock.signals.engine import Conditions, MarketCall, State, apply, evaluate, resolve
 from ticklock.signals.ledger import CallLedger
-from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter
+from ticklock.strategies import CRACKERBOT_SPECS, EntryContext, StrategySpec, decide, may_enter
 from ticklock.venue.fees import MAKER_FEE, exact_fee, round_fee
 from ticklock.venue.models import Book, Level
 
@@ -388,7 +388,7 @@ def sibling_index(markets: list[MarketData], th: Thresholds) -> dict[tuple[str, 
 def run(markets: list[MarketData], th: Thresholds, specs: list[StrategySpec] | None = None,
         calibration: dict[str, Any] | None = None) -> dict[str, Any]:
     """Full research pass: calibration on development data, walk-forward, untouched holdout."""
-    specs = specs or CANDIDATES
+    specs = specs or CRACKERBOT_SPECS
     folds, hold = purged_walk_forward(markets)
     dev = [m for f in folds for m in f]
     preds: list[tuple[float, int, str]] = []

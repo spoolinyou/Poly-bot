@@ -7,7 +7,8 @@ import { ago, num, time, usd } from "../lib/format";
 import { useApi, useLive } from "../lib/hooks";
 import { Logo } from "../components/Brand";
 
-type Book = { equity: string; realized: string; today: string; breakers: string[]; size_multiplier: string; stage: string };
+type Book = { equity: string; realized: string; today: string; breakers: string[]; size_multiplier: string; stage: string; bot?: string };
+const BOTS: [string, string][] = [["crackerbot", "CrackerBot"], ["squawk", "SquawkBot"]];
 type Snap = {
   ts: number; live_enabled: boolean; kill_switch: boolean; venue_keys: boolean;
   paper_books: Record<string, Book>;
@@ -16,6 +17,7 @@ type Snap = {
   positions: { id: string; strategy: string; stage: string; mode: string; slug: string; side: string; qty: string; cost: string; avg: string; opened_ms: number }[];
   exposure: { paper: Record<string, string>; live: Record<string, string> };
   settings_version: number; config_hash: string; no_side_convention: string;
+  squawk?: { positions: { strategy: string; slug: string; side: string; held: string; avg: string; trigger: string; floor: string; phase: string; resting_sell: string | null }[] };
 };
 type BotResp = {
   snapshot: Snap | null;
@@ -90,8 +92,19 @@ export default function BotPage() {
 
       <Card title="Paper books (one per strategy)" actions={<button className="btn-ghost px-2 py-1 text-xs" onClick={() => setPending({ kind: "breakers" })}>Reset breakers…</button>}>
         {!snap ? <p className="text-xs text-muted">Waiting for the Engine…</p> : (
+          <div className="space-y-3">{BOTS.map(([bot, botName]) => {
+            const books = Object.entries(snap.paper_books).filter(([, b]) => (b.bot ?? "crackerbot") === bot);
+            if (!books.length) return null;
+            const total = books.reduce((a, [, b]) => a + Number(b.realized), 0);
+            return (
+          <div key={bot} data-bot={bot}>
+            <div className="mb-1 flex flex-wrap items-baseline gap-2 text-xs">
+              <span className="font-semibold">{botName}</span>
+              <span className="text-muted">realized total <span className={clsx("num", total >= 0 ? "text-up" : "text-down")}>{usd(total)}</span></span>
+              {bot === "squawk" && <Link className="underline" to="/squawk">SquawkBot page →</Link>}
+            </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {Object.entries(snap.paper_books).map(([sid, b]) => (
+            {books.map(([sid, b]) => (
               <div key={sid} className="rounded-lg border border-line bg-panel2 p-3 text-xs">
                 <div className="mb-1 flex items-center justify-between"><span className="font-semibold">{sid}</span><ModeTag mode="paper" stage={b.stage} /></div>
                 <div className="num grid grid-cols-2 gap-y-0.5">
@@ -104,6 +117,9 @@ export default function BotPage() {
               </div>
             ))}
           </div>
+          </div>
+            );
+          })}</div>
         )}
         <p className="mt-2 text-xs text-muted">Paper books start at the paper bankroll and include estimated fees and slippage. They never mix with live results. See <Link className="underline" to="/performance">Performance</Link> for win rates with confidence intervals.</p>
       </Card>
@@ -134,13 +150,16 @@ export default function BotPage() {
         {!snap || snap.positions.length === 0 ? <Empty>No open positions.</Empty> : (
           <div className="overflow-x-auto"><table className="rt w-full min-w-[640px]">
             <thead><tr>{["Market", "Mode", "Strategy", "Side", "Contracts", "Avg", "Cost", "Opened"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
-            <tbody>{snap.positions.map((p) => (
+            <tbody>{snap.positions.map((p) => {
+              const sq = snap.squawk?.positions.find((x) => x.strategy === p.strategy && x.slug === p.slug);
+              return (
               <tr key={p.id} className="border-t border-line">
                 <td className="td text-xs"><Link className="text-info" to={`/market/${p.slug}`}>{p.slug}</Link></td><td className="td"><ModeTag mode={p.mode} stage={p.stage} /></td>
-                <td className="td text-xs">{p.strategy}</td><td className={clsx("td", p.side === "UP" ? "text-up" : "text-down")}>{p.side}</td>
+                <td className="td text-xs">{p.strategy}{sq && <span className="block text-muted">stop &lt; {sq.trigger} · floor {sq.floor} · {sq.phase === "RESTING_FLOOR" ? `floor sell resting (${sq.resting_sell})` : sq.phase.toLowerCase()}</span>}</td><td className={clsx("td", p.side === "UP" ? "text-up" : "text-down")}>{p.side}</td>
                 <td className="td num">{num(p.qty, 0)}</td><td className="td num">{p.avg}</td><td className="td num">{usd(p.cost)}</td><td className="td num text-xs">{new Date(p.opened_ms).toLocaleTimeString()}</td>
               </tr>
-            ))}</tbody>
+              );
+            })}</tbody>
           </table></div>
         )}
       </Card>

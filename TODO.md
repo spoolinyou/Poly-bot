@@ -191,3 +191,16 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 ## 32. Actions minutes (D59)
 - [x] CI split (backend / frontend); estimated −8 to −9 billable minutes per dashboard-only push
 - [x] Owner made the repository public (D61): Actions minutes free; jobs run again
+
+- [ ] Owner: GitHub → Settings → Billing and plans (payment method or budget), then re-press deploy-frontend for D58
+
+## 33. SquawkBot — second bot: price + time-left entries, stop-loss exits (D66–D70+)
+- [x] M1 Verification: sells before resolution (market-mechanics 2026-11-30); hard rule LIVE_EXITS_ENABLED = False with tests; D66–D70
+- [x] M2 `squawk.py` pure entry/exit state machines + tests (41 tests incl. a property test: never oversell, never below the floor, never flip)
+- [x] M3 Settings (SquawkParams, per-window profiles), help group "squawkbot", API hard limits, Strategies overlay; bounds tests
+- [x] M4 Simulator `research/squawk_sim.py`, CLI (`python -m ticklock.research.edge squawk`), honest P&L (`research/pnl.py`), sweeps, backfill, nightly gate, dashboard job; fixtures with hand-computed fees (D71)
+- [x] M5 Engine paper integration (`engine/squawk_desk.py`: both modes, floor sells, restart, kill switch, triggers graded), migration 0009, Engine ↔ simulator parity test (D72)
+- [x] M6 Dashboard `/squawk` (rule-8 P&L cards, equity, breakdown, trades with price-path chart, open positions, triggers, backtest form + side-by-side), Settings group, Strategies/Bot grouping, `?bot=` on Performance (D73)
+- [ ] M7 Deploy (backend, frontend), health check, E2E; server backtest + default sweep
+- [ ] M8 `docs/research/squawkbot-2026-11-30.md` (holdout only) and handoff
+- [ ] Live exits: verify SELL_LONG closes an UP position and how a DOWN position closes (one small live order each, owner present), then a DECISION to lift LIVE_EXITS_ENABLED

@@ -51,12 +51,10 @@ async def run_next() -> bool:
     try:
         candidate = RuntimeSettings.model_validate(params["settings"]) if params.get("settings") else current
         horizons = tuple(h for h in (params.get("horizons") or sorted(set(current.windows) | set(candidate.windows))))
-        markets = await load_markets(days=int(params.get("days") or 7), horizons=horizons)
-        if params.get("kind") == "sweep":
-            result = await asyncio.to_thread(quick.sweep, markets, current, cal)
+        if params.get("kind") == "squawk":
+            result = await squawk_job(candidate, params, cal)
         else:
-            changed = changed_paths(current.model_dump(mode="json"), candidate.model_dump(mode="json"))
-            result = await asyncio.to_thread(quick.compare, markets, current, candidate, cal, changed)
+            result = await _crackerbot_job(params, current, candidate, cal, horizons)
         status, error = "done", ""
     except Exception as exc:          # report it on the page; the queue keeps going
         log.exception("backtest job %s failed", job_id)
@@ -65,6 +63,45 @@ async def run_next() -> bool:
         await s.execute(update(m.BacktestJob).where(m.BacktestJob.id == job_id).values(
             status=status, error=error, result=_jsonable(result), finished_at=datetime.now(UTC)))
     return True
+
+
+async def _crackerbot_job(params: dict[str, Any], current: RuntimeSettings, candidate: RuntimeSettings,
+                          cal: Any, horizons: tuple[str, ...]) -> dict[str, Any]:
+    markets = await load_markets(days=int(params.get("days") or 7), horizons=horizons)
+    if params.get("kind") == "sweep":
+        result = await asyncio.to_thread(quick.sweep, markets, current, cal)
+    else:
+        changed = changed_paths(current.model_dump(mode="json"), candidate.model_dump(mode="json"))
+        result = await asyncio.to_thread(quick.compare, markets, current, candidate, cal, changed)
+    return result
+
+
+async def squawk_job(settings: RuntimeSettings, params: dict[str, Any], cal: Any) -> dict[str, Any]:
+    """SquawkBot backtest from the dashboard (D67): the simulator on the recorded books, plus CrackerBot's
+    strategies on the same markets for the side-by-side (CrackerBot at its fixed $5 stake, all markets)."""
+    from ticklock.model.calibration import Calibrator
+    from ticklock.research import squawk_sim
+
+    def day(v: str | None, end: bool) -> datetime | None:
+        if not v:
+            return None
+        d = datetime.fromisoformat(v).replace(tzinfo=UTC)
+        return d + timedelta(days=1) if end else d
+    days = int(params.get("days") or 7)
+    rep = await squawk_sim.run(settings, days=days, date_from=day(params.get("date_from"), False),
+                               date_to=day(params.get("date_to"), True), horizons=params.get("horizons"),
+                               conservative=bool(params.get("conservative", True)))
+    slugs = set(rep.pop("slugs", []))
+    side: dict[str, Any] = {"note": "CrackerBot strategies on the same settled markets (its own backtester, $5 per "
+                                    "trade, all of these markets — compare with SquawkBot's 'all markets' row)"}
+    if slugs:
+        mk = [x for x in await load_markets(days=days, horizons=tuple(rep.get("windows") or ("15m",)))
+              if x.slug in slugs]
+        calib = Calibrator.from_points(cal) if cal else Calibrator.identity()
+        res = await asyncio.to_thread(quick.run_side, mk[-quick.MAX_MARKETS:], settings, calib)
+        side.update({"markets": len(mk), "strategies": res["strategies"]})
+    rep["crackerbot_same_markets"] = side
+    return rep
 
 
 def _jsonable(x: Any) -> Any:

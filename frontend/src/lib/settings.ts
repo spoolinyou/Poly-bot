@@ -15,7 +15,22 @@ export function setPath(o: S, path: string, v: unknown): S {
   return out;
 }
 
-const SCALED = new Set(["pct", "cents"]);
+const SCALED = new Set(["pct", "cents", "price"]);
+
+/** Seconds as m:ss (the Settings page shows SquawkBot's times this way; they are stored in seconds). */
+export function mmss(v: unknown): string {
+  const n = Math.max(0, Math.round(Number(v)));
+  if (!Number.isFinite(n)) return "";
+  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+}
+
+/** "m:ss", "mm:ss" or plain seconds → seconds (NaN when it can't be read). */
+export function parseMmss(text: string): number {
+  const t = text.trim();
+  const m = /^(\d{1,4}):([0-5]?\d)$/.exec(t);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  return /^\d+$/.test(t) ? Number(t) : NaN;
+}
 
 /** Value as typed in the input: percentages and cents are shown ×100. */
 export function toInput(unit: string, v: unknown): string {
@@ -38,6 +53,9 @@ export function fmtSetting(unit: string, v: unknown): string {
   switch (unit) {
     case "pct": return `${+(n * 100).toFixed(2)}%`;
     case "cents": return `${+(n * 100).toFixed(2)}¢`;
+    case "price": return `${+(n * 100).toFixed(2)}¢`;
+    case "mmss": return mmss(n);
+    case "ms": return `${n} ms`;
     case "sigma": return `${n}σ`;
     case "seconds": return `${n} s`;
     case "usd": return `$${n}`;

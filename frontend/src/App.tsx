@@ -15,6 +15,7 @@ const Strategies = lazy(() => import("./pages/Strategies"));
 const Calls = lazy(() => import("./pages/Calls"));
 const Review = lazy(() => import("./pages/Review"));
 const Backtest = lazy(() => import("./pages/Backtest"));
+const Squawk = lazy(() => import("./pages/Squawk"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Performance = lazy(() => import("./pages/Performance"));
 const Chat = lazy(() => import("./pages/Chat"));
@@ -47,6 +48,7 @@ export default function App() {
       <Route path="/market/:slug" element={<Guard><Market /></Guard>} />
       <Route path="/performance" element={<Guard><Performance /></Guard>} />
       <Route path="/strategies" element={<Guard><Strategies /></Guard>} />
+      <Route path="/squawk" element={<Guard><Squawk /></Guard>} />
       <Route path="/calls" element={<Guard><Calls /></Guard>} />
       <Route path="/review" element={<Guard><Review /></Guard>} />
       <Route path="/backtest" element={<Guard role="admin"><Backtest /></Guard>} />

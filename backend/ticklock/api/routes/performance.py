@@ -60,12 +60,12 @@ def group(rows: list[m.BotTrade], key: Any) -> list[dict[str, Any]]:
 
 @router.get("")
 async def performance(mode: str = Query("paper", pattern="^(paper|live|backtest)$"), strategy: str = "",
-                      days: int = Query(30, ge=1, le=3650), auth: Auth = Depends(require_user),
-                      session: AsyncSession = Depends(db)) -> dict[str, Any]:
-    names = [c.id for c in CANDIDATES]
+                      days: int = Query(30, ge=1, le=3650), bot: str = Query("", pattern="^(|crackerbot|squawk)$"),
+                      auth: Auth = Depends(require_user), session: AsyncSession = Depends(db)) -> dict[str, Any]:
+    names = [c.id for c in CANDIDATES if not bot or c.bot == bot]
     if mode == "backtest":
         srows = (await session.execute(select(m.Strategy))).scalars().all()
-        pick = [r for r in srows if not strategy or r.id == strategy]
+        pick = [r for r in srows if (not strategy or r.id == strategy) and r.id in names]
         hs = [(r.stats or {}) for r in pick if (r.stats or {}).get("n")]
         n = sum(int(h["n"]) for h in hs)
         wins = sum(int(h.get("wins") or 0) for h in hs)
@@ -87,6 +87,8 @@ async def performance(mode: str = Query("paper", pattern="^(paper|live|backtest)
                                  m.BotTrade.pnl.is_not(None), m.BotTrade.closed_at >= since)
     if strategy:
         q = q.where(m.BotTrade.strategy_id == strategy)
+    if bot:
+        q = q.where(m.BotTrade.strategy_id.in_(names))
     rows = list((await session.execute(q.order_by(m.BotTrade.closed_at))).scalars().all())
     pnls = [float(r.pnl or 0) for r in rows]
     eq, cum = [], 0.0
@@ -95,7 +97,8 @@ async def performance(mode: str = Query("paper", pattern="^(paper|live|backtest)
         closed = r.closed_at or datetime.now(UTC)
         eq.append([int(closed.timestamp() * 1000), round(cum, 4)])
     return {
-        "mode": mode, "source": f"{mode} trades closed in the last {days} days", "strategies": names,
+        "mode": mode, "source": f"{mode} trades closed in the last {days} days", "strategies": names, "bot": bot or None,
+        "bots": {c.id: c.bot for c in CANDIDATES},
         "stats": summarize(pnls, [float(r.fees) for r in rows], [float(r.slippage or 0) for r in rows]),
         "equity": eq,
         "breakdowns": {"state": group(rows, lambda r: r.state_at_entry), "asset": group(rows, lambda r: r.asset),
