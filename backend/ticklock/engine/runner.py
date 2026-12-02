@@ -97,7 +97,7 @@ log = logging.getLogger("ticklock.engine")
 MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
 ENSEMBLE_EVERY_S = 5.0
-OWN_PROBABILITY = {"algo_ensemble", "research_edge"}   # strategies trading on their own P(UP), held to settlement
+OWN_PROBABILITY = {"algo_ensemble", "research_edge", "research_edge_2c"}   # strategies trading on their own P(UP), held to settlement
 CP_SLACK = 0.02               # a research checkpoint is read within 2% of the window after it (6 s on 5 min, D64)
 RESEARCH_HORIZONS = ("5m",)   # the research model beats the price only there (D64)
 RESEARCH_MAX_CP = 0.25        # the paper strategy only uses the early checkpoints
@@ -1335,7 +1335,7 @@ class Engine:
                 again = decide(spec, EntryContext(ctx.signal, mk.horizon, ctx.fv.seconds_left, mk.window_s, False,
                                                   None, None, None, None,
                                                   priced if spec.id == "algo_ensemble" else None, t2,
-                                                  priced if spec.id == "research_edge" else None),
+                                                  priced if spec.id.startswith("research_edge") else None),
                                self.runtime.thresholds.called_size_fraction)
             still_ok = ctx.signal is not None and may_enter(ctx.signal) and again is not None
             same_side = again is not None and again.side == sig.side
@@ -1349,7 +1349,7 @@ class Engine:
             return
         limit = decision.limit
         cfg = self.runtime.entry
-        if cfg.mode == "patient" and spec.id != "research_edge":   # its read holds only at the checkpoint
+        if cfg.mode == "patient" and not spec.id.startswith("research_edge"):   # its read holds only at the checkpoint
             quote = self._side_ask(book, sig.side or "UP")
             target = limit_for(quote, decision.limit, cfg)   # side terms (max_price is YES terms)
             if target is None or quote is None:

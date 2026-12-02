@@ -1090,3 +1090,9 @@ equal columns. The full per-algo table stays on the market page.
   (earlier weeks, each block predicted by M1 fitted only on earlier blocks): report section
   `edges_wf`. The feature screen and M1's penalty used that period, so it is a second sample, not a
   clean holdout, and it is its own multiple-testing family.
+- Walk-forward result (run 46782914015): `edge ≥ 4¢ by 25%, skip none` 46 calls, 82.6% right at 61.3¢,
+  +18.2¢ (+1.0…+35.4), 5 min 45 calls +17.7¢; `edge ≥ 2¢ by 25%` 129 calls, +10.1¢ (+2.5…+17.7, passes
+  BH in its family), 5 min 99 calls 81% +14.2¢; 15 min and 1 h are again weak. Both samples agree on
+  5-minute windows; all four coins positive. With the risk filters on (`skip all`) the samples are
+  small (12–22 calls) and the intervals wide. Added paper strategy `research_edge_2c` (2¢ bar, else
+  identical) to collect forward trades about twice as fast; both stay paper.

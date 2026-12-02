@@ -121,3 +121,10 @@ async def test_the_engine_reads_the_model_once_per_checkpoint(tmp_path: Path) ->
         assert eng.m1_model is None
     finally:
         await eng.client.close()
+
+
+def test_the_2c_variant_uses_its_own_bar() -> None:
+    spec2 = next(s for s in strategies.CANDIDATES if s.id == "research_edge_2c")
+    assert decide(spec2, _entry(_read(edge=0.03, read_edge=0.03)), 0.5) is not None
+    assert decide(SPEC, _entry(_read(edge=0.03, read_edge=0.03)), 0.5) is None
+    assert decide(spec2, _entry(_read(edge=0.015, read_edge=0.015)), 0.5) is None

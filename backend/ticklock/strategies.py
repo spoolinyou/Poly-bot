@@ -75,7 +75,7 @@ def decide(spec: StrategySpec, ctx: EntryContext, called_fraction: float) -> Int
     p = spec.params
     if spec.id == "algo_ensemble":
         return _ensemble_intent(ctx, p, called_fraction)
-    if spec.id == "research_edge":
+    if spec.id.startswith("research_edge"):
         return _research_intent(ctx, p, called_fraction)
     if spec.id.startswith("early_edge"):
         elapsed = 1 - frac_left
@@ -202,6 +202,10 @@ CANDIDATES: list[StrategySpec] = [
                  "unseen slice (D64), under 300 calls and not past its multiple-testing check: this paper record "
                  "decides it.",
                  {"min_edge": 0.04, "max_frac_elapsed": 0.25, "horizons": ("5m",), "max_age_ms": 10_000}),
+    StrategySpec("research_edge_2c", "Research model edge (2¢ bar)", 1,
+                 "As `research_edge` with a 2¢ bar: about twice the calls. The 2¢ rule was positive on both research "
+                 "samples (newest slice and the walk-forward weeks, D65); this paper record decides it.",
+                 {"min_edge": 0.02, "max_frac_elapsed": 0.25, "horizons": ("5m",), "max_age_ms": 10_000}),
 ]
 
 # Researched but not traded: maker quoting needs queue data (recorded now, evaluated in research),
