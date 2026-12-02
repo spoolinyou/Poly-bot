@@ -212,6 +212,11 @@ jobs:
         run: |
           bash infra/scripts/edge_job.sh "$REF" show edges > /tmp/s11.sh
           SSM_OUTPUT_FILE=/tmp/s11.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s11.sh 600
+      - name: Edge rules on the walk-forward period (second sample, D64)
+        if: env.EDGE_MODE != 'dips' && env.EDGE_MODE != 'squawk'
+        run: |
+          bash infra/scripts/edge_job.sh "$REF" show edges_wf > /tmp/s12.sh
+          SSM_OUTPUT_FILE=/tmp/s12.out bash infra/scripts/ssm_run.sh "$INSTANCE_ID" /tmp/s12.sh 600
       - name: Remove the fetch token
         if: always()
         run: |

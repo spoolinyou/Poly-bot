@@ -11,7 +11,7 @@ from ticklock.research.edge import config as cfg
 from ticklock.research.edge.ensemble import ALGOS
 
 SECTIONS = ("summary", "coverage", "baselines", "lag", "rank_all", "rank_5m", "rank_15m", "rank_1h",
-            "fifths", "models", "rules", "cheap", "edges", "algos", "gaps")
+            "fifths", "models", "rules", "cheap", "edges", "edges_wf", "algos", "gaps")
 
 
 def _f(x: Any, nd: int = 1, pct: bool = False, sign: bool = False) -> str:
@@ -282,6 +282,16 @@ def edges(rep: dict[str, Any]) -> list[str]:
     return out
 
 
+def edges_wf(rep: dict[str, Any]) -> list[str]:
+    rs = rep.get("edge_rules_wf") or []
+    out = ["Edge rules on the walk-forward period (D64): the same rules on the earlier weeks, each block predicted "
+           "by M1 fitted only on blocks before it (the feature screen and M1's penalty did use this period, so "
+           "this is a second sample, not a clean holdout). Not in the multiple-testing family.", RULE_HEAD]
+    for r in sorted(rs, key=lambda r: (r["edge"], r["latest"], r["skip"])):
+        out.append(_rule_row(r) if r["n"] else f"{r['source']} | {_rule_name(r)} | 0 calls")
+    return out
+
+
 def cheap(rep: dict[str, Any]) -> list[str]:
     rs = [r for r in rep.get("rules", []) if r["max_price"] is not None and r["max_price"] <= 0.65 and r["skip"] == "none"]
     out = ["Rules that only call while the called side is cheap (≤55c or ≤65c), no skip filter — every one, "
@@ -314,7 +324,7 @@ def section(rep: dict[str, Any], name: str) -> list[str]:
         return summary(rep)
     if name.startswith("rank_"):
         return rank(rep, name[5:])
-    fn = {"edges": edges, "coverage": coverage, "baselines": baselines, "lag": lag, "fifths": fifths, "models": models,
+    fn = {"edges": edges, "edges_wf": edges_wf, "coverage": coverage, "baselines": baselines, "lag": lag, "fifths": fifths, "models": models,
           "rules": rules, "cheap": cheap, "gaps": gaps, "algos": algos}.get(name)
     if fn is None:
         return [f"unknown section {name}; one of {', '.join(SECTIONS)}"]

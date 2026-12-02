@@ -400,6 +400,7 @@ def combine(d: pd.DataFrame, survivors: list[str]) -> dict[str, Any]:
     oof: dict[str, list[np.ndarray]] = {}
     oof_y: list[np.ndarray] = []
     oof_g: list[np.ndarray] = []
+    oof_rows: list[pd.DataFrame] = []
     for i in range(len(cuts)):
         hi_t = cuts[i + 1] if i + 1 < len(cuts) else tc.max() + 1
         m_fit, m_pred = tc < cuts[i], (tc >= cuts[i] + cfg.SPLIT_GAP_S) & (tc < hi_t)
@@ -410,6 +411,7 @@ def combine(d: pd.DataFrame, survivors: list[str]) -> dict[str, Any]:
             oof.setdefault(k, []).append(v)
         oof_y.append(dev[m_pred]["y_up"].to_numpy(float))
         oof_g.append(dev[m_pred]["cluster"].to_numpy())
+        oof_rows.append(dev[m_pred])
 
     # ---- which model: more complexity only if its walk-forward improvement is clearly above zero
     #      (95% interval, hourly clusters). Otherwise the answer is "the price".
@@ -427,6 +429,11 @@ def combine(d: pd.DataFrame, survivors: list[str]) -> dict[str, Any]:
                 chosen = name
     out["walk_forward"] = wf
     out["chosen"] = chosen
+    # the walk-forward rows and M1's predictions on them: a second, earlier sample for the edge rules
+    # (D64). Fitted only on earlier blocks, but the feature screen and M1's penalty used this period.
+    if oof_rows and M1 in oof:
+        out["_wf_frame"] = pd.concat(oof_rows)
+        out["_wf_pred"] = np.concatenate(oof[M1])
     platt = ({k: _platt(np.concatenate(v), np.concatenate(oof_y)) for k, v in oof.items()} if oof_y else {})
     out["calibration"] = {k: [round(float(v[0]), 3), round(float(1 + v[1]), 3)] for k, v in platt.items()}
 
