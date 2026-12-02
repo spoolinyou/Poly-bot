@@ -1,4 +1,4 @@
-"""SquawkBot page (D63): the honest P&L figure for paper (or live) trades, its trades and triggers, open
+"""SquawkBot page (D66): the honest P&L figure for paper (or live) trades, its trades and triggers, open
 positions with their resting floor sells, and the latest backtest. Never mixes paper, live and backtest."""
 
 from __future__ import annotations

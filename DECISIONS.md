@@ -960,15 +960,18 @@ equal columns. The full per-algo table stays on the market page.
   self-hosted runner. Buttons still run only for the owner (D18); Fix with Claude answers only
   OWNER comments.
 
-## D62 — SquawkBot is built on the deployed branch; decisions continue at D62, migration 0009 (2026-11-30)
-- The build prompt said "new DECISIONS start at D53". On the branch the server runs
-  (`claude/ticklock-project-setup-58oowt`, last deploy 2026-11-30 17:44 UTC) D53–D61 already exist; `main`
-  stops at D52 (merge of PR #37) and is 48 commits behind. Building on `main` would have rolled back
-  D53–D61 on the next deploy (the D47 trap). **Chosen:** start from the deployed branch (merged with `main`,
-  which adds nothing), number new entries from D62, use migration **0009** (no branch has a 0009).
-- Alternative: renumber the existing D53–D61 — rejected; other docs and commits cite them.
+## D65 — SquawkBot is built on the deployed branch; its decisions are D65–D72, migration 0009 (2026-11-30, renumbered 2026-12-02)
+- The build prompt said "new DECISIONS start at D53". On the branch the server ran when this build started
+  (`claude/ticklock-project-setup-58oowt`, deploy of 2026-11-30 17:44 UTC) D53–D61 already existed; `main`
+  then stopped at D52 and was 48 commits behind. Building on `main` would have rolled back D53–D61 on the next
+  deploy (the D47 trap). **Chosen:** start from the deployed branch.
+- While this build ran, another session deployed D62–D64 (anti-flip settings, versioned algos model, paper-fill
+  audit) and brought `main` up to it (PR #47, 2026-12-01). This branch first numbered its entries D62–D69;
+  they are renumbered D65–D72 and the deployed code is merged in before SquawkBot deploys, so nothing of
+  D62–D64 is lost. Migration **0009** is still the next free number (no branch has one).
+- Alternative: renumber the other session's D62–D64 — rejected; its commits and run summaries cite them.
 
-## D63 — SquawkBot: a second bot that enters on price and time left and exits with a stop (2026-11-30, owner's request)
+## D66 — SquawkBot: a second bot that enters on price and time left and exits with a stop (2026-11-30, owner's request)
 - Two strategies under bot family `squawk` (`StrategySpec.bot`): `squawk_cross` ("SquawkBot · threshold") and
   `squawk_dip` ("SquawkBot · dip"). Each has its own PaperBook, stage and P&L; the UI also shows a SquawkBot total.
 - All rules are pure code in `backend/ticklock/squawk.py` (no I/O): the entry state machine (threshold
@@ -986,7 +989,7 @@ equal columns. The full per-algo table stays on the market page.
   usual 20% depth rule, the 3%-of-balance risk cap, exposure caps and loss breakers.
 - Positions stay keyed (strategy_id, slug); one entry per market by default; no re-entry after a stop by default.
 
-## D64 — Live exits stay off until selling early is verified; fee coefficient is now 0.11 (2026-11-30)
+## D67 — Live exits stay off until selling early is verified; fee coefficient is now 0.11 (2026-11-30)
 - docs.polymarket.us (read 2026-11-30, `docs/market-mechanics.md` "Selling before resolution"): UP can be
   sold with `ORDER_INTENT_SELL_LONG`, but how a NO position is closed is contradictory (SELL_SHORT in the
   API enum vs "buy YES back" on the Orders page), SELL_SHORT's price terms are the open NO-side question,
@@ -1003,7 +1006,7 @@ equal columns. The full per-algo table stays on the market page.
 - Alternative: implement live exits with SELL_LONG only for UP — rejected until one real order proves a sell
   closes without flipping.
 
-## D65 — A resting exit sell may outlive a fast move only if it can't hurt (2026-11-30)
+## D68 — A resting exit sell may outlive a fast move only if it can't hurt (2026-11-30)
 - The hard rule "cancel resting orders on fast moves" stays exactly as D46 implements it for entries.
 - A resting exit sell (the floor sell after a stop) is exempt, because cancelling it on a fast move —
   usually the move that triggered the stop — would leave the position unprotected. It is exempt only when
@@ -1012,7 +1015,7 @@ equal columns. The full per-algo table stays on the market page.
   (entry − max loss per share); (3) it can never open or flip a position (sell side = held side, reduce-only).
   Any failure cancels it at once. Hard-rule tests cover each condition.
 
-## D66 — Halts, the dead-man switch and the kill switch cancel exit sells too (2026-11-30)
+## D69 — Halts, the dead-man switch and the kill switch cancel exit sells too (2026-11-30)
 - On a halt, a lost heartbeat or the kill switch, resting exit sells are cancelled like every other order
   and the position rides to resolution (the dead-man cancel-all already covers live orders; paper follows
   the same rule). Risk filters (spread, thin book, chop…) never block an exit: they only stop entries.
@@ -1021,7 +1024,7 @@ equal columns. The full per-algo table stays on the market page.
   holding keeps its stop and may fire after the halt clears. A position whose floor sell was cancelled by
   the halt stays RIDING to resolution, as asked: no second floor sell after a halt.
 
-## D67 — How the SquawkBot simulator fills, splits and sweeps (2026-11-30)
+## D70 — How the SquawkBot simulator fills, splits and sweeps (2026-11-30)
 - **What it replays:** trusted settled markets only (the backtests' degraded-recording test), data from
   2026-11-09 and from the first `engine:loop` sample on. For each market it rebuilds the Engine's 250 ms
   tick: the latest recorded book replayed through the same `SpoofFilter`, the same halts and risk filters
@@ -1051,7 +1054,7 @@ equal columns. The full per-algo table stays on the market page.
 - Alternatives: a second, event-time simulator (faster, but its decisions could drift from the Engine's);
   re-running every (entry × stop) pair in full (≈ 5× slower on the server's single research CPU).
 
-## D68 — SquawkBot in the Engine: paper only, one desk, restart and halt rules (2026-11-30)
+## D71 — SquawkBot in the Engine: paper only, one desk, restart and halt rules (2026-11-30)
 - `engine/squawk_desk.py` runs both SquawkBot strategies on every open 5m/15m/1h market whose profile is
   on (independent of CrackerBot's `windows`). It builds the observation with `squawk.observe` from the
   Engine's own Conditions (halts, risk filters), the aged book and CrackerBot's call — the same function the
@@ -1070,7 +1073,7 @@ equal columns. The full per-algo table stays on the market page.
   resting dip buys.
 - `exit_policy = exit_if_better` never touches SquawkBot positions (they have their own exits).
 
-## D69 — SquawkBot on the dashboard (2026-11-30)
+## D72 — SquawkBot on the dashboard (2026-11-30)
 - New page `/squawk` (nav "SquawkBot", all signed-in members; the backtest form is admin-only). Tabs Paper /
   Live / Backtest, never mixed. Every P&L card is the rule-8 figure from `research/pnl.py`: net P&L after
   fees and slippage with its label (PAPER / LIVE / BACKTEST, and in-sample / holdout), n and win rate with a

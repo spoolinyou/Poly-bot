@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--days", type=int, default=30)
     d.add_argument("--show", choices=["5m", "15m", "1h", "5m-model", "5m-price", "flip"], default=None,
                    help="print one window length's table from the last saved run instead of running")
-    q = sub.add_parser("squawk", help="SquawkBot backtest on the recorded books (D63): holdout P&L, optional sweep")
+    q = sub.add_parser("squawk", help="SquawkBot backtest on the recorded books (D66): holdout P&L, optional sweep")
     q.add_argument("--out", default=DEFAULT_OUT)
     q.add_argument("--days", type=int, default=30)
     q.add_argument("--sweep", action="store_true", help="sweep the research grid on the in-sample slice, then "

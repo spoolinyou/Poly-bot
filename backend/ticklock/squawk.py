@@ -1,4 +1,4 @@
-"""SquawkBot (D63): enter on price and time left, exit with a stop-loss. Pure rules, no I/O.
+"""SquawkBot (D66): enter on price and time left, exit with a stop-loss. Pure rules, no I/O.
 
 The Engine (paper) and the simulator (research/squawk_sim.py) both drive `SquawkMarket`, one per
 (strategy, market), with the same observations; it returns the orders to send and is told what filled.
@@ -26,7 +26,7 @@ Exits (both modes)
   Never below the floor; an unfilled floor sell rides to resolution.
 * TAKE PROFIT (off by default) when the sell price ≥ take_profit_price.
 * Risk filters never block an exit. A halt sends nothing and cancels a resting floor sell; the position
-  then rides to resolution (D66). A resting exit sell is checked every step by `exit_order_problem` (D65).
+  then rides to resolution (D69). A resting exit sell is checked every step by `exit_order_problem` (D68).
 """
 
 from __future__ import annotations
@@ -166,7 +166,7 @@ def size_entry(params: SquawkParams, price: Decimal, theta: Decimal, equity: Dec
                limit: Decimal, min_qty: Decimal = CENT, resting: bool = False) -> tuple[Decimal, str] | None:
     """Contracts to buy and what bound them: the size setting, the 3%-of-balance risk cap, 20% of the aged
     depth at ≤ limit (an IOC). A resting buy sits below the market, where there is no depth yet: it is capped
-    at 20% of the whole rested side instead (D67). None when below the venue minimum."""
+    at 20% of the whole rested side instead (D70). None when below the venue minimum."""
     unit = price + exact_fee(ONE, price, theta)
     if unit <= 0 or equity <= 0:
         return None
@@ -262,7 +262,7 @@ def model_agrees(call: str | None, call_side: str | None, side: str) -> bool:
 
 def exit_order_problem(*, order_qty: Decimal, order_limit: Decimal, order_side: str, held_qty: Decimal,
                        held_side: str, floor: Decimal) -> str | None:
-    """Why a resting exit sell may not stay on the book (D65), or None. It is exempt from the fast-move
+    """Why a resting exit sell may not stay on the book (D68), or None. It is exempt from the fast-move
     cancel only while it can't exceed the held quantity, sell below the floor, or open or flip a position."""
     if held_qty <= 0 or order_side != held_side:
         return "would open or flip a position"

@@ -28,7 +28,7 @@ class JobIn(BaseModel):
     # SquawkBot (kind "squawk"): an optional date range inside the last `days`, and the fee basis of the headline
     date_from: date | None = None
     date_to: date | None = None
-    conservative: bool = True            # headline at the higher of each market's Θ and 0.095 (D64)
+    conservative: bool = True            # headline at the higher of each market's Θ and 0.095 (D67)
 
 
 def _brief(j: m.BacktestJob) -> dict[str, Any]:

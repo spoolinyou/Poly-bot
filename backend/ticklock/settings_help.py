@@ -218,7 +218,7 @@ HELP: dict[str, dict[str, Any]] = {
 }
 
 
-# ------------------------------------------------------------------ SquawkBot (D63): one block per window profile
+# ------------------------------------------------------------------ SquawkBot (D66): one block per window profile
 _SQ_WINDOWS = {"m5": "5 min", "m15": "15 min", "h1": "1 h"}
 _SQ_PROFILE: dict[str, dict[str, str]] = {
     "enabled": {"label": "On for this window", "unit": "bool",

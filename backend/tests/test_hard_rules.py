@@ -282,7 +282,7 @@ def test_exposure_caps_per_coin_group_and_total() -> None:
     {"thresholds": {"locked_confidence": 0.89}},
     {"thresholds": {"locked_sigma": 1.9}},
     {"spot_exchanges": ["binance"]},                            # not US-accessible
-    # SquawkBot (D63–D66): prices stay on [0.01, 0.99]; no entry in the last 10 s; a stop needs ≥ 500 ms;
+    # SquawkBot (D66–D69): prices stay on [0.01, 0.99]; no entry in the last 10 s; a stop needs ≥ 500 ms;
     # floor sells gone ≥ 10 s before the close; % sizing never above the 3% risk cap
     {"squawk": {"m15": {"entry_max_price": "1.00"}}},
     {"squawk": {"m15": {"entry_min_price": "0.00"}}},
@@ -544,7 +544,7 @@ async def test_probe_backs_off_to_daily_when_previews_ignore_crossing(monkeypatc
     await eng.client.close()
 
 
-# ---------------------------------------------------------------- live exits (SquawkBot, D64)
+# ---------------------------------------------------------------- live exits (SquawkBot, D67)
 @pytest.mark.hard_rule
 @pytest.mark.parametrize("intent", sorted(hard_rules.EXIT_INTENTS))
 def test_no_sell_intent_passes_the_venue_client_while_live_exits_are_off(intent: str) -> None:

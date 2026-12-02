@@ -235,7 +235,7 @@ class Engine:
         self.positions: dict[tuple[str, str], OpenPosition] = {}
         self.resting: dict[tuple[str, str], RestingOrder] = {}     # patient entries waiting to fill
         self.paper_books: dict[str, PaperBook] = {}
-        self.squawk = SquawkDesk(self)                             # SquawkBot (D63), paper only
+        self.squawk = SquawkDesk(self)                             # SquawkBot (D66), paper only
         self.strategy_stage: dict[str, str] = {c.id: "research" for c in CANDIDATES}
         self.live_enabled = False
         self.live_balance: dict[str, Decimal] | None = None
