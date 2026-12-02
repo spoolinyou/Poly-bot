@@ -487,6 +487,11 @@ def _skip_flags(te: pd.DataFrame, up: np.ndarray) -> dict[str, np.ndarray]:
     return {"none": none, "chop": chop, "vol_spike": spike, "thin_book": thin, "all": chop | spike | thin}
 
 
+# Edge rules (D64): buy the model's side when its probability beats the cost (slippage and taker fee
+# included) by at least this much. Kept here, not in config.py, so the live model's code hash is unchanged.
+RULE_EDGES: tuple[float, ...] = (0.02, 0.04, 0.06, 0.10)
+
+
 def rule_grid(te: pd.DataFrame, p: np.ndarray, source: str) -> list[dict[str, Any]]:
     """Every rule = first checkpoint (no later than `latest`) where the called side's probability
     is at least `bar`, it costs at most `max_price`, and the skip filter is off. One call per market."""
@@ -505,6 +510,30 @@ def rule_grid(te: pd.DataFrame, p: np.ndarray, source: str) -> list[dict[str, An
     slug = te["slug"].to_numpy()
     days = max((te["t_close"].max() - te["t_close"].min()) / 86400, 1e-9)
     codes = pd.factorize(slug)[0]
+    # edge rules (D64): the model's probability minus what the side costs (+ slippage + taker fee)
+    paid_all = np.minimum(cost + cfg.SLIPPAGE, 1.0)
+    edge = conf - paid_all - cfg.THETA_TIER1 * paid_all * (1 - paid_all)
+
+    def one(el: np.ndarray, spec: dict[str, Any]) -> dict[str, Any]:
+        pick = el & (pd.Series(el).groupby(codes).cumsum().to_numpy() == 1)   # first eligible row per market
+        sel = te[pick].assign(_win=win[pick], _cost=cost[pick], _c1=c1[pick]).sort_values(["t", "slug"], kind="stable")
+        w, c, g = sel["_win"].to_numpy(), sel["_cost"].to_numpy(float), sel["cluster"].to_numpy()
+        r = _trade_summary(w, c, g)
+        rule = {"source": source, **spec, **r}
+        if r["n"]:
+            pnl = pnl_per_contract(w, c, cfg.THETA_TIER1, cfg.SLIPPAGE)
+            ret = pnl / np.minimum(c + cfg.SLIPPAGE, 1.0)
+            rule["per_day"] = r["n"] / days
+            rule["ev_fill_1s_later"] = float(pnl_per_contract(w, sel["_c1"].to_numpy(float),
+                                                             cfg.THETA_TIER1, cfg.SLIPPAGE).mean())
+            rule["worst_streak"] = worst_streak(w)
+            rule["sharpe"] = rstats.sharpe(list(ret)) if r["n"] > 2 else None
+            rule["skew"] = float(sps.skew(ret)) if r["n"] > 2 else 0.0
+            rule["kurt"] = float(sps.kurtosis(ret, fisher=False)) if r["n"] > 3 else 3.0
+            rule["by_coin"] = {a: _mini(sel[sel["asset"] == a]) for a in cfg.ASSETS}
+            rule["by_window"] = {h: _mini(sel[sel["horizon"] == h]) for h in cfg.HORIZON_S}
+        return rule
+
     out = []
     for bar in cfg.RULE_BARS:
         for maxp in cfg.RULE_MAX_PRICE:
@@ -513,27 +542,12 @@ def rule_grid(te: pd.DataFrame, p: np.ndarray, source: str) -> list[dict[str, An
                     el = (conf >= bar) & (cp <= latest + 1e-9) & ~skips[sk]
                     if maxp is not None:
                         el &= cost <= maxp + 1e-9
-                    # first eligible row per market
-                    pick = el & (pd.Series(el).groupby(codes).cumsum().to_numpy() == 1)
-                    sel = te[pick].assign(_win=win[pick], _cost=cost[pick], _c1=c1[pick]).sort_values(
-                        ["t", "slug"], kind="stable")
-                    w, c, g = sel["_win"].to_numpy(), sel["_cost"].to_numpy(float), sel["cluster"].to_numpy()
-                    r = _trade_summary(w, c, g)
-                    rule = {"source": source, "bar": bar, "max_price": maxp, "latest": latest, "skip": sk, **r}
-                    if r["n"]:
-                        pnl = pnl_per_contract(w, c, cfg.THETA_TIER1, cfg.SLIPPAGE)
-                        paid = np.minimum(c + cfg.SLIPPAGE, 1.0)
-                        ret = pnl / paid
-                        rule["per_day"] = r["n"] / days
-                        rule["ev_fill_1s_later"] = float(pnl_per_contract(w, sel["_c1"].to_numpy(float),
-                                                                         cfg.THETA_TIER1, cfg.SLIPPAGE).mean())
-                        rule["worst_streak"] = worst_streak(w)
-                        rule["sharpe"] = rstats.sharpe(list(ret)) if r["n"] > 2 else None
-                        rule["skew"] = float(sps.skew(ret)) if r["n"] > 2 else 0.0
-                        rule["kurt"] = float(sps.kurtosis(ret, fisher=False)) if r["n"] > 3 else 3.0
-                        rule["by_coin"] = {a: _mini(sel[sel["asset"] == a]) for a in cfg.ASSETS}
-                        rule["by_window"] = {h: _mini(sel[sel["horizon"] == h]) for h in cfg.HORIZON_S}
-                    out.append(rule)
+                    out.append(one(el, {"bar": bar, "max_price": maxp, "latest": latest, "skip": sk}))
+    for e in RULE_EDGES:
+        for latest in cfg.RULE_LATEST:
+            for sk in ("none", "all"):
+                el = (edge >= e) & (cp <= latest + 1e-9) & ~skips[sk]
+                out.append(one(el, {"bar": 0.5, "edge": e, "max_price": None, "latest": latest, "skip": sk}))
     return out
 
 

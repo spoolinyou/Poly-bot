@@ -1,4 +1,4 @@
-"""CLI: `python -m ticklock.research.edge run|show|dips|squawk|selftest`."""
+"""CLI: `python -m ticklock.research.edge run|show|dips|flips|audit|exits|squawk|selftest`."""
 
 from __future__ import annotations
 
@@ -29,6 +29,15 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--days", type=int, default=30)
     d.add_argument("--show", choices=["5m", "15m", "1h", "5m-model", "5m-price", "flip"], default=None,
                    help="print one window length's table from the last saved run instead of running")
+    fl = sub.add_parser("flips", help="anti-flip settings replayed over recorded markets (D62)")
+    fl.add_argument("--out", default=DEFAULT_OUT)
+    fl.add_argument("--days", type=int, default=7)
+    fl.add_argument("--show", action="store_true", help="print the last saved run instead of running")
+    au = sub.add_parser("audit", help="paper trades re-priced from the recorded books (D64)")
+    au.add_argument("--days", type=int, default=30)
+    ex = sub.add_parser("exits", help="buy at the call, sell early: replayed on recorded markets, train/test (D64)")
+    ex.add_argument("--out", default=DEFAULT_OUT)
+    ex.add_argument("--days", type=int, default=14)
     q = sub.add_parser("squawk", help="SquawkBot backtest on the recorded books (D66): holdout P&L, optional sweep")
     q.add_argument("--out", default=DEFAULT_OUT)
     q.add_argument("--days", type=int, default=30)
@@ -84,6 +93,46 @@ def main(argv: list[str] | None = None) -> int:
         print(squawk_sim.text_report(rep))
         n = sum(st["holdout"]["headline"]["n"] for st in rep["strategies"].values())
         print("SQUAWK_SIM_OK" if n else "SQUAWK_SIM_EMPTY")
+        return 0
+    if a.cmd == "exits":
+        from ticklock.research import exitsim
+        rep = exitsim.main_run(a.out, a.days)
+        done = rep.get("status") in ("ok", "partial")
+        print("\n".join(exitsim.table_lines(rep)) if done else "no recorded markets")
+        print("EDGE_EXITS_OK" if done else "EDGE_EXITS_EMPTY")
+        return 0
+    if a.cmd == "audit":
+        import asyncio
+
+        from ticklock.research.edge import paperaudit
+        from ticklock.research.edge.loader import read_only_engine
+
+        async def go() -> dict:
+            eng = read_only_engine()
+            try:
+                async with eng.connect() as conn:
+                    return await paperaudit.run(conn, a.days)
+            finally:
+                await eng.dispose()
+        rep = asyncio.run(go())
+        print("\n".join(paperaudit.table_lines(rep)))
+        print("EDGE_AUDIT_OK" if rep.get("status") == "ok" else "EDGE_AUDIT_EMPTY")
+        return 0
+    if a.cmd == "flips":
+        from ticklock.research import flipstudy
+        if a.show:
+            ff = Path(a.out) / "flips.json"
+            if not ff.exists():
+                print("no flip study run yet")
+                return 1
+            print("\n".join(flipstudy.table_lines(json.loads(ff.read_text()))))
+            return 0
+        rep = flipstudy.main_run(a.out, a.days)
+        done = rep.get("status") in ("ok", "partial")
+        print("\n".join(flipstudy.table_lines(rep)) if done else "no recorded markets")
+        if rep.get("status") == "partial":
+            print(f"PARTIAL: {rep.get('days')} of {rep.get('days_asked')} days so far; run again to add the rest")
+        print("EDGE_FLIPS_OK" if done else "EDGE_FLIPS_EMPTY")
         return 0
     if a.cmd == "show":
         f = Path(a.out) / "report.json"

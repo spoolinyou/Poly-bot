@@ -960,6 +960,123 @@ equal columns. The full per-algo table stays on the market page.
   self-hosted runner. Buttons still run only for the owner (D18); Fix with Claude answers only
   OWNER comments.
 
+## D62 — Anti-flip settings and a flip study (2026-12-01, owner: "can we reduce the flips")
+- A call reversed the moment the other side reached CALLED (75%). Nov 30: first side right vs tally
+  win (flip = wrong) was 74.9 vs 69.3% (5 min), 65.1 vs 52.6% (15 min), 71.6 vs 54.5% (1 h): many flips
+  were wobbles on calls that ended right.
+- New thresholds (defaults = original behaviour, tested): `flip_confidence` (bar to reverse; the higher
+  of it and `called`), `flip_hold_s` (the other side must hold that bar this long), `call_hold_s` (the
+  first call must hold `called` this long). While waiting, the card shows LEAN on the new side.
+- `python -m ticklock.research.edge flips` (button mode `flips`) replays the real calling logic
+  over recorded markets at the backtester's decision points (every ≥ 5 s), six hours at a
+  time (1.4 GB container), for 13 variants; per window: called %, tally win % (95% CI), first side
+  right %, flipped %, call timing, price, EV of buying the first call (fee + 1¢, held to settlement).
+- Settings change only after the study, then backtest → paper → live gates. Live trading stays off.
+- Correction (first server run, 2026-12-01): it timed out at 100 min with no output. Replay is cheap
+  (~0.15 s a market); loading was not: the ORM loader parsed every recorded book second of a week.
+  Decisions are actually every ≥ 5 s (as the backtester), so holds resolve to ~5 s. Now a lean
+  raw-SQL loader (one index query per coin per chunk, only decision rows parsed), each 6 h chunk's
+  rows saved under `flips-cache/<settings+code hash>/`, and an 80-min budget: a run that hits it
+  reports what it covered as PARTIAL and the next run resumes. Alternative (raise the SSM timeout
+  to hours) rejected: no output until the end, and a kill loses everything.
+- Result (run 46579101938, backtest, 7 days, 570 trusted recorded markets: 473 × 5 min, 95 × 15 min,
+  2 × 1 h; 56 s). Tally win % (95% CI), current → `call_hold_s` 30 + `flip_confidence` 0.85 +
+  `flip_hold_s` 30: 5 min 77.4 (73.4–80.9) → 86.0 (82.5–88.8), flipped 22.0 → 12.8%, first call at
+  29 → 44% of the window, price 79 → 83¢, EV −2.5 ± 3.6 → −0.8 ± 3.2¢; 15 min 64.2 (54.2–73.1) →
+  74.7 (65.2–82.4), flipped 35.8 → 21.1%; 1 h: 2 markets, no conclusion. Flip-only settings can't
+  beat the first-side-right ceiling and leave EV unchanged; the 30 s first-call hold is what makes the
+  first call more often right (later and dearer). Best of 13 variants chosen on the same data, so the
+  gain is optimistic; no variant shows a trading edge (every EV interval includes zero or is below it).
+  Recommended for the calls (paper first): call hold 30 s, flip needs 85%, flip must hold 30 s.
+
+## D63 — The algos' model file name carries its version (2026-12-01)
+- Found in the health check after the D62 deploy: Engine `ensemble: model file refused: unknown model
+  version`. The daily scheduled edge job (cron 08:23 UTC, plus a run on 2026-11-30 21:30 UTC) runs
+  from the default branch `main`, still at 889c29d (2026-11-27, before D57). It refitted with that old
+  code and overwrote `ensemble-model.json` with a version-4 model; the Engine (version 5) correctly
+  refused it, so the 13 algos stopped voting from 2026-11-30 ~21:30 UTC.
+- Fix: the file is `ensemble-model-v{MODEL_VERSION}.json`; the research job writes and the Engine reads
+  only that name, so older code writes a file nobody reads. (The code-hash check already refused it;
+  now it can't replace a good model.) Then a refit on the deployed commit restores the algos.
+- Still needed: a model is valid 4 days, and the only daily refit runs from `main`. Until `main` has
+  the current code (owner's call: merge the branch), refits are by the research button on the
+  deployed commit. Alternative (a server timer running the refit) needs the setup button; not done.
+- Stricter calls (owner: "looking for 80% or greater"; run 46715965071, backtest, 14 days, 2,947
+  trusted recorded markets: 2,245 × 5 min, 619 × 15 min, 83 × 1 h). Tally win % (95% CI) / called % /
+  first call at % of window / EV ¢: current 73.7 / 60.7 / 50.6. Called 90% + hold 30 s + flip 95% 30 s:
+  5 min 97.0 (96.2–97.6) / 97.7 / 69 / −1.2 ± 1.3; 15 min 90.4 (87.8–92.5) / 99.4 / 61 / −3.6 ± 2.6;
+  1 h 84.3 (75.0–90.6) / 100 / 51 / +0.1 ± 7.4. Called 85% + hold 30 s: 94.9 / 85.9 / 74.7 (1 h).
+  Recommended to the owner (one setting for every window): called 0.90, called_exit 0.85,
+  call_hold_s 30, flip_confidence 0.95, flip_hold_s 30. A higher record comes from calling later at
+  a higher price; buying the first call stays at or below break-even after fees in every variant.
+  Best of 9 chosen on the same data. Raising `called` also changes when the paper strategies that
+  enter on CALLED trade (paper only; live is off).
+- Lowest price after the call (run 46758862389, same 14 days; decision points every ≥ 5 s). Called
+  90% + hold 30 s: price at call → average lowest later: 5 min 94.0 → 84.3¢ (right calls 94.4 → 89.2),
+  15 min 90.7 → 73.0 (91.2 → 81.8), 1 h 84.1 → 60.2 (84.3 → 68.3). Resting buys 5/10/20¢ under the
+  call price fill less often on calls that turn out right (adverse selection): every 5 and 15 min
+  dip buy loses −6 to −22¢ per fill after fees; 1 h ranges straddle zero (≤ 71 fills). Not a strategy.
+- Fixed-price buys after the call (run 46763561083, same 14 days). 5 min, current rule: of calls made
+  above the price, reached 70¢ 48.6% / 65¢ 46.3% / 60¢ 42.5%; fills won 63.1 / 57.9 / 51.9%; EV per
+  fill −9.2 ± 3.2 / −9.6 ± 3.2 / −10.8 ± 3.3¢. Losing for every rule and level on 5 and 15 min. 1 h,
+  current rule: +2 to +11¢ per fill but ± 12–18¢ on ≤ 60 fills: unproven, a paper candidate only.
+
+## D64 — Paper-fill audit before trusting any paper profit (2026-12-01)
+- Owner: "find an approach that makes money … don't stop looking". The only large positive sample is
+  the `called_edge` paper record (1,223 trades, +4.2 ± 0.9¢ per contract), and most of it comes from
+  early exits. The paper exit sells the whole position at the best bid with no size check, and paper
+  entries fill on the book the Engine saw with no latency. So before any search: `python -m
+  ticklock.research.edge audit` (button mode `audit`) re-prices every closed paper trade from the
+  recorded book 0.5 s after each decision, only the size on the book (top 10 levels), taker fee on
+  each fill; unsold exit size is held to settlement. It reports recorded vs re-priced vs held P&L.
+- A strategy counts as an edge only if its re-priced P&L interval is above zero, then on a later
+  holdout, then in paper, with the D-gates (≥ 300 holdout trades, FDR, deflated Sharpe). Live stays off.
+- Audit result (run 46766540688, 30 days, 2,931 closed paper trades, re-priced 0.5 s late, book size
+  only, taker fee): `called_edge` recorded +4.3 ± 1.0¢ → re-priced +1.3 ± 1.0¢ per contract (n 1,185;
+  held to settlement −0.2 ± 2.3); with 2 s orders +1.0 ± 1.0; BTC +1.7 ± 1.1 (807). No exit was too
+  thin for the paper size. `favorite` 1 h +5.0 ± 4.5 (103). Every other strategy's interval includes
+  zero or is below it. Almost all paper trades are from the first half of the 30 days.
+- Exit study (run 46768005283, 14 days, 2,947 recorded markets, decisions every ≥ 5 s, 1¢ slippage
+  each way, taker fee both ways): buying at the call and selling early loses −6 to −10¢ per contract
+  on 5 and 15 min in train AND test for every (min_edge, exit_margin); held to settlement −2 to −4¢.
+  1 h: train positive when held (+10 to +16¢, n ≈ 40), test negative (−6 to −10¢, n ≈ 39) — noise.
+  So the paper early-exit profit did not persist in the last 14 days. Not an edge.
+- Edge rules (pre-registered before the run): the research model (M1 logistic) beats the price on
+  5 min out of sample (gain +31.8, CI +7.9…+55.8, n 7,063; walk-forward +7.0, +2.0…+12.1), but the
+  rule grid only had confidence bars. Added 24 rules: buy the model's side the first time its
+  probability beats the cost + 1¢ slippage + taker fee (Θ 0.095) by 2/4/6/10¢, by 10/25/50% of the
+  window, skip none/all. They join the same Benjamini–Hochberg family and gates as the other rules.
+  Kept out of config.py so the live algos' model hash doesn't change.
+- Edge-rule result (run 46769821550, research model on the newest slice, never used for fitting or
+  choosing): every edge rule is positive; on 5 min the model beats the price, on 15 min it is worse
+  than the price (models table), so 15 min is excluded. `edge ≥ 4¢ by 25%, skip none`: 129 calls,
+  72% right at 58.7¢, +10.2¢ per contract (CI +1.4…+19.0); 5 min alone 118 calls, 73%, +11.0¢.
+  `edge ≥ 2¢ by 10%`: 204 calls, +7.3¢ (+0.1…+14.5). None passes the gate: under 300 calls and not
+  significant after Benjamini–Hochberg across ~480 rules. A candidate, not an edge.
+- So it goes to paper as strategy `research_edge` (stage "research", paper only): the research job
+  exports M1 (`research-m1-v1.json`, code-hashed, 4-day max age; `predict` equals the research M1
+  exactly, tested); the Engine reads it at 5/10/25% of each window (within 4% after the checkpoint),
+  with the ensemble's live inputs and coverage gate; the strategy buys the model's side on 5-minute
+  windows when P(side) − (aged-book price + 1¢) − taker fee ≥ 4¢, holds to settlement. Every risk
+  block, the spoof filter, sizing, jitter and re-check apply as for the algo strategy. Live stays off;
+  promotion needs its own ≥ 300 paper trades with the D-gates.
+- Clean review of `research_edge` (adversarial subagent, 2026-12-01). Fixed:
+  the probability is read once at its checkpoint, so it is priced at that moment (`read_price`,
+  `read_edge`) and an entry needs the bar cleared then and the price within 1¢ of it now (a falling
+  price would make a stale probability look like a bigger edge); the mid comes from the
+  spoof-filtered book and only from a quote research could have used (0 < bid < ask < 1, < 120 s
+  old), else the checkpoint is retried within its 2% slack; reads only on 5-minute windows and the
+  5/10/25% checkpoints; no resting (patient) entries for it; the model's code hash also covers
+  analysis.py and stats.py; the file is exported only when the research chose M1, and removed when
+  the newest run doesn't back it or fails; a bad file of any kind is refused, the old model dropped
+  and open reads cleared; `scale` and a future `trained_through` are validated; the ensemble's
+  status is no longer set by M1-only rounds; status heartbeat shows `research_model` and read
+  counts. Not changed (noted): the calibration map is stored rounded to 3 decimals (≤ 1e-3 in logit);
+  features are taken at the read second, up to 6 s after the checkpoint; the strategy has no
+  automated promotion path (the nightly backtest gate can't evaluate it; it stays in paper, stage
+  "research", until a dedicated gate on its own paper record is written); the daily schedule on
+  `main` writes a file this Engine refuses (safe; shown as "model file refused").
+
 ## D65 — SquawkBot is built on the deployed branch; its decisions are D65–D72, migration 0009 (2026-11-30, renumbered 2026-12-02)
 - The build prompt said "new DECISIONS start at D53". On the branch the server ran when this build started
   (`claude/ticklock-project-setup-58oowt`, deploy of 2026-11-30 17:44 UTC) D53–D61 already existed; `main`

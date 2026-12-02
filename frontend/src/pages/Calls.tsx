@@ -89,9 +89,8 @@ export default function CallsPage() {
 
   return (
     <div className="space-y-4">
-      <TodayTally t={tally} />
       <div className="flex flex-wrap items-end gap-2">
-        <TitleBlock index="02" label="Calls" title="How often the bot is right" sub="Graded from each window\u2019s first call." />
+        <TitleBlock index="02" label="Calls" title="How often the bot is right" sub="Graded from each window’s first call." />
         <select aria-label="Period" className="input select-pill" value={days} onChange={(e) => setDays(e.target.value)}>
           <option value="1">Last 24 h</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
         </select>
@@ -106,6 +105,7 @@ export default function CallsPage() {
         </select>
         <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={botOnly} onChange={(e) => setBotOnly(e.target.checked)} />Bot's windows only</label>
       </div>
+      <TodayTally t={tally} />
 
       <Card>
         <ul className="space-y-1 text-xs text-muted">

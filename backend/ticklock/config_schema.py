@@ -39,6 +39,11 @@ class Thresholds(BaseModel):
     chop_crossings: int = Field(4, ge=2, le=50)                   # PTB crossings in 5 min = chop
     calibration_shrink: float = Field(0.7, ge=0.0, le=1.0)        # weight on model vs market price
     called_size_fraction: float = Field(0.5, ge=0.0, le=1.0)      # CALLED entries use half of LOCKED size
+    # Anti-flip (D62). Defaults keep the original behaviour: a call reverses as soon as the other side
+    # reaches `called`, and a first call is made the second confidence reaches it.
+    flip_confidence: float = Field(0.75, ge=0.55, le=0.99)         # bar to reverse a call (the higher of this and called)
+    flip_hold_s: int = Field(0, ge=0, le=600)                      # the other side must hold that bar this long
+    call_hold_s: int = Field(0, ge=0, le=600)                      # the first call must hold `called` this long
 
     @model_validator(mode="after")
     def _ordered(self) -> Thresholds:

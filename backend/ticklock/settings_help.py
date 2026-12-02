@@ -42,6 +42,18 @@ HELP: dict[str, dict[str, Any]] = {
         "group": "calls", "label": "CALLED holds until", "unit": "pct",
         "what": "Once CALLED, the call stays CALLED until confidence drops below this (hysteresis), so it doesn't flicker on and off around the CALLED bar.",
         "higher": "Calls drop sooner when confidence wobbles.", "lower": "Calls stick even when confidence falls back. Must be ≤ CALLED at."},
+    "thresholds.flip_confidence": {
+        "group": "calls", "label": "Flip needs", "unit": "pct",
+        "what": "Confidence the other side needs before a CALLED call reverses (FLIPPED). Never below CALLED at; at 75% (the default) a call flips as soon as the other side is called. Every flip counts as wrong in Today's calls.",
+        "higher": "Fewer flips on wobbles; a call that really turns stays on the wrong side longer.", "lower": "No lower than CALLED at."},
+    "thresholds.flip_hold_s": {
+        "group": "calls", "label": "Flip must hold", "unit": "seconds",
+        "what": "How long the other side must stay at or above 'Flip needs' before the call reverses. 0 (default) flips at once.",
+        "higher": "Short wobbles no longer flip the call; a lasting reversal flips this much later.", "lower": "Flips at once (0)."},
+    "thresholds.call_hold_s": {
+        "group": "calls", "label": "First call must hold", "unit": "seconds",
+        "what": "How long confidence must stay at or above CALLED at before the first call of a window is made. 0 (default) calls at once.",
+        "higher": "Fewer shaky first calls, but they come later, when the price has usually moved.", "lower": "Calls at once (0)."},
     "thresholds.locked_confidence": {
         "group": "calls", "label": "LOCKED confidence", "unit": "pct",
         "what": "Confidence needed for a LOCKED (final) call. LOCKED also needs the index far enough from the price to beat (LOCKED distance). LOCKED calls never change and use full size.",

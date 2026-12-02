@@ -185,11 +185,13 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 
 ## 31. Redesign (D58)
 - [x] Design system, header and phone menu, Live cards, charts, page heads, sign-in; tests and build pass
-- [ ] Deployed; E2E passes; screenshot tour reviewed on real data (desktop + phone)
+- [x] Deployed (repo public, Actions free); E2E 28/28; screenshot tour reviewed on real data (desktop + phone)
   BLOCKED 2026-11-27 18:49 UTC: GitHub refused to start Actions jobs (account payment failed / spending limit). Owner: GitHub → Settings → Billing and plans. Then re-press deploy (ops/requests/deploy-frontend.json).
 
 ## 32. Actions minutes (D59)
 - [x] CI split (backend / frontend); estimated −8 to −9 billable minutes per dashboard-only push
+- [x] Owner made the repository public (D61): Actions minutes free; jobs run again
+
 - [ ] Owner: GitHub → Settings → Billing and plans (payment method or budget), then re-press deploy-frontend for D58
 
 ## 33. SquawkBot — second bot: price + time-left entries, stop-loss exits (D65–D69+)
