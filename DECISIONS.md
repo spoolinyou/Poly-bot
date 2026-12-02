@@ -1076,3 +1076,17 @@ equal columns. The full per-algo table stays on the market page.
   automated promotion path (the nightly backtest gate can't evaluate it; it stays in paper, stage
   "research", until a dedicated gate on its own paper record is written); the daily schedule on
   `main` writes a file this Engine refuses (safe; shown as "model file refused").
+
+## D65 — Model files named by their code; a second sample for the edge rules (2026-12-02)
+- PR #47 merged (owner: "merge the pr"): `main` = the deployed code, so the daily refit fits models the
+  Engine accepts. But any later change to the hashed research code would make the next daily run
+  (from `main`) write a refused file over the good one under the same name (the D63 failure again).
+  Now both files carry the code fingerprint in their name (`ensemble-model-v5-<code>.json`,
+  `research-m1-v1-<code>.json`): the Engine only reads the file fitted by its own code, and a run of
+  any other code writes a different file. Old files are left in place (a few hundred KB each).
+- M1's design (base columns) now lives in m1live itself instead of being imported from analysis.py,
+  and analysis.py left the fingerprint; the exact-equality test against analysis' M1 guards it.
+- Owner: "keep looking for more edges". The edge rules are re-scored on the walk-forward period
+  (earlier weeks, each block predicted by M1 fitted only on earlier blocks): report section
+  `edges_wf`. The feature screen and M1's penalty used that period, so it is a second sample, not a
+  clean holdout, and it is its own multiple-testing family.

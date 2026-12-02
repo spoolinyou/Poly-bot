@@ -1,5 +1,5 @@
 {
-  "reason": "D64: refit on the deployed commit and export the research model",
+  "reason": "D65: refit on the deployed commit; edge rules on the walk-forward period",
   "mode": "run",
   "days": 30,
   "rebuild": false
