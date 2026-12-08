@@ -163,3 +163,19 @@ Rules text template (every live market on 2026-10-27 and 2026-11-02 matched it):
   for API orders by ~0.6¢ at 50¢, never understates). ✅ docs; the live market list's coefficient after
   this change is to be re-read by the next health check.
 
+
+## Settlement records and the crypto listing (checked 2026-12-08, live)
+- `GET /v1/markets?…&closed=true` is ordered by market id (listing order), not by end time. ✅ live
+- Since 2026-12-06 the crypto category also lists `ASSET_PRICE_MARKET_TYPE_RANGE`, `…_ABOVE_BELOW`
+  (hourly, daily, weekly) and `…_ONE_TOUCH` markets: ~100 per coin and hour, listed up to 2 days ahead.
+  2026-12-06 12:00 → 12-08 12:00: 24,740 crypto markets, 4,137 of them Up/Down. ✅ live
+- A resolved Up/Down market has `endDate` ≈ 10–31 s after its window end (30 min after while pre-listed),
+  `status: MARKET_STATUS_RESOLVED`, `outcomes` `["Yes","No"]` and `outcomePrices` `["1","0"]` (Up paid) or
+  `["0","1"]` (Down paid). The payout agreed with settlement ≥ price to beat on all 3,157 windows that had
+  both, and each price to beat equalled the previous window's settlement (3,141/3,141). ✅ live
+- 151 windows (window ends 2026-12-06 22:50 → 12-07 01:00 UTC; 107 × 5 m, 36 × 15 m, 8 × 1 h, all coins)
+  were resolved with a settlement but `priceToBeat: null` (also from `GET /v1/market/slug/{slug}`); their
+  payout matches settlement vs the previous window's settlement 151/151. ✅ live. The Engine grades from
+  the payout (DECISIONS D74).
+- `GET /v1/markets/{slug}/settlement` answered `{"settlement": 0}` for a window that paid Down: it is the
+  Yes side's payout, not the index value. ✅ live (one market; not used for grading)

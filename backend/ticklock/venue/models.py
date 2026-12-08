@@ -7,6 +7,7 @@ tests/fixtures/venue, 2026-11-02).
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -56,6 +57,9 @@ class UpDownMarket:
     best_ask: Decimal | None
     listed_ms: int | None
     expires_ms: int | None
+    # The side the venue paid out ("UP"/"DOWN"), from `outcomePrices` once the market is RESOLVED
+    # (Yes = Up). Agrees with settlement ≥ price to beat on every market checked (D74).
+    resolved_outcome: str | None = None
     raw: dict[str, Any] = field(repr=False, compare=False, hash=False, default_factory=dict)
 
     @property
@@ -70,11 +74,19 @@ class UpDownMarket:
     def is_resolved(self) -> bool:
         return self.status == "MARKET_STATUS_RESOLVED" or self.settlement_price is not None
 
-    def outcome(self) -> str | None:
-        """'UP' / 'DOWN' once both stamped values exist (ties settle Up)."""
+    def stamped_outcome(self) -> str | None:
+        """'UP' / 'DOWN' from the two stamped values (ties settle Up), or None while either is missing."""
         if self.price_to_beat is None or self.settlement_price is None:
             return None
         return "UP" if self.settlement_price >= self.price_to_beat else "DOWN"
+
+    def outcome(self) -> str | None:
+        """'UP' / 'DOWN' once the market is settled: the side the venue paid when it has resolved the
+        market, else settlement ≥ price to beat when both are stamped. The two agreed on all 3,157
+        windows checked (2026-12-06..08); the venue's payout decides P&L, so it wins a disagreement,
+        which the Engine reports. On 2026-12-06/07 the venue resolved 151 windows with a settlement
+        but no price to beat; graded from the stamps alone they could never be graded (D74)."""
+        return self.resolved_outcome or self.stamped_outcome()
 
 
 def parse_market(m: dict[str, Any]) -> UpDownMarket | None:
@@ -111,8 +123,33 @@ def parse_market(m: dict[str, Any]) -> UpDownMarket | None:
         best_ask=dec(m.get("bestAskQuote")),
         listed_ms=parse_iso_ms(m.get("startDate")),
         expires_ms=parse_iso_ms(m.get("endDate")),
+        resolved_outcome=resolved_outcome(m),
         raw=m,
     )
+
+
+def resolved_outcome(m: dict[str, Any]) -> str | None:
+    """The side a RESOLVED Up/Down market paid: `outcomes` ["Yes","No"] (Yes = Up) with `outcomePrices`
+    exactly 1 and 0. Anything else (not resolved, unknown labels, a split or partial price) is None —
+    never a guess."""
+    if m.get("status") != "MARKET_STATUS_RESOLVED":
+        return None
+    try:
+        labels = m.get("outcomes")
+        prices = m.get("outcomePrices")
+        labels = json.loads(labels) if isinstance(labels, str) else labels
+        prices = json.loads(prices) if isinstance(prices, str) else prices
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(labels, list) or not isinstance(prices, list) or len(labels) != 2 or len(prices) != 2:
+        return None
+    paid = {str(lbl).strip().lower(): dec(p) for lbl, p in zip(labels, prices, strict=True)}
+    yes, no = paid.get("yes"), paid.get("no")
+    if yes == 1 and no == 0:
+        return "UP"
+    if yes == 0 and no == 1:
+        return "DOWN"
+    return None
 
 
 @dataclass(frozen=True)

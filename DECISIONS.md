@@ -1076,3 +1076,40 @@ equal columns. The full per-algo table stays on the market page.
   automated promotion path (the nightly backtest gate can't evaluate it; it stays in paper, stage
   "research", until a dedicated gate on its own paper record is written); the daily schedule on
   `main` writes a file this Engine refuses (safe; shown as "model file refused").
+
+## D74 — Settlement can't be held up by one odd window; grade from the side the venue paid (2026-12-08)
+- Owner: "Why are the final market positions not being recorded and the record not displaying on the
+  signal page". Cause (docs/failures.md 2026-12-08): the venue resolved 151 Up/Down windows (window ends
+  2026-12-06 22:50 → 12-07 01:00 UTC) with a `settlementPrice` but `priceToBeat: null`. The Engine graded
+  only when both were stamped and gave up (VOID) only on windows it could not find, so these waited for
+  ever and pinned the start of its settlement scan at 22:49. The scan lists by market id and stopped
+  after 10 pages; the venue's new range / above-below crypto markets (since 2026-12-06, ~100 per coin
+  and hour) grow that listing ~450 rows an hour, so from ~07:00 UTC on 12-07 every new 5 m / 15 m
+  window (and from ~21:00 every 1 h window) fell past page 10 and was voided 2 h after its end.
+- Outcome: `outcome()` is the side the venue paid (`outcomes` ["Yes","No"], `outcomePrices` exactly 1/0,
+  status RESOLVED; Yes = Up), else settlement ≥ price to beat as before. Checked on every Up/Down window
+  listed 2026-12-06 12:00 → 12-08 12:00: the two agree on all 3,157 that have both, and on the 151 the
+  payout agrees with settlement vs the previous window's settlement (= the price to beat, 3,141/3,141).
+  The payout decides P&L, so it wins a disagreement; the Engine emits a WARN when they differ.
+  Alternative rejected: grading the 151 from the price to beat seen while open — it is not the record
+  of what paid, and wasn't always seen.
+- Scan: looks back at most 15 min (from the oldest ungraded window) and only at resolved markets
+  (`endDateMax` = now + 2 min leaves out the thousands of pre-listed ones); a window it hasn't settled
+  90 s after its end is looked up by slug (8 a pass, each at most once a minute); seen or not, no result
+  2 h after the end → VOID. `last_list_truncated` logs a scan that hit its page cap. The upcoming-window
+  query's cap went from 5 to 20 pages (from :30 each hour its range holds the ~400 hourly markets that
+  expire then). Alternatives: more pages (only moves the cliff), a type filter on the listing (not
+  documented, UNVERIFIED).
+- Positions restored at start-up whose window the Engine no longer tracks were never closed (120 open
+  paper trades on 12-08). The settlement pass now closes them from the venue's result, a few a pass.
+- Repair (signals/resettle.py), once in the background 90 s after start, last 3 days: live records
+  with no outcome get outcome, result (D36 rules) and right/wrong; tracked windows with no record get
+  one rebuilt from the signal log (source `history`: their checkpoint reads were only in memory) and a
+  RESOLVED event; paper trades closed VOID at resolution get WIN/LOSS and P&L, and the Engine's paper
+  books are updated; market rows get status, settlement and outcome. Live trades are never touched.
+  Windows the venue hasn't resolved stay VOID. Idempotent.
+- Heartbeat shows `unsettled` (ended > 90 s, no result) and `orphan_positions`; the health check prints
+  void records per day so a repeat is seen within hours.
+- Tests: `tests/test_settlement_scan.py` (recorded payloads of a resolved window without a price to beat
+  and a normal Up window, the scan, look-ups, VOID, orphans, the disagreement warning, the books),
+  `tests/api/test_resettle_db.py` (repair against Postgres, a second run changes nothing).

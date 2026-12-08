@@ -107,6 +107,20 @@ PERP_EVERY_S = 30.0          # Kraken perpetual candles for the futures algo
 SEED_DELAY_S = 20.0
 ENSEMBLE_LATE_MS = 10_000    # a checkpoint read may come at most this long after the checkpoint
 EDGE_SLIPPAGE = 0.01         # as in the research (edge config SLIPPAGE)     # how often the algorithm ensemble re-votes on each open market (D38)
+# Settlement (D74): the scan of resolved markets looks back at most this far; a window it has not
+# settled this long after its end is looked up on its own (a few a pass, each at most once a minute);
+# with no result 2 hours after its end it is VOID.
+SETTLE_SCAN_LOOKBACK_MS = 15 * 60_000
+SETTLE_LOOKUP_AFTER_MS = 90_000
+SETTLE_LOOKUPS_PER_PASS = 8
+SETTLE_LOOKUP_EVERY_MS = 60_000
+SETTLE_GIVE_UP_MS = 2 * 3600_000
+RESETTLE_LOOKBACK_MS = 3 * 86_400_000   # once at start-up: re-settle windows voided in the last 3 days
+RESETTLE_DELAY_S = 90.0                 # after the start-up load (D55)
+
+
+def iso_z(ms: int) -> str:
+    return from_ms(ms).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def trace_for(slug: str) -> str:
@@ -143,6 +157,7 @@ class MarketCtx:
     p_hist: deque[tuple[float, float, float | None]] = field(default_factory=lambda: deque(maxlen=90))
     e_hist: deque[tuple[float, float]] = field(default_factory=lambda: deque(maxlen=20))   # (s, ensemble P(UP))
     status_checked_ms: int = 0        # last direct status check while a pre-listed window opens
+    settle_checked_ms: int = 0        # last direct settlement look-up of an ended window (D74)
     convention: str | None = None
     first_seen_ms: int = field(default_factory=now_ms)
     ledger: CallLedger = field(default_factory=CallLedger)
@@ -254,6 +269,8 @@ class Engine:
         self.discovery_ok_ms: int | None = None
         self.last_halt_logged: dict[str, str] = {}
         self.recent_signals: deque[dict[str, Any]] = deque(maxlen=40)   # the dashboard's signal feed
+        self.unsettled = 0                                    # ended windows still without a result after 90 s
+        self._orphan_checked: dict[str, int] = {}             # restored positions: last settlement look-up
         # Algorithm ensemble (D38): live inputs mirror what the recorder writes; the model comes from research.
         self.live_store = LiveStore()
         self.recorder.listener = self.live_store.on_rows
@@ -298,7 +315,7 @@ class Engine:
                  self._loop(self._health_check, 30.0), self._loop(self._spot_second, 1.0),
                  self._loop(self._refresh_balance, 30.0), self._loop(self._feed_health, 10.0),
                  self._loop(self._reload_control, 5.0), self._loop(self._probe_convention, 60.0), self._commands(),
-                 self.stallwatch.run()]
+                 self.stallwatch.run(), self._resettle(now_ms())]
         self._tasks = [asyncio.create_task(c) for c in coros]
         await self._stop.wait()
         for t in self._tasks:
@@ -824,27 +841,104 @@ class Engine:
                                         late=ENSEMBLE_LATE_MS / w)
 
     async def _settle_closed(self) -> None:
-        """Pick up official settlements for markets we tracked, then grade calls and close trades."""
-        pending = [c for c in self.markets.values() if not c.graded and c.market.window_end_ms < now_ms() - 5000]
-        if not pending:
+        """Pick up official settlements for markets we tracked, then grade calls and close trades.
+
+        D74: one scan of recently resolved markets (bounded look-back, resolved ones only), then a
+        direct look-up of each window the scan missed, a few per pass. Before, the scan started at the
+        oldest ungraded window and stopped after 10 pages; 151 windows the venue resolved without a
+        price to beat (2026-12-06/07) were never graded, pinned the scan's start, and from then on
+        every newer 5 m / 15 m window fell past page 10 and was voided after 2 hours."""
+        at = now_ms()
+        pending = [c for c in self.markets.values() if not c.graded and c.market.window_end_ms < at - 5000]
+        orphans = [p for p in self.positions.values() if p.slug not in self.markets and p.qty > 0]
+        self.unsettled = sum(1 for c in pending if at - c.market.window_end_ms > SETTLE_LOOKUP_AFTER_MS)
+        if not pending and not orphans:
             return
-        since = from_ms(min(c.market.window_end_ms for c in pending) - 60_000).strftime("%Y-%m-%dT%H:%M:%SZ")
-        try:
-            closed = await self.client.list_updown_markets(closed=True, end_date_min=since, max_pages=10)
-        except VenueError as exc:
-            log.warning("settlement scan failed: %s", exc)
-            return
-        by_slug = {mk.slug: mk for mk in closed}
+        found: dict[str, UpDownMarket] = {}
+        if pending:
+            lo = max(min(c.market.window_end_ms for c in pending), at - SETTLE_SCAN_LOOKBACK_MS) - 60_000
+            # endDate is ~10 s after the window end once resolved, 30 min after it while pre-listed: the
+            # upper bound leaves out the thousands of pre-listed windows.
+            try:
+                closed = await self.client.list_updown_markets(closed=True, end_date_min=iso_z(lo),
+                                                               end_date_max=iso_z(at + 120_000), max_pages=10)
+            except VenueError as exc:
+                log.warning("settlement scan failed: %s", exc)
+                return
+            if getattr(self.client, "last_list_truncated", False):
+                log.warning("settlement scan stopped at 10 pages; windows it missed are looked up one by one")
+            found = {mk.slug: mk for mk in closed}
+        # Graded from the scan; what it missed is looked up directly, the longest-unchecked first.
+        missed: list[MarketCtx] = []
         for ctx in pending:
-            mk = by_slug.get(ctx.slug)
-            if mk is None:
-                # Very old and never seen as closed: give up after 2 hours (VOID).
-                if now_ms() - ctx.market.window_end_ms > 2 * 3600_000:
-                    await self._grade(ctx, None)
+            mk = found.get(ctx.slug)
+            if mk is not None:
+                self._take_settlement(ctx, mk)
+            if ctx.market.outcome() is not None:
+                await self._grade(ctx, ctx.market.outcome())
+            elif at - ctx.market.window_end_ms >= SETTLE_LOOKUP_AFTER_MS:
+                missed.append(ctx)
+        budget = SETTLE_LOOKUPS_PER_PASS
+        missed.sort(key=lambda c: c.settle_checked_ms)
+        for ctx in missed:
+            if budget > 0 and at - ctx.settle_checked_ms >= SETTLE_LOOKUP_EVERY_MS:
+                budget -= 1
+                ctx.settle_checked_ms = at
+                try:
+                    mk2 = await self.client.get_market(ctx.slug)
+                except VenueError as exc:
+                    log.debug("settlement look-up %s failed: %s", ctx.slug, exc)
+                    mk2 = None
+                if mk2 is not None:
+                    self._take_settlement(ctx, mk2)
+                    if ctx.market.outcome() is not None:
+                        await self._grade(ctx, ctx.market.outcome())
+                        continue
+            # Seen or not, a window with no result 2 hours after its end is VOID: it must never wait
+            # for ever and hold up the others.
+            if at - ctx.market.window_end_ms > SETTLE_GIVE_UP_MS:
+                await self._grade(ctx, None)
+        await self._settle_orphans(orphans, budget, at)
+
+    @staticmethod
+    def _take_settlement(ctx: MarketCtx, mk: UpDownMarket) -> None:
+        """The venue's view of a closed window, keeping the price to beat it published while the window
+        was open if the closed listing no longer carries one."""
+        if mk.price_to_beat is None and ctx.market.price_to_beat is not None:
+            mk = dataclasses.replace(mk, price_to_beat=ctx.market.price_to_beat)
+        ctx.market = mk
+
+    async def _settle_orphans(self, orphans: list[OpenPosition], budget: int, at: int) -> None:
+        """Positions restored at start-up whose window the Engine no longer tracks (it ended before the
+        restart) are closed from the venue's result, a few per pass. Before D74 they stayed open."""
+        for pos in sorted(orphans, key=lambda p: self._orphan_checked.get(p.slug, 0)):
+            if budget <= 0:
+                return
+            if at - self._orphan_checked.get(pos.slug, 0) < SETTLE_LOOKUP_EVERY_MS:
                 continue
-            ctx.market = mk
-            if mk.settlement_price is not None and mk.price_to_beat is not None:
-                await self._grade(ctx, mk.outcome())
+            budget -= 1
+            self._orphan_checked[pos.slug] = at
+            try:
+                mk = await self.client.get_market(pos.slug)
+            except VenueError as exc:
+                log.debug("settlement look-up %s failed: %s", pos.slug, exc)
+                continue
+            if mk is None or mk.window_end_ms > at - 5000:
+                continue                     # still open: discovery will pick the window up
+            outcome = mk.outcome()
+            if outcome is None and at - mk.window_end_ms <= SETTLE_GIVE_UP_MS:
+                continue
+            for key, p in list(self.positions.items()):
+                if p.slug != pos.slug:
+                    continue
+                if outcome is None:
+                    await self._close(p, "RESOLVED", "VOID", Decimal(0), "market voided / no settlement")
+                else:
+                    win = p.side == outcome
+                    await self._close(p, "RESOLVED", "WIN" if win else "LOSS",
+                                      (p.qty if win else Decimal(0)) - p.cost, f"outcome {outcome}")
+                self.positions.pop(key, None)
+            self._orphan_checked.pop(pos.slug, None)
 
     async def _grade(self, ctx: MarketCtx, outcome: str | None) -> None:
         ctx.graded = True
@@ -867,6 +961,14 @@ class Engine:
                                       trace_id=trace_for(mk.slug),
                                       fix="Check docs/market-mechanics.md §2; the window convention may have changed.")
         ctx.convention = conv
+        stamped = mk.stamped_outcome()
+        if mk.resolved_outcome and stamped and mk.resolved_outcome != stamped:
+            await events.emit("SYSTEM", "WARN", f"Venue paid {mk.resolved_outcome} on {mk.slug} but settlement vs "
+                              f"price to beat says {stamped}", trace_id=trace_for(mk.slug),
+                              reason=f"settlement {mk.settlement_price}, price to beat {mk.price_to_beat}; graded "
+                                     f"{mk.resolved_outcome} (the side that paid)",
+                              fix="Check docs/market-mechanics.md §2 and the market's rules: the outcome rule may "
+                                  "have changed.")
         async with session_scope() as s:
             await upsert_market(s, mk, ctx.spec, convention_check=conv)
             first = ctx.call.first_side
@@ -1088,6 +1190,34 @@ class Engine:
                                   reason="their first call is now the window's real first call, from the signal log")
         except Exception as exc:
             log.warning("call record repair skipped: %s", exc)
+
+    async def _resettle(self, started_ms: int) -> None:
+        """Once after start-up: windows of the last 3 days that were voided or never graded while the
+        settlement scan was stuck get the venue's result back (signals/resettle.py, D74). Runs in the
+        background after the start-up load (D55), one venue look-up every 0.25 s; never stops the Engine."""
+        from ticklock.signals.resettle import resettle
+        await asyncio.sleep(RESETTLE_DELAY_S)
+        try:
+            out = await resettle(self.client.get_market, from_ms(started_ms - RESETTLE_LOOKBACK_MS),
+                                 from_ms(started_ms - 60_000), list(self.runtime.record_windows))
+        except Exception as exc:
+            log.warning("re-settling skipped: %s", exc)
+            return
+        for sid, closed_at, pnl in out.trades:          # the paper books were loaded with these at $0
+            book = self.paper_books.get(sid)
+            if book is None:
+                continue
+            t = next((c for c in book.closed if c.closed_at == closed_at and c.pnl == 0), None)
+            if t is not None:
+                t.pnl = pnl
+                book.realized += pnl
+        if out.records or out.rebuilt or out.trades:
+            await events.emit("SYSTEM", "INFO", f"Re-settled {out.records} voided call record(s), rebuilt "
+                              f"{out.rebuilt}, re-paid {len(out.trades)} paper trade(s)", fault=False,
+                              reason="windows voided or never graded while the settlement scan was stuck (D74); "
+                                     f"{out.unresolved} still have no result at the venue",
+                              data={"records": out.records, "rebuilt": out.rebuilt, "trades": len(out.trades),
+                                    "unresolved": out.unresolved, "looked_up": out.looked_up})
 
     async def _recover_call_state(self, ctx: MarketCtx) -> None:
         """After a restart, a window already under way gets back what was called in it before: the
@@ -1672,6 +1802,11 @@ class Engine:
         self._hb_loop_t = loop_t
         await self.bus.heartbeat(now_ms(), {"mode": "live" if self.live_enabled else "paper",
                                             "kill": self.health.kill_switch, "markets": len(self.markets),
+                                            # ended windows still without a result after 90 s; restored
+                                            # positions whose window is no longer tracked (D74)
+                                            "unsettled": self.unsettled,
+                                            "orphan_positions": sum(1 for p in self.positions.values()
+                                                                    if p.slug not in self.markets),
                                             "recorder_rows": self.recorder.rows_written,
                                             "recorder_errors": self.recorder.write_errors,
                                             "loop_lag_ms": round(self.loop_lag_ms or 0.0, 1),

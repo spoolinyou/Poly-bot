@@ -144,4 +144,5 @@ def market_from_row(r: m.Market) -> UpDownMarket:
         price_to_beat=r.price_to_beat, settlement_price=r.settlement_price, price_decimals=r.price_decimals,
         status=r.status, ep3_status="", active=False, closed=True, fee_coefficient=r.fee_coefficient,
         tick_size=r.tick_size, min_qty=r.min_qty, best_bid=None, best_ask=None, listed_ms=None, expires_ms=None,
+        resolved_outcome=r.outcome if r.outcome in ("UP", "DOWN") else None,   # rows graded from the venue's result (D74)
     )

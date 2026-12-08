@@ -414,3 +414,23 @@ FIX:            versioned model file name (D63), test that an unversioned file c
                 refit on the deployed commit.
 GENERALIZES TO: anything a scheduled job writes must be keyed to the code that reads it; a check that
                 refuses bad input is not enough if the bad input can replace the good one.
+
+## 2026-12-08 — Calls voided and positions not closed: one odd venue window pinned the settlement scan
+TRIED:          owner: final market positions not recorded; the record not showing.
+OBSERVED:       health checks: graded 5 m windows on 12-07 (Indiana) stuck at 90 from 08:11 UTC on, 15 m at 34,
+                1 h at 62 by 02:00 UTC 12-08; call_records rows still written (+825 5 m in 17.8 h) but with no
+                outcome; Engine markets in memory 88 → 259 → 303; 120 open paper trades.
+ROOT CAUSE:     the venue resolved 151 Up/Down windows (12-06 22:50 → 12-07 01:00 UTC) with `priceToBeat: null`
+                (live API, 2026-12-08). The Engine graded only with both stamps and voided only windows it
+                couldn't find: these waited for ever and pinned its scan's start. The listing is ordered by
+                market id and the scan stopped at 10 pages; with the venue's new range / above-below markets
+                (~450 rows an hour) a replay of the listing puts the newest 5 m / 15 m windows past row 1,000
+                from 07:00 UTC 12-07 and 1 h from ~21:00 — the hours the server's counts show. Missed windows
+                were voided after 2 h: no graded calls, paper positions closed VOID at $0; the 151's
+                positions stayed open (restored positions whose window had ended were never closed either).
+FIX:            D74 — grade from the side the venue paid (`outcomePrices`), bounded resolved-only scan with
+                per-window look-ups, VOID after 2 h whether found or not, close orphaned positions, a
+                one-off background repair of the last 3 days. Tests in tests/test_settlement_scan.py and
+                tests/api/test_resettle_db.py.
+GENERALIZES TO: a wait on outside data needs a deadline in every branch, not only the "not found" one; and a
+                scan whose start is set by its oldest item must not have a fixed page cap.

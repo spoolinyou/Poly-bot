@@ -149,6 +149,7 @@ class VenueClient:
         self.limiter = RateLimiter()
         self.stats = CallStats()
         self.on_error = on_error
+        self.last_list_truncated = False          # the last list_updown_markets stopped at its page cap
         self._trading_enabled = False
         self._http = httpx.AsyncClient(
             transport=transport, timeout=timeout_s,
@@ -218,7 +219,12 @@ class VenueClient:
 
     async def list_updown_markets(self, closed: bool = False, end_date_min: str | None = None,
                                   max_pages: int = 40, end_date_max: str | None = None) -> list[UpDownMarket]:
+        """Up/Down markets from the crypto listing, ordered by market id (listing order), at most
+        `max_pages` pages of 100. The listing also holds the venue's other crypto markets (range,
+        above/below, one-touch: ~100 per coin and hour since 2026-12-06), so a page cap can cut Up/Down
+        markets off: `last_list_truncated` says whether this call stopped at the cap (D74)."""
         out: list[UpDownMarket] = []
+        self.last_list_truncated = False
         for page in range(max_pages):
             batch = await self.list_markets_page(offset=page * 100, closed=closed, end_date_min=end_date_min,
                                                  end_date_max=end_date_max)
@@ -228,6 +234,8 @@ class VenueClient:
                     out.append(parsed)
             if len(batch) < 100:
                 break
+        else:
+            self.last_list_truncated = True
         return out
 
     async def list_upcoming_updown(self, now_ms_: int, ahead_s: int = 180) -> list[UpDownMarket]:
@@ -237,8 +245,10 @@ class VenueClient:
         lo = now_ms_ // 1000 + 1800
         hi = lo + 3600 + ahead_s
         fmt = "%Y-%m-%dT%H:%M:%SZ"
+        # 20 pages: from half past each hour the range also holds the ~400 hourly range / above-below
+        # markets that expire at :30 (D74); 5 pages could cut the next Up/Down windows off.
         found = await self.list_updown_markets(closed=True, end_date_min=time.strftime(fmt, time.gmtime(lo)),
-                                               end_date_max=time.strftime(fmt, time.gmtime(hi)), max_pages=5)
+                                               end_date_max=time.strftime(fmt, time.gmtime(hi)), max_pages=20)
         return [mk for mk in found if 0 < mk.window_start_ms - now_ms_ <= ahead_s * 1000]
 
     async def get_market(self, slug: str) -> UpDownMarket | None:
