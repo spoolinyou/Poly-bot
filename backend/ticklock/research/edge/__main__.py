@@ -1,4 +1,4 @@
-"""CLI: `python -m ticklock.research.edge run|show|dips|flips|selftest`."""
+"""CLI: `python -m ticklock.research.edge run|show|dips|flips|audit|exits|squawk|selftest`."""
 
 from __future__ import annotations
 
@@ -38,6 +38,12 @@ def main(argv: list[str] | None = None) -> int:
     ex = sub.add_parser("exits", help="buy at the call, sell early: replayed on recorded markets, train/test (D64)")
     ex.add_argument("--out", default=DEFAULT_OUT)
     ex.add_argument("--days", type=int, default=14)
+    q = sub.add_parser("squawk", help="SquawkBot backtest on the recorded books (D67): holdout P&L, optional sweep")
+    q.add_argument("--out", default=DEFAULT_OUT)
+    q.add_argument("--days", type=int, default=30)
+    q.add_argument("--sweep", action="store_true", help="sweep the research grid on the in-sample slice, then "
+                                                         "judge each pick once on the holdout")
+    q.add_argument("--show", action="store_true", help="print the last saved report instead of running")
     sub.add_parser("selftest", help="run the pipeline on simulated markets (no database)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stderr)
@@ -69,6 +75,24 @@ def main(argv: list[str] | None = None) -> int:
         rep = dips.main_run(a.out, a.days)
         print("\n".join(dips.report_lines(rep)[:6]))
         print("EDGE_DIPS_OK" if rep.get("rows") else "EDGE_DIPS_EMPTY")
+        return 0
+    if a.cmd == "squawk":
+        import asyncio
+
+        from ticklock.research import squawk_sim
+        f = Path(a.out) / "squawk.json"
+        if a.show:
+            if not f.exists():
+                print("no SquawkBot backtest yet")
+                return 1
+            print(squawk_sim.text_report(json.loads(f.read_text())))
+            return 0
+        rep = asyncio.run(squawk_sim.cli_run(days=a.days, sweep=a.sweep))
+        Path(a.out).mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(rep, default=str))
+        print(squawk_sim.text_report(rep))
+        n = sum(st["holdout"]["headline"]["n"] for st in rep["strategies"].values())
+        print("SQUAWK_SIM_OK" if n else "SQUAWK_SIM_EMPTY")
         return 0
     if a.cmd == "exits":
         from ticklock.research import exitsim

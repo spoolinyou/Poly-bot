@@ -38,6 +38,10 @@ def hard_limits() -> dict[str, str | float]:
         "locked_min_confidence": hard_rules.LOCKED_MIN_CONFIDENCE_FLOOR, "locked_min_sigma": hard_rules.LOCKED_MIN_SIGMA_FLOOR,
         "resting_max_wait_s": hard_rules.RESTING_MAX_WAIT_S, "resting_min_seconds_left": hard_rules.RESTING_MIN_SECONDS_LEFT,
         "min_edge_floor": str(hard_rules.MIN_EDGE_FLOOR),
+        "live_exits_enabled": "on" if hard_rules.LIVE_EXITS_ENABLED else "off (sells before resolution unverified)",
+        "squawk_min_seconds_left": hard_rules.SQUAWK_MIN_SECONDS_LEFT,
+        "stop_confirm_min_ms": hard_rules.STOP_CONFIRM_MIN_MS,
+        "exit_rest_min_seconds_left": hard_rules.EXIT_REST_MIN_SECONDS_LEFT,
     }
 
 

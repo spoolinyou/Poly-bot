@@ -27,3 +27,8 @@ when a request file in `ops/requests/` changes on a `claude/*` branch:
 A request file only picks a button and its inputs from a fixed list; it can't
 run arbitrary commands. Every request is a commit, so there's a full audit
 trail. Workflows never turn on live trading.
+
+**Merging `main` into a `claude/*` branch:** keep the branch's own request files in the merge commit
+(`git checkout HEAD -- ops/requests` before `git commit`), otherwise the merge carries `main`'s newer
+request files into the push and presses those buttons (docs/failures.md, 2026-12-02). Press a button
+only with its own commit.

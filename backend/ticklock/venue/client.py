@@ -80,6 +80,8 @@ def validate_order(req: OrderRequest, min_qty: Decimal = Decimal("0.01")) -> Non
         raise OrderRefused("limit-only rule disabled")
     if req.intent not in INTENTS:
         raise OrderRefused(f"unknown intent {req.intent}")
+    if req.intent in hard_rules.EXIT_INTENTS and not hard_rules.LIVE_EXITS_ENABLED:
+        raise OrderRefused("sells before resolution are not verified on the venue (LIVE_EXITS_ENABLED is off)")
     if req.tif not in TIFS:
         raise OrderRefused(f"time in force {req.tif} not allowed")
     if not (hard_rules.MIN_PRICE <= req.price <= hard_rules.MAX_PRICE):

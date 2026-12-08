@@ -28,9 +28,6 @@ from ticklock.research.edge.dataset import assign_split
 from ticklock.research.edge.stats import cluster_mean, fit_logit, logloss, pnl_per_contract, share_ci, sigmoid
 
 MODEL_VERSION = 5                 # 5: combiner weights are never negative (2026-11-27)
-# The file name carries the version, so a research job running older code (the daily schedule runs
-# from the default branch) writes a file this Engine never reads instead of replacing its model (D63).
-MODEL_FILE = f"ensemble-model-v{MODEL_VERSION}.json"
 # The Engine applies a model only if the code that fitted it computes features and votes exactly as
 # the Engine's own deployed code does (same files, byte for byte), and only while it is fresh.
 CODE_FILES = ("features.py", "series.py", "dataset.py", "livedata.py", "ensemble.py", "config.py")
@@ -50,6 +47,12 @@ def code_version() -> str:
         h.update(name.encode())
         h.update((here / name).read_bytes())
     return h.hexdigest()[:16]
+
+
+# The file name carries the version and the code it was fitted by, so a research job running other
+# code (the daily schedule runs from the default branch) writes a file this Engine never reads
+# instead of replacing its model (D63, D64).
+MODEL_FILE = f"ensemble-model-v{MODEL_VERSION}-{code_version()}.json"
 
 
 @dataclass(frozen=True)

@@ -41,6 +41,7 @@ from ticklock.engine.live import (
 from ticklock.engine.recorder import Recorder
 from ticklock.engine.seed import SEED_SLICE_S, SeedArrays
 from ticklock.engine.seed import fetch_in_child as seed_fetch_in_child
+from ticklock.engine.squawk_desk import SQUAWK_IDS, SquawkDesk
 from ticklock.engine.stallwatch import StallWatch
 from ticklock.eventsink import store_and_notify
 from ticklock.execution.brokers import PROBE_METHOD, Entry, FillReport, LiveBroker, PaperBroker, stored_convention_ok
@@ -67,6 +68,8 @@ from ticklock.risk.engine import (
     evaluate_breakers,
     exposure_check,
     halt_reasons,
+    macro_active,
+    market_risk_reasons,
 )
 from ticklock.risk.sizing import shrink, size_trade
 from ticklock.settings import Settings, get_settings
@@ -84,7 +87,16 @@ from ticklock.signals.engine import (
 from ticklock.signals.flipwatch import flip_watch
 from ticklock.signals.ledger import CallLedger, merge_restored, reads_from_log, side_price
 from ticklock.store import current_settings, get_control, set_control, upsert_market
-from ticklock.strategies import CANDIDATES, EntryContext, StrategySpec, decide, may_enter, specs_for
+from ticklock.strategies import (
+    CANDIDATES,
+    CRACKERBOT,
+    EntryContext,
+    StrategySpec,
+    decide,
+    live_block_reason,
+    may_enter,
+    specs_for,
+)
 from ticklock.timeutil import from_ms, now_ms, ntp_offset_ms
 from ticklock.venue.auth import VenueSigner
 from ticklock.venue.client import VenueError, make_client
@@ -97,7 +109,7 @@ log = logging.getLogger("ticklock.engine")
 MARKET_OPEN = "MARKET_STATUS_OPEN"
 UPCOMING_AHEAD_S = 180     # load the next window this long before it opens (D37)
 ENSEMBLE_EVERY_S = 5.0
-OWN_PROBABILITY = {"algo_ensemble", "research_edge"}   # strategies trading on their own P(UP), held to settlement
+OWN_PROBABILITY = {"algo_ensemble", "research_edge", "research_edge_2c"}   # strategies trading on their own P(UP), held to settlement
 CP_SLACK = 0.02               # a research checkpoint is read within 2% of the window after it (6 s on 5 min, D64)
 RESEARCH_HORIZONS = ("5m",)   # the research model beats the price only there (D64)
 RESEARCH_MAX_CP = 0.25        # the paper strategy only uses the early checkpoints
@@ -245,6 +257,7 @@ class Engine:
         self.positions: dict[tuple[str, str], OpenPosition] = {}
         self.resting: dict[tuple[str, str], RestingOrder] = {}     # patient entries waiting to fill
         self.paper_books: dict[str, PaperBook] = {}
+        self.squawk = SquawkDesk(self)                             # SquawkBot (D67), paper only
         self.strategy_stage: dict[str, str] = {c.id: "research" for c in CANDIDATES}
         self.live_enabled = False
         self.live_balance: dict[str, Decimal] | None = None
@@ -372,6 +385,7 @@ class Engine:
                                      status_reason="New candidate: collecting data (paper, research stage)."))
             # restore paper books from closed paper trades
             trades = (await s.execute(select(m.BotTrade).where(m.BotTrade.mode == "paper"))).scalars().all()
+            squawk_open = [t for t in trades if t.closed_at is None and t.strategy_id in SQUAWK_IDS]
             for spec in CANDIDATES:
                 self.paper_books[spec.id] = PaperBook(self.paper_start, peak=self.paper_start)
             for t in trades:
@@ -409,6 +423,10 @@ class Engine:
                 await set_control(s, "no_side_convention", {"value": "unknown", "at_ms": now_ms(),
                                                             "detail": {"discarded": conv}}, "bot")
                 discarded_convention = conv.get("value")
+        restored = await self.squawk.restore(squawk_open)
+        if restored:
+            await events.emit("TRADE", "INFO", f"SquawkBot: {restored} open paper position(s) restored after the restart",
+                              fault=False, reason="resting floor sells re-placed where one was resting (paper)")
         if discarded_convention:
             await events.emit("ORDER", "WARN", "Stored NO-side order format discarded: it came from an older probe "
                               "that could not tell the two readings apart", data={"discarded": discarded_convention},
@@ -506,6 +524,7 @@ class Engine:
         canceled = await self.live.cancel_all() if self.signer else 0
         for key, o in list(self.resting.items()):
             await self._end_resting(key, o, "CANCELED", "kill switch")
+        await self.squawk.halt_all("kill switch")
         await events.emit("RISK", "CRITICAL", "Kill switch: all trading stopped and open orders canceled",
                           actor=by, reason=reason or "kill switch turned on",
                           data={"canceled_orders": canceled},
@@ -928,8 +947,15 @@ class Engine:
             outcome = mk.outcome()
             if outcome is None and at - mk.window_end_ms <= SETTLE_GIVE_UP_MS:
                 continue
+            if any((sid, pos.slug) in self.squawk.markets for sid in SQUAWK_IDS):
+                # SquawkBot's positions settle through its desk (partial exits, floor sells, its rows)
+                try:
+                    await self.squawk.on_settle(MarketCtx(mk, parse_rules(mk), MarketCall(mk.slug)), outcome)
+                except Exception:
+                    log.exception("SquawkBot settlement of restored %s failed", pos.slug)
+                    continue
             for key, p in list(self.positions.items()):
-                if p.slug != pos.slug:
+                if p.slug != pos.slug or key in self.squawk.markets:
                     continue
                 if outcome is None:
                     await self._close(p, "RESOLVED", "VOID", Decimal(0), "market voided / no settlement")
@@ -1045,43 +1071,18 @@ class Engine:
         cond = Conditions()
         cond.halt_reasons = halt_reasons(feeds=self._required_feeds(mk.asset), health=self.health, at_ms=at,
                                          rule_ok=ctx.spec.tradeable, rule_reason=ctx.spec.reason, book=ctx.book)
-        th = self.runtime.thresholds
-        vol = self.vols[mk.asset]
-        spike = vol.spike_ratio()
-        if spike is not None and spike >= th.vol_spike_ratio:
-            cond.risk_reasons.append(f"volatility spike ({spike:.1f}× normal)")
-        if ctx.book is not None:
-            spread = ctx.book.spread
-            if spread is None:
-                cond.risk_reasons.append("one-sided book")
-            elif spread > th.max_spread:
-                cond.risk_reasons.append(f"wide spread ({spread * 100:.0f}¢)")
-            depth = ctx.book.depth("bid", 5) + ctx.book.depth("ask", 5)
-            if depth < th.min_book_depth:
-                cond.risk_reasons.append(f"thin book ({depth:.0f} contracts)")
-            else:
-                # Hard rule: spoof-like size (appears and vanishes fast) is ignored. Trading is blocked
-                # when what is left is too thin to trade against — not merely because levels flicker,
-                # which a normally re-quoted book does most of the time (DECISIONS D30).
-                stable = self.spoof.stable_depth(ctx.book, at)
-                ctx.stable_depth = float(stable)
-                if stable < th.min_book_depth:
-                    cond.risk_reasons.append(f"spoof-like liquidity (only {stable:.0f} stable contracts)")
-        else:
-            cond.risk_reasons.append("no order book yet")
-        recent = sum(1 for t in ctx.crossings if at - t <= 300_000)
-        if recent >= th.chop_crossings:
-            cond.risk_reasons.append(f"chop at the strike ({recent} crossings in 5 min)")
-        burst = sum(1 for t in ctx.trade_times if at - t <= 10_000)
-        if burst >= 60:
-            cond.risk_reasons.append(f"abnormal activity ({burst} trades in 10 s)")
-        for ev in self.runtime.macro_events:
-            try:
-                t = int(datetime.fromisoformat(ev.at_utc.replace("Z", "+00:00")).timestamp() * 1000)
-            except ValueError:
-                continue
-            if t - ev.before_min * 60_000 <= at <= t + ev.after_min * 60_000:
-                cond.risk_reasons.append(f"macro event: {ev.name}")
+        book = ctx.book
+
+        def stable() -> Decimal:
+            assert book is not None
+            depth = self.spoof.stable_depth(book, at)
+            ctx.stable_depth = float(depth)
+            return depth
+        cond.risk_reasons += market_risk_reasons(
+            th=self.runtime.thresholds, book=book, stable_depth=stable, spike=self.vols[mk.asset].spike_ratio(),
+            crossings_5m=sum(1 for t in ctx.crossings if at - t <= 300_000),
+            trades_10s=sum(1 for t in ctx.trade_times if at - t <= 10_000),
+            macro=macro_active(self.runtime.macro_events, at))
         ctx.flicker = self.spoof.recently_spoofed(mk.slug, at)
         return cond
 
@@ -1173,6 +1174,8 @@ class Engine:
                                   "confidence": sig.confidence, "z": fv.z if fv else None}
             if any(k[1] == ctx.slug for k in self.resting):
                 await self._manage_resting(ctx, cond, at)
+            if mk.horizon in ("5m", "15m", "1h"):
+                await self.squawk.on_tick(ctx, cond, sig, at)      # SquawkBot: its own profiles per window
             if mk.horizon in self.runtime.windows:
                 await self._maybe_trade(ctx, sig, at)
                 await self._maybe_exit(ctx, at)
@@ -1356,6 +1359,8 @@ class Engine:
 
     def _mode_for(self, spec: StrategySpec) -> tuple[str, str]:
         stage = self.strategy_stage.get(spec.id, "research")
+        if live_block_reason(spec.id):
+            return "paper", stage          # hard rule: this strategy can't trade live (LIVE_EXITS_ENABLED off)
         if stage == "live" and self.live_enabled and self.signer is not None and not self.health.kill_switch:
             return "live", stage
         return "paper", stage
@@ -1369,6 +1374,8 @@ class Engine:
         mk = ctx.market
         theta = mk.fee_coefficient or DEFAULT_TAKER_THETA
         for spec in specs_for(self.runtime):
+            if spec.bot != CRACKERBOT:
+                continue                  # SquawkBot trades from its own path (_squawk)
             key = (spec.id, mk.slug)
             ectx = EntryContext(sig, mk.horizon, ctx.fv.seconds_left, mk.window_s, key in self.positions,
                                 ctx.p_spot, ctx.p_index_only,
@@ -1465,7 +1472,7 @@ class Engine:
                 again = decide(spec, EntryContext(ctx.signal, mk.horizon, ctx.fv.seconds_left, mk.window_s, False,
                                                   None, None, None, None,
                                                   priced if spec.id == "algo_ensemble" else None, t2,
-                                                  priced if spec.id == "research_edge" else None),
+                                                  priced if spec.id.startswith("research_edge") else None),
                                self.runtime.thresholds.called_size_fraction)
             still_ok = ctx.signal is not None and may_enter(ctx.signal) and again is not None
             same_side = again is not None and again.side == sig.side
@@ -1479,7 +1486,7 @@ class Engine:
             return
         limit = decision.limit
         cfg = self.runtime.entry
-        if cfg.mode == "patient" and spec.id != "research_edge":   # its read holds only at the checkpoint
+        if cfg.mode == "patient" and not spec.id.startswith("research_edge"):   # its read holds only at the checkpoint
             quote = self._side_ask(book, sig.side or "UP")
             target = limit_for(quote, decision.limit, cfg)   # side terms (max_price is YES terms)
             if target is None or quote is None:
@@ -1694,6 +1701,8 @@ class Engine:
                 continue    # live exits are left to resolution until exit fills are verified live
             if pos.strategy_id in OWN_PROBABILITY:
                 continue    # judged on the model's view it would be sold against its own; held to settlement
+            if pos.strategy_id in SQUAWK_IDS:
+                continue    # SquawkBot has its own exits (stop, floor, take-profit)
             hold = p_up if pos.side == "UP" else 1 - p_up
             bid = ctx.book.best_bid if pos.side == "UP" else (Decimal(1) - ctx.book.best_ask
                                                                if ctx.book.best_ask is not None else None)
@@ -1709,6 +1718,7 @@ class Engine:
                 self.positions.pop(key, None)
 
     async def _close_positions(self, ctx: MarketCtx, outcome: str | None) -> None:
+        await self.squawk.on_settle(ctx, outcome)            # partial exits, floor sells, triggers graded
         for key, o in list(self.resting.items()):
             if o.slug == ctx.slug:
                 await self._end_resting(key, o, "EXPIRED", "window settled")
@@ -1977,7 +1987,8 @@ class Engine:
             books[sid] = {"equity": str(b.equity), "realized": str(b.realized),
                           "today": str(sum((t.pnl for t in b.closed if t.closed_at >= day_start), Decimal(0))),
                           "breakers": br.reasons, "size_multiplier": str(br.size_multiplier),
-                          "stage": self.strategy_stage.get(sid, "research")}
+                          "stage": self.strategy_stage.get(sid, "research"),
+                          "bot": next((c.bot for c in CANDIDATES if c.id == sid), CRACKERBOT)}
         exposure: dict[str, dict[str, str]] = {"paper": {}, "live": {}}
         for p in list(self.positions.values()):
             bucket: dict[str, str] = exposure[p.mode]
@@ -1996,6 +2007,7 @@ class Engine:
                          "limit": str(o.limit), "ask_at_call": str(o.quote_at_call), "contracts": str(o.contracts),
                          "placed_ms": o.placed_ms, "expires_ms": o.expires_ms} for o in list(self.resting.values())],
             "exposure": exposure, "settings_version": self.settings_version,
+            "squawk": self.squawk.snapshot(),
             "config_hash": self.runtime.config_hash(), "no_side_convention": self.live.no_side_convention,
         }
 

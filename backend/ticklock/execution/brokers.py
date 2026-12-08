@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Protocol
 
+from ticklock import hard_rules
 from ticklock.risk.sizing import levels_for_side, walk
 from ticklock.venue.client import OrderRequest, VenueClient, VenueError
 from ticklock.venue.fees import order_fee_bound
@@ -110,6 +111,29 @@ class LiveBroker:
             return OrderRequest(entry.slug, "ORDER_INTENT_BUY_SHORT", entry.limit, entry.contracts, entry.tif,
                                 post_only=entry.post_only, good_till_ms=entry.good_till_ms)
         return None
+
+    def exit_request(self, slug: str, side: str, contracts: Decimal, limit: Decimal, tif: str,
+                     good_till_ms: int | None = None) -> OrderRequest | None:
+        """The venue order that would close `contracts` of a held position at ≥ `limit` (side terms), or None
+        while that is not verified. UP: SELL_LONG at the YES price. DOWN: the docs disagree (SELL_SHORT vs
+        BUY_LONG) and the price terms are open (market-mechanics, 2026-11-30) → None. Nothing here is sent
+        while hard_rules.LIVE_EXITS_ENABLED is off: validate_order refuses every sell intent."""
+        if not hard_rules.LIVE_EXITS_ENABLED or side != "UP":
+            return None
+        return OrderRequest(slug, "ORDER_INTENT_SELL_LONG", limit, contracts, tif, good_till_ms=good_till_ms)
+
+    async def submit_exit(self, slug: str, side: str, contracts: Decimal, limit: Decimal, min_qty: Decimal,
+                          tif: str = "TIME_IN_FORCE_IMMEDIATE_OR_CANCEL", good_till_ms: int | None = None) -> FillReport:
+        """Live exits are refused while selling early is unverified (hard rule LIVE_EXITS_ENABLED)."""
+        req = self.exit_request(slug, side, contracts, limit, tif, good_till_ms)
+        if req is None:
+            return FillReport(Decimal(0), None, Decimal(0), status="REJECTED",
+                              detail="live exits are off: selling before resolution is not verified on the venue")
+        try:
+            resp = await self.client.create_order(req, min_qty)
+        except VenueError as exc:
+            return FillReport(Decimal(0), None, Decimal(0), status="REJECTED", detail=str(exc)[:300])
+        return FillReport(Decimal(0), None, Decimal(0), status="OPEN", venue_order_id=str(resp.get("id") or ""))
 
     async def place_resting(self, entry: Entry, min_qty: Decimal) -> FillReport:
         """Place a GOOD_TILL_DATE, post-only limit buy and return at once (status OPEN).

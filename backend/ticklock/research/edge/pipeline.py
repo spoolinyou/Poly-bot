@@ -431,6 +431,11 @@ def analyse(df: pd.DataFrame, notes: dict[str, Any] | None = None) -> dict[str, 
     rules = analysis.rule_grid(te, p, "model")
     rules += analysis.rule_grid(te, np.clip(te["mid"].to_numpy(float), 0.01, 0.99), "price")
     rep["rules"] = analysis.judge_rules(rules)
+    if "_wf_frame" in comb:
+        # the edge rules again on the walk-forward period (earlier weeks; see analysis.combine). Not part
+        # of the multiple-testing family above: it re-checks the same rules on a second sample.
+        wf = analysis.rule_grid(comb["_wf_frame"], comb["_wf_pred"], "model (walk-forward)")
+        rep["edge_rules_wf"] = analysis.judge_rules([r for r in wf if r.get("edge") is not None])
     rep["test_days"] = float((te["t_close"].max() - te["t_close"].min()) / 86400)
     rep["status"] = "ok"
     return rep

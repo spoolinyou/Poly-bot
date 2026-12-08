@@ -25,7 +25,6 @@ from ticklock.research.edge import ensemble, features
 from ticklock.research.edge.stats import fit_logit, logit, sigmoid
 
 VERSION = 1
-MODEL_FILE = f"research-m1-v{VERSION}.json"
 HZ_DUMMIES = ("15m", "1h")
 MAX_AGE_S = 4 * 86400
 MIN_SD = 1e-6
@@ -36,14 +35,18 @@ class InvalidModel(ValueError):
 
 
 def code_version() -> str:
-    """Ensemble inputs (features, series, live data, config) + this file + the research design code
-    (analysis: base design, favourite and scaling; stats: the fit) — any change needs a refit."""
+    """Ensemble inputs (features, series, live data, config) + this file (which holds its own copy of
+    the design, tested equal to the research's) + stats (the fit) — any change needs a refit."""
     h = hashlib.sha256(ensemble.code_version().encode())
     here = Path(__file__).parent
-    for name in (Path(__file__).name, "analysis.py", "stats.py"):
+    for name in (Path(__file__).name, "stats.py"):
         h.update(name.encode())
         h.update((here / name).read_bytes())
     return h.hexdigest()[:16]
+
+
+# Named by the code it was fitted by: a run of other code never replaces the deployed Engine's file.
+MODEL_FILE = f"research-m1-v{VERSION}-{code_version()}.json"
 
 
 def _scale_params(ref: np.ndarray) -> list[float] | None:
@@ -72,7 +75,6 @@ def _base_row(mid: float, cp: float, horizon: str) -> list[float]:
 def fit_export(q: pd.DataFrame, survivors: list[str], c: float, platt: list[float], trained_through: int,
                evaluation: dict[str, Any] | None = None) -> dict[str, Any]:
     """Fit M1 on the quoted lag-0 rows `q` (analysis.prepare'd) and return the model file's content."""
-    from ticklock.research.edge.analysis import base_design
     y = q["y_up"].to_numpy(float)
     fav = q["fav"].to_numpy(float)
     scale: dict[str, list[float] | None] = {}
@@ -86,7 +88,8 @@ def fit_export(q: pd.DataFrame, survivors: list[str], c: float, platt: list[floa
         else:
             x = (np.clip(v, sp[0], sp[1]) - sp[2]) / sp[3]
             cols.append(np.where(np.isfinite(x), x, 0.0))
-    b = base_design(q, True)
+    b = np.asarray([_base_row(float(m), float(c_), str(h)) for m, c_, h in
+                    zip(q["mid"].to_numpy(float), q["cp"].to_numpy(float), q["horizon"].to_numpy(), strict=True)])
     f = np.column_stack(cols) if cols else np.zeros((len(q), 0))
     pen = np.concatenate([np.full(b.shape[1], 1e-6), np.full(f.shape[1], 1.0 / c)])
     w = fit_logit(np.column_stack([b, f]), y, penal=pen)

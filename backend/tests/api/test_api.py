@@ -183,6 +183,33 @@ async def test_strategy_cannot_jump_straight_to_live(client: Any) -> None:
     assert r.status_code in (400, 409)
 
 
+@pytest.mark.hard_rule
+async def test_squawk_strategy_cannot_be_promoted_to_live_while_exits_are_unverified(client: Any) -> None:
+    from ticklock.api.state import redis
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    from ticklock.store import set_control
+    for key in await redis().keys("ticklock:rl:*"):     # sign-in attempts of earlier tests share one counter
+        await redis().delete(key)
+    uid, secret = await admin_client(client, "admin-squawk@example.com")
+    async with session_scope() as s:
+        for sid in ("squawk_cross", "called_edge"):
+            row = await s.get(m.Strategy, sid)
+            if row is None:
+                s.add(m.Strategy(id=sid, name=sid, version=1, description="", params={}, status="eligible"))
+            else:
+                row.status = "eligible"
+        await set_control(s, "live_switch", {"enabled": True}, "test")
+    r = await client.post("/api/strategies/squawk_cross/stage",
+                          json={"stage": "live", "code": await fresh_code(uid, secret), "reason": "try"})
+    assert r.status_code == 400 and "LIVE_EXITS_ENABLED" in r.text
+    async with session_scope() as s:
+        assert (await s.get(m.Strategy, "squawk_cross")).status == "eligible"   # type: ignore[union-attr]
+        await set_control(s, "live_switch", {"enabled": False}, "test")
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+
+
 async def test_performance_and_markets_endpoints_answer_honestly_when_empty(client: Any) -> None:
     await make_user("viewer@example.com")
     await login(client, "viewer@example.com")
@@ -291,6 +318,71 @@ async def test_backtest_job_is_queued_validated_run_and_read(client: Any) -> Non
     assert got["result"]["n_markets"] == 0 and "current" in got["result"] and "candidate" in got["result"]
     jobs = (await client.get("/api/backtests")).json()["jobs"]
     assert jobs[0]["id"] == job_id and jobs[0]["label"] == "stricter early value"
+
+async def test_squawk_backtest_job_runs_with_a_candidate_and_reports_both_fee_bases(client: Any) -> None:
+    from ticklock.api.state import redis
+    from ticklock.research.jobs import run_next
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+    await admin_client(client, "sqadmin@example.com")
+    cur = (await client.get("/api/settings")).json()["settings"]
+    cand = cur | {"squawk": cur["squawk"] | {"m15": cur["squawk"]["m15"] | {"entry_min_price": "0.85"}}}
+    r = await client.post("/api/backtests", json={"kind": "squawk", "settings": cand, "days": 5,
+                                                  "date_from": "2026-11-29", "date_to": "2026-11-28"})
+    assert r.status_code == 400
+    r = await client.post("/api/backtests", json={"kind": "squawk", "settings": cand, "days": 5,
+                                                  "conservative": False, "label": "squawk at 85c"})
+    assert r.status_code == 200, r.text
+    job_id = r.json()["id"]
+    while await run_next():                               # earlier tests may have left queued jobs
+        pass
+    got = (await client.get(f"/api/backtests/{job_id}")).json()
+    assert got["status"] == "done", got
+    res = got["result"]
+    assert res["label"] == "BACKTEST" and set(res["strategies"]) == {"squawk_cross", "squawk_dip"}
+    hold = res["strategies"]["squawk_cross"]["holdout"]
+    assert hold["headline_basis"] == "market" and set(hold["by_fee"]) == {"market", "t095"}
+    assert "crackerbot_same_markets" in res and "slugs" not in res
+    for key in await redis().keys("ticklock:rl:*"):
+        await redis().delete(key)
+
+
+async def test_squawk_page_shows_the_honest_figure_for_paper_trades_only(client: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+
+    from ticklock.db import models as m
+    from ticklock.db.session import session_scope
+    await admin_client(client, "sqpage@example.com")
+    now = datetime.now(UTC)
+    async with session_scope() as s:
+        for i, (mode, pnl, held) in enumerate([("paper", "0.79", "0.79"), ("paper", "-1.24", "0.79"), ("live", "9", "9")]):
+            s.add(m.BotTrade(id=f"sq{i}", mode=mode, slug=f"btc-updown-15m-{i}", asset="btc", horizon="15m", side="UP",
+                             qty=Decimal("5.78"), avg_cost=Decimal("0.85"), fees=Decimal("0.08"), slippage=Decimal("0"),
+                             state_at_entry="SQUAWK", confidence_at_entry=0, edge_at_entry=0,
+                             opened_at=now - timedelta(hours=3 - i), closed_at=now - timedelta(hours=2 - i),
+                             exit_reason="STOP_FLOOR_FILLED" if i == 1 else "RESOLVED_WIN", outcome="WIN",
+                             pnl=Decimal(pnl), held_pnl=Decimal(held), strategy_id="squawk_cross", strategy_version=1,
+                             config_hash="x", trace_id="t", hour_utc=1,
+                             details={"trigger": "0.70", "floor": "0.65", "seconds_left": 290}))
+        s.add(m.SquawkTrigger(strategy_id="squawk_cross", slug="x", asset="btc", horizon="15m", kind="blocked",
+                              side="UP", price=Decimal("0.85"), reason="risk filter: wide spread", outcome="UP",
+                              win=True, ev_contract=Decimal("0.136")))
+    r = await client.get("/api/squawk?mode=paper&days=7")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["label"] == "PAPER" and d["live_exits_enabled"] is False
+    c = d["combined"]
+    assert c["n"] == 2 and abs(c["net_pnl"] - (0.79 - 1.24)) < 1e-9 and c["win_ci"] is not None
+    assert c["stops"]["n"] == 1 and abs(c["stops"]["net_vs_hold"] - (-1.24 - 0.79)) < 1e-9
+    assert d["triggers"]["blocked"]["n"] == 1 and d["triggers"]["blocked"]["won"] == 1
+    assert {t["id"] for t in d["trades"]} == {"sq0", "sq1"}                  # never the live one
+    p = (await client.get("/api/performance?mode=paper&bot=squawk&days=7")).json()
+    assert p["stats"]["n"] == 2 and set(p["strategies"]) == {"squawk_cross", "squawk_dip"}
+    st = (await client.get("/api/strategies")).json()["strategies"]
+    assert {x["id"]: x["bot"] for x in st}["squawk_dip"] == "squawk"
+    assert next(x for x in st if x["id"] == "squawk_dip")["live_blocked"]
+
 
 async def test_board_layout_is_per_account_and_validated(client: Any, app: Any) -> None:
     from ticklock.api.state import redis

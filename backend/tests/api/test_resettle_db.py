@@ -8,6 +8,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import pytest
+from sqlalchemy import delete
+
 from ticklock.db import models as m
 from ticklock.db.session import session_scope
 from ticklock.signals.resettle import resettle
@@ -43,7 +46,17 @@ def _trade(tid: str, slug: str, side: str, outcome: str | None, closed: bool) ->
                       config_hash="h", trace_id="t", hour_utc=8)
 
 
-async def test_voided_and_never_graded_windows_get_the_venue_result_once(app: Any) -> None:
+@pytest.fixture
+async def clean(app: Any) -> Any:
+    """The test database is shared by the whole run: take these rows out again so tallies elsewhere don't
+    count them."""
+    yield
+    async with session_scope() as s:
+        for model in (m.SignalEvent, m.CallRecord, m.BotTrade, m.Market):
+            await s.execute(delete(model).where(model.slug.like("rs-%")))
+
+
+async def test_voided_and_never_graded_windows_get_the_venue_result_once(clean: Any) -> None:
     voided, flipped, lost, nocall, unresolved = "rs-void", "rs-flip", "rs-lost", "rs-nocall", "rs-unresolved"
     async with session_scope() as s:
         for i, slug in enumerate((voided, flipped, lost, nocall, unresolved)):

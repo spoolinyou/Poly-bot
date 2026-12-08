@@ -415,6 +415,23 @@ FIX:            versioned model file name (D63), test that an unversioned file c
 GENERALIZES TO: anything a scheduled job writes must be keyed to the code that reads it; a check that
                 refuses bad input is not enough if the bad input can replace the good one.
 
+## 2026-12-02 — A merge of `main` pressed four buttons before the code review finished
+TRIED:          merged `origin/main` (the other session's D62–D64) into `claude/sharp-wright-iq9cnd` and pushed
+                the merge (6a42253), meaning to deploy only after clean-review.
+OBSERVED:       the push started 2 · Deploy backend, 3 · Deploy frontend, 5 · Health check and Edge research
+                (runs 46783121304, 46783121312, 46783121335, 46783121367). Cancelling them from the session
+                failed: `POST .../actions/runs/{id}/cancel` → HTTP 403 "Resource not accessible by integration".
+                The deploys went through: `DEPLOY_OK 6a42253`, migration 0008 → 0009; the next health check
+                (46783502428) was HEALTH_OK with the SquawkBot desk running in paper.
+ROOT CAUSE:     a button's `push` trigger fires when its request file differs across the pushed range. The
+                merge brought `main`'s newer `ops/requests/*.json` into the branch, so the range contained
+                request-file changes nobody made on purpose in this session.
+FIX:            the deploy was checked and is healthy (above); `ops/README.md` now says to keep the branch's own
+                request files in a merge commit (`git checkout HEAD -- ops/requests` before committing the
+                merge) and to press buttons only with a separate commit.
+GENERALIZES TO: anything that acts on "this file changed in the push" also acts on changes that arrive by merge
+                or rebase; triggers keyed to file diffs need the same care as the file edits themselves.
+
 ## 2026-12-08 — Calls voided and positions not closed: one odd venue window pinned the settlement scan
 TRIED:          owner: final market positions not recorded; the record not showing.
 OBSERVED:       health checks: graded 5 m windows on 12-07 (Indiana) stuck at 90 from 08:11 UTC on, 15 m at 34,

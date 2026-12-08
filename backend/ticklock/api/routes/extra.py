@@ -7,7 +7,7 @@ import importlib
 from fastapi import FastAPI
 
 MODULES = ["bot", "strategies", "settings_routes", "performance", "chat", "admin", "logs", "ai", "plans", "markets", "calls",
-           "backtests",
+           "backtests", "squawk",
            "notifications", "prefs", "site"]
 
 
