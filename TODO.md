@@ -210,4 +210,10 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Grade from the side the venue paid (`outcomePrices`); bounded scan + per-window look-ups; VOID after 2 h for every window; restored positions (SquawkBot via its desk) settle
 - [x] One-off re-settle of the last 3 days (records, missing records, paper trades); heartbeat `unsettled` / `orphan_positions`; health-check lines
 - [x] Tests: 469 passed (unit + Postgres/Redis), ruff, mypy
-- [ ] Deployed; health check: `unsettled` ≈ 0, void records per day back to a few, "Re-settled …" event, today's tally shows
+- [x] Deployed 26882c3 (DEPLOY_OK 13:16 UTC); health check 48070879299: `unsettled` 0, `orphan_positions` 0, VOID records 0 per day 4–8 Dec, "Re-settled 1876 voided call record(s), rebuilt 283, re-paid 852 paper trade(s); 0 still have no result", open paper trades 120 → 8
+
+## 35. What still blocks live trading (health check 2026-12-08 13:30 UTC)
+- [ ] Live gate counts kill-switch drills as hard-rule breaches: 16 dashboard drills up to 2026-11-30 (32 RISK/CRITICAL events) fail `no_hard_rule_breaches` for every paper strategy, for good
+- [ ] Backtest gate can't judge feed_lag, algo_ensemble, research_edge, research_edge_2c: holdout n = 0 (the nightly backtest has no spot / ensemble / research-model inputs)
+- [ ] No strategy passes the backtest gate (EV after costs, FDR, deflated Sharpe); locked_only needs 300 holdout trades (138)
+- [ ] NO-side order format still `unknown` (probe inconclusive every day: test, control and resting orders all accepted) — blocks the Live switch
