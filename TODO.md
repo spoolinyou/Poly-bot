@@ -204,3 +204,10 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [ ] M7 Deploy (backend, frontend), health check, E2E; server backtest + default sweep
 - [ ] M8 `docs/research/squawkbot-2026-11-30.md` (holdout only) and handoff
 - [ ] Live exits: verify SELL_LONG closes an UP position and how a DOWN position closes (one small live order each, owner present), then a DECISION to lift LIVE_EXITS_ENABLED
+
+## 34. Settlement stuck → calls VOID, positions left open (D74)
+- [x] Cause proven from the live API: the closed-markets scan pinned at a window resolved with no price to beat (151 such); new market types filled its 5 pages
+- [x] Grade from the side the venue paid (`outcomePrices`); bounded scan + per-window look-ups; VOID after 2 h for every window; restored positions (SquawkBot via its desk) settle
+- [x] One-off re-settle of the last 3 days (records, missing records, paper trades); heartbeat `unsettled` / `orphan_positions`; health-check lines
+- [x] Tests: 469 passed (unit + Postgres/Redis), ruff, mypy
+- [ ] Deployed; health check: `unsettled` ≈ 0, void records per day back to a few, "Re-settled …" event, today's tally shows
