@@ -102,10 +102,6 @@ jobs:
           dc() { docker compose --env-file /etc/ticklock/compose.env -f "$SRC/infra/docker-compose.yml" "$@"; }
           psql_q() { dc exec -T db psql -U ticklock -d ticklock -At -F ' | ' -c "$1" 2>&1 | head -"${2:-8}"; }
           one() { echo "regexp_replace(left($1, $2), '\s+', ' ', 'g')"; }   # one line, bounded length
-          echo "NO-side order format (control_state): value | at | method"
-          psql_q "SELECT coalesce(value->>'value','unset'), to_timestamp((value->>'at_ms')::bigint/1000.0), coalesce(value->>'method','-') FROM control_state WHERE key='no_side_convention'" 2
-          echo "Last NO-side probe events:"
-          psql_q "SELECT ts, severity, $(one summary 90), $(one "coalesce(data->>'detail', data::text)" 220) FROM events WHERE summary LIKE '%NO-side order format%' ORDER BY ts DESC LIMIT 3" 3
           echo "API slow requests and event-loop stalls, last 24 h (D51): time | what | detail"
           psql_q "SELECT ts, $(one summary 90), $(one "coalesce(data->>'in_flight', data->>'path', '')" 240) FROM events WHERE ts > now() - interval '24 hours' AND category='SYSTEM' AND (summary LIKE 'API slow request%' OR summary LIKE 'API event loop blocked%') ORDER BY ts DESC LIMIT 10" 10
           echo "Engine loop stalls, last 24 h (D55): time | stall s | busy threads' newest ticklock frame | not reported since previous"
@@ -142,6 +138,14 @@ jobs:
           psql_q "SELECT key, $(one "value::text" 160) FROM control_state WHERE key IN ('live_switch', 'kill_switch')" 2
           psql_q "SELECT started_at, status, $(one "coalesce(report->>'result', '')" 160) FROM research_runs ORDER BY id DESC LIMIT 1" 1
           dc exec -T api python -c "from ticklock.settings import get_settings;print('venue keys stored:', get_settings().has_venue_keys)" 2>&1 | tail -1
+          echo "NO-side order format (control_state): value | at | method"
+          psql_q "SELECT coalesce(value->>'value','unset'), to_timestamp((value->>'at_ms')::bigint/1000.0), coalesce(value->>'method','-') FROM control_state WHERE key='no_side_convention'" 2
+          echo "Last NO-side probe events:"
+          psql_q "SELECT ts, severity, $(one summary 90), $(one "coalesce(data->>'detail', data::text)" 220) FROM events WHERE summary LIKE '%NO-side order format%' ORDER BY ts DESC LIMIT 3" 3
+          echo "RISK/CRITICAL events since 2026-11-13 (the live gate counts these as hard-rule breaches): summary | label | actor | n | last"
+          psql_q "SELECT $(one summary 80), label, actor, count(*), max(ts) FROM events WHERE category='RISK' AND severity='CRITICAL' AND ts >= '2026-11-13' GROUP BY 1,2,3 ORDER BY 5 DESC" 8
+          echo "Settlement self-check mismatches, last 24 h (live checklist):"
+          psql_q "SELECT count(*) FROM markets WHERE convention_check='mismatch' AND updated_at > now() - interval '24 hours'" 1
           echo "ERROR/CRITICAL events, last 24 h: category | severity | count"
           psql_q "SELECT category, severity, count(*) FROM events WHERE ts > now() - interval '24 hours' AND severity IN ('ERROR','CRITICAL') GROUP BY 1,2 ORDER BY 3 DESC" 6
           echo "Latest ERROR/CRITICAL events:"
