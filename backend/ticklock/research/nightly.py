@@ -154,7 +154,8 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
                 if ls.n >= 30 and ls.win_rate is not None and not (lo <= ls.win_rate <= hi):
                     new, reason = "paper", f"live win rate {ls.win_rate:.1%} (n={ls.n}) drifted outside backtest CI → paper"
                     await events.emit("RISK", "CRITICAL", f"Strategy {spec.name} dropped back to paper",
-                                      reason=reason, fix="Review it on the Strategies page before re-enabling.")
+                                      reason=reason, data={"strategy": spec.id},
+                                      fix="Review it on the Strategies page before re-enabling.")
             if new != current:
                 stages[spec.id] = new
                 await events.emit("ADMIN", "INFO", f"Strategy {spec.name}: {current} → {new}", actor="research",
@@ -235,13 +236,26 @@ def after_live_gate(spec_id: str, current: str, passed: bool, auto_promote: bool
     return new, reason
 
 
+def is_breach(actor: str, data: dict[str, Any] | None, strategy_id: str) -> bool:
+    """A RISK/CRITICAL event counts against a strategy's live gate when a safety rule tripped on its own
+    (dead-man switch, a changed venue rule, a strategy dropped back to paper) and it concerns this strategy
+    or no particular one. A person's deliberate action is not a breach: kill-switch drills, the Live switch
+    and promotions (actor admin:/user:) were counted before D75 and kept every strategy out of live."""
+    if actor.startswith(PERSON_ACTORS):
+        return False
+    return (data or {}).get("strategy") in (None, strategy_id)
+
+
+PERSON_ACTORS = ("admin:", "user:")
+
+
 async def _hard_rule_breaches(strategy_id: str, since: datetime | None) -> int:
     async with session_scope() as s:
         q = select(m.Event).where(m.Event.category == "RISK", m.Event.severity == "CRITICAL")
         if since:
             q = q.where(m.Event.ts >= since)
         rows = (await s.execute(q)).scalars().all()
-    return sum(1 for e in rows if (e.data or {}).get("strategy") in (None, strategy_id))
+    return sum(1 for e in rows if is_breach(e.actor, e.data, strategy_id))
 
 
 async def _finish(run_id: int, status: str, report: dict[str, Any]) -> None:

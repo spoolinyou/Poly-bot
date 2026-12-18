@@ -595,3 +595,64 @@ def test_squawk_strategies_can_never_be_live_while_exits_are_unverified(monkeypa
     # and with the constant flipped, the gate opens (proves the test exercises the constant)
     monkeypatch.setattr(hard_rules, "LIVE_EXITS_ENABLED", True)
     assert strategies.live_block_reason("squawk_cross") is None
+
+
+@pytest.mark.hard_rule
+async def test_live_gate_counts_automatic_safety_trips_not_a_persons_drills(monkeypatch: Any) -> None:
+    """D75: kill-switch drills and the Live switch are a person's deliberate actions, not hard-rule breaches.
+    Before D75 the 16 drills of 2026-11-30 failed `no_hard_rule_breaches` for every paper strategy for good.
+    Automatic trips still count, and a strategy dropped back to paper counts against that strategy only."""
+    from contextlib import asynccontextmanager
+
+    from ticklock.db import models as m
+    from ticklock.research import nightly
+    assert not nightly.is_breach("admin:6", {}, "called_edge")                   # dashboard kill drill
+    assert not nightly.is_breach("admin:6", {"canceled_orders": 0}, "called_edge")   # the Engine's echo of it
+    assert not nightly.is_breach("user:3", None, "called_edge")
+    assert nightly.is_breach("system", {"canceled": 2}, "called_edge")          # dead-man switch, live on
+    assert nightly.is_breach("system", None, "cross_window")                    # NO-side format changed
+    assert nightly.is_breach("system", {"strategy": "called_edge"}, "called_edge")
+    assert not nightly.is_breach("system", {"strategy": "called_edge"}, "cross_window")
+
+    rows = [m.Event(category="RISK", severity="CRITICAL", actor="admin:6", summary="Kill switch ON from the dashboard",
+                    data={}),
+            m.Event(category="RISK", severity="CRITICAL", actor="admin:6", data={"canceled_orders": 0},
+                    summary="Kill switch: all trading stopped and open orders canceled"),
+            m.Event(category="RISK", severity="CRITICAL", actor="system", data={"canceled": 1},
+                    summary="Dead-man switch: Engine heartbeat lost — canceled all open orders")]
+
+    class Result:
+        def scalars(self) -> Any:
+            return self
+
+        def all(self) -> list[Any]:
+            return rows
+
+    class Session:
+        async def execute(self, _q: Any) -> Result:
+            return Result()
+
+    @asynccontextmanager
+    async def scope() -> Any:
+        yield Session()
+    monkeypatch.setattr(nightly, "session_scope", scope)
+    assert await nightly._hard_rule_breaches("called_edge", None) == 1          # the dead-man trip only
+    rows.pop()
+    assert await nightly._hard_rule_breaches("called_edge", None) == 0          # drills alone: gate open
+
+
+@pytest.mark.hard_rule
+async def test_a_dashboard_kill_is_recorded_not_a_fault_but_still_stops_everything(monkeypatch: Any) -> None:
+    from ticklock.engine import runner as rn
+    from ticklock.settings import Settings
+    got: list[dict[str, Any]] = []
+
+    async def emit(cat: str, sev: str, summary: str, **kw: Any) -> None:
+        got.append({"summary": summary, **kw})
+    monkeypatch.setattr(rn.events, "emit", emit)
+    eng = rn.Engine(Settings(VENUE_MODE="fixtures"))
+    for by, fault in (("admin:6", False), ("system", True)):
+        got.clear()
+        await eng._kill(by, "drill")
+        (ev,) = [e for e in got if e["summary"].startswith("Kill switch: all trading stopped")]
+        assert ev["actor"] == by and ev["fault"] is fault

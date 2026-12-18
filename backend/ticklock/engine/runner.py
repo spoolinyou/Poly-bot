@@ -527,6 +527,7 @@ class Engine:
         await self.squawk.halt_all("kill switch")
         await events.emit("RISK", "CRITICAL", "Kill switch: all trading stopped and open orders canceled",
                           actor=by, reason=reason or "kill switch turned on",
+                          fault=not by.startswith(("admin:", "user:")),     # a person's switch is a record (D75)
                           data={"canceled_orders": canceled},
                           fix="Find the cause in the logs, then restart trading from Bot → Kill switch (admin + 2FA).",
                           next_actions=["Check the event that triggered the kill switch", "Confirm no open orders remain"])

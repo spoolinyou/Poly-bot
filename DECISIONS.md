@@ -1264,3 +1264,18 @@ equal columns. The full per-algo table stays on the market page.
 - Tests: `tests/test_settlement_scan.py` (recorded payloads of a resolved window without a price to beat
   and a normal Up window, the scan, look-ups, VOID, orphans, the disagreement warning, the books),
   `tests/api/test_resettle_db.py` (repair against Postgres, a second run changes nothing).
+
+## D75 — A person's deliberate action is not a hard-rule breach (2026-12-18)
+- The live gate's `no_hard_rule_breaches` counted every RISK/CRITICAL event since a strategy entered
+  paper. The 16 kill-switch drills of 2026-11-30 (32 events, actor `admin:6`) therefore failed it for
+  every paper strategy, for good (health check 48070879299). The Live switch would have done the same:
+  turning it on would have sent an eligible strategy back to paper at the next nightly run.
+- Now a breach is a RISK/CRITICAL event raised automatically (actor not `admin:`/`user:`): dead-man
+  switch with live on, a changed venue rule, a strategy dropped back to paper. That last one names its
+  strategy and counts against it only. The Engine's own kill-switch event is a RECORD, not a FAULT,
+  when a person pressed the switch.
+- Alternatives: count only events labelled FAULT (the Engine's echo of a dashboard kill was a FAULT, so
+  the 16 drills would still block); reset `paper_since` after drills (loses two weeks of paper record
+  and needs doing after every drill); exclude only test accounts (a drill from the owner's own account
+  would still block). A person who stops trading because a strategy misbehaved moves it back to paper
+  on the Strategies page; that is the record of it.
