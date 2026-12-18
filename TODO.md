@@ -213,7 +213,14 @@ Legend: [x] done and verified · [ ] open. Each milestone ends with tests + comm
 - [x] Deployed 26882c3 (DEPLOY_OK 13:16 UTC); health check 48070879299: `unsettled` 0, `orphan_positions` 0, VOID records 0 per day 4–8 Dec, "Re-settled 1876 voided call record(s), rebuilt 283, re-paid 852 paper trade(s); 0 still have no result", open paper trades 120 → 8
 
 ## 35. What still blocks live trading (health check 2026-12-08 13:30 UTC)
-- [ ] Live gate counts kill-switch drills as hard-rule breaches: 16 dashboard drills up to 2026-11-30 (32 RISK/CRITICAL events) fail `no_hard_rule_breaches` for every paper strategy, for good
-- [ ] Backtest gate can't judge feed_lag, algo_ensemble, research_edge, research_edge_2c: holdout n = 0 (the nightly backtest has no spot / ensemble / research-model inputs)
+- [x] Live gate counts kill-switch drills as hard-rule breaches: 16 dashboard drills up to 2026-11-30 (32 RISK/CRITICAL events) fail `no_hard_rule_breaches` for every paper strategy, for good — D75 (not deployed: server down, §36)
+- [x] Backtest gate can't judge feed_lag, algo_ensemble, research_edge, research_edge_2c: holdout n = 0 (the nightly backtest has no spot / ensemble / research-model inputs) — D76 (not deployed: server down, §36)
+- [ ] After deploying D76: press Edge research on this branch, then check the next nightly's `edge_holdout` n per strategy and feed_lag's holdout n
 - [ ] No strategy passes the backtest gate (EV after costs, FDR, deflated Sharpe); locked_only needs 300 holdout trades (138)
 - [ ] NO-side order format still `unknown` (probe inconclusive every day: test, control and resting orders all accepted) — blocks the Live switch
+
+## 36. Server down since 2026-12-10: AWS Free-plan account closed (owner moving to a new AWS account)
+- [x] Diagnosed: `/api/health` 530 (CloudFront origin has no DNS); every AWS call from the buttons fails with `UnrecognizedClientException` since 2026-12-10 03:01 UTC (docs/failures.md)
+- [ ] Owner: new AWS account → root MFA, Paid plan, $40 budget alert, `TickLockDeploy` policy + `ticklock-deploy` user, access key → GitHub secrets `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+- [ ] Then: 0 · Check my setup → 1 · Set up server → Update everything (the Worker must point at the new CloudFront address) → owner account link from 2 · Deploy backend → 5 · Health check
+- [ ] Fresh database in the new account: paper clocks (14 days / 200 trades) and the research recording start again. Old data stays in the closed account (restorable by upgrading it until about early March 2027)

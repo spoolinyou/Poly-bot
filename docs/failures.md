@@ -451,3 +451,19 @@ FIX:            D74 — grade from the side the venue paid (`outcomePrices`), bo
                 tests/api/test_resettle_db.py.
 GENERALIZES TO: a wait on outside data needs a deadline in every branch, not only the "not found" one; and a
                 scan whose start is set by its oldest item must not have a fixed page cap.
+## 2026-12-18 — The whole site down for 8 days: the AWS account closed when its Free-plan credits ran out
+TRIED:          owner: "the site seems to be broken".
+OBSERVED:       the Worker's front page answers 200, every `/api/*` call 530 "Origin DNS error" for the
+                CloudFront host; every scheduled 5 · Health check and Edge research run since 2026-12-10
+                03:01 UTC fails at its first AWS call with `UnrecognizedClientException … security token
+                included in the request is invalid`, SSM `PUBLIC_URL` / `INSTANCE_ID` empty. Last success
+                2026-12-09 11:22 UTC.
+ROOT CAUSE:     the AWS account was on the Free plan (D15): about $100 of credits, the server running
+                `c7i-flex.large` (~$62 a month) since 2026-11-03. AWS's documented end of the Free plan
+                (credits used up or 6 months) closes the account: resources stop and credentials stop
+                working; content is kept 90 days. Strong evidence, not console-confirmed (no AWS access).
+FIX:            owner moves to a new AWS account on the Paid plan with a budget alert (TODO §36); the
+                buttons re-create the server there. The old account can still be upgraded within 90 days
+                to recover its data.
+GENERALIZES TO: anything with a hard spending limit needs an alert before the limit, not after it —
+                the README's "decide on your AWS plan" item was a checkbox, not a warning with a date.

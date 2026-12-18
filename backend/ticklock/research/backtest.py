@@ -23,6 +23,7 @@ from ticklock.config_schema import Thresholds
 from ticklock.model.calibration import Calibrator
 from ticklock.model.fairvalue import FairValueInputs, fair_value
 from ticklock.model.rawindex import raw_from_a
+from ticklock.research.spotpath import SpotRead
 from ticklock.signals.engine import Conditions, MarketCall, State, apply, evaluate, resolve
 from ticklock.signals.ledger import CallLedger
 from ticklock.strategies import CRACKERBOT_SPECS, EntryContext, StrategySpec, decide, may_enter
@@ -40,6 +41,9 @@ class Snapshot:
     yes_ask: Decimal | None
     yes_bid: Decimal | None
     book: Book | None = None                # full book when recorded
+    # recorded markets only (D76): the Engine's spot read at t, and how long best bid/ask had been unchanged
+    spot: SpotRead | None = None
+    book_age_ms: float | None = None
 
 
 @dataclass
@@ -273,11 +277,15 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
             if others and mid is not None:
                 gaps = [(fv.p_up - p) - (mid - m) for p, m in others]
                 gap = max(gaps) if sig.side == "UP" else max(-g for g in gaps)
+        p_spot = p_index = None
+        if (snap.spot is not None and sig.state in (State.CALLED, State.LOCKED)
+                and any(sp.id == "feed_lag" and sp.id not in taken for sp in specs)):
+            p_spot, p_index = feed_lag_inputs(md, snap, fv, a_series, raw, sigma)    # only feed_lag reads them
         for spec in specs:
             if spec.id in taken:
                 continue
             ectx = EntryContext(sig, md.horizon, md.close_s - snap.t, md.close_s - md.open_s, False,
-                                None, None, None, gap)
+                                p_spot, p_index, snap.book_age_ms, gap)
             intent = decide(spec, ectx, th.called_size_fraction)
             if intent is None:
                 continue
@@ -311,6 +319,25 @@ def simulate_market(md: MarketData, th: Thresholds, cal: Calibrator, specs: list
                            **ledger.row(outcome=md.outcome, result=result, final_side=final_side,
                                         final_state=final_state, final_conf=conf, first_side=call.first_side)})
     return trades
+
+
+def feed_lag_inputs(md: MarketData, snap: Snapshot, fv: Any, a_series: dict[int, float], raw: float | None,
+                    sigma: float) -> tuple[float | None, float | None]:
+    """(P(UP) from the spot-reconstructed index, P(UP) from the index alone) as the Engine's `_fair` gives
+    them, or (None, None) without a spot read (backfill, or no composite that second: the Engine's
+    spot value then equals the index one, so `feed_lag` can't fire either). D76."""
+    sp = snap.spot
+    if sp is None:
+        return None, None
+
+    def fair(raw_now: float | None, raw_past: dict[int, float], err: float) -> float:
+        return fair_value(FairValueInputs(now_s=snap.t + 0.5, open_s=md.open_s, close_s=md.close_s,
+                                          decimals=md.decimals, price_to_beat=md.ptb, a_series=a_series,
+                                          raw_now=raw_now, raw_past=raw_past, sigma=sigma, est_error=err)).p_up
+    # use_spot=False: the A-only estimate, its error at least 3σ or the estimator's tracking error
+    err_idx = max(sp.err, sigma * 3)
+    p_index = fv.p_up if err_idx == sigma * 3 else fair(raw, {}, err_idx)
+    return fair(sp.raw_now, sp.raw_past, sp.err), p_index
 
 
 def _raw_from_minutes(a_hist: dict[int, float], t: int) -> float | None:

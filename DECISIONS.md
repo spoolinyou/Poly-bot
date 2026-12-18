@@ -1279,3 +1279,44 @@ equal columns. The full per-algo table stays on the market page.
   and needs doing after every drill); exclude only test accounts (a drill from the owner's own account
   would still block). A person who stops trading because a strategy misbehaved moves it back to paper
   on the Strategies page; that is the record of it.
+
+## D76 — A holdout for the four strategies the nightly replay couldn't judge (2026-12-18)
+- The nightly backtest gave `feed_lag`, `algo_ensemble`, `research_edge` and `research_edge_2c` no
+  holdout trades (n = 0 since they existed): its replay rebuilds the Engine's signal from the index
+  alone and passes no spot fair value, book age, ensemble vote or research-model read. None of them
+  could ever pass the backtest gate, so none could reach live (owner: "do 2").
+- **Research model and ensemble** (`research/edge/holdout.py`): the Edge research job already fits
+  both on its older 70% and predicts its newest 30% once. It now applies each strategy's live entry rule
+  to those predictions and writes `holdout-trades.json` next to the model files. Research model: a
+  5-minute window, the first checkpoint ≤ 25% whose read beats the side's ask + 1¢ + the market's own
+  taker fee by the bar (4¢ / 2¢). Ensemble: the first checkpoint ≤ 50% with ≥ 7 algos voting, ≥ 6 on
+  its side, ≥ 65% of the pull, ≥ 75% sure and a 2¢ edge (the vote vectorised and tested equal to
+  `ensemble.apply`). Held to settlement. Only windows that opened after the rule was frozen count:
+  research rules 2026-12-02 02:00 UTC (chosen on the slice up to then, D64/D65), ensemble 2026-11-28
+  (D41 bars, D53 algos, D57 combiner). A rule change fails a test until its freeze date moves.
+- The nightly gate reads the file (`nightly.edge_holdout`) and sizes each trade as its replay does
+  ($5 × the CALLED size fraction, contracts = $ / (price + 1¢ + fee)). Missing, older than 3 days, of
+  another version, written for different parameters, or malformed → n = 0 with the reason: never a pass.
+- The ensemble is refitted for this (about a minute) instead of taken from `ensemble.evaluate`:
+  `ensemble.py` is part of the live model file's fingerprint (D65), and changing it would make the
+  Engine refuse the daily refit from `main`.
+- **feed_lag** (`research/spotpath.py`): the nightly replay now rebuilds the Engine's raw-index
+  estimate for recorded markets — per second the median mid of spot quotes under 3 s old from ≥ 2
+  exchanges (from `spot_ticks`, in SQL, one asset-day at a time), the basis EWMA (half-life 120 s) on
+  each index print, its tracking error — tested equal to `RawIndexEstimator` second for second. Each
+  decision gets the spot and index-only fair values as `_fair` computes them, and book age = time since
+  best bid/ask last changed in the recorded snapshots.
+- What the replays can't copy, and which way it leans:
+  - the edge-research holdout doesn't apply the risk filter or the main signal's state (the paper
+    record does): it can include trades paper would have blocked, either way for P&L;
+  - the ensemble votes only at the 5/10/25/50% checkpoints (the Engine re-votes every few seconds), and
+    `feed_lag` is decided on recorded book events with an index-based signal (the Engine's signal uses
+    the spot estimate): both see fewer entries than the Engine, so they reach 300 trades later, never
+    sooner;
+  - book changes were recorded at most every 250 ms, so book age is ±250 ms against the 400 ms bar.
+- The Edge research job writes the file from the commit it runs. The scheduled run uses `main`: until
+  this is merged there, press **Edge research (read-only)** on this branch after deploying.
+- Alternatives: give the nightly replay the ensemble and research model directly (needs every feature
+  at every decision second: hours per night on the server, and the same models refitted twice); skip
+  the freeze date (judges a rule on the slice it was picked on — the selection bias the gate exists to
+  stop); judge these strategies on their paper record alone (the backtest gate is a hard rule).

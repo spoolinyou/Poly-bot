@@ -69,7 +69,7 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
     try:
         if not skip_backfill:
             report["backfill"] = await run_backfill()
-        markets = await load_markets(horizons=tuple(runtime.windows))
+        markets = await load_markets(horizons=tuple(runtime.windows), spot=True)   # spot: feed_lag (D76)
         report["markets"] = len(markets)
         report["fidelity"] = {"recorded": sum(1 for x in markets if x.fidelity == "recorded"),
                               "backfill": sum(1 for x in markets if x.fidelity == "backfill")}
@@ -97,11 +97,18 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
         pvals: dict[str, float] = {}
         per: dict[str, dict[str, Any]] = {}
         sharpes: list[float] = []
+        # The research model's and the ensemble's strategies are judged on the edge research's holdout
+        # (D76): this replay has neither model, so it can't take their trades.
+        edge_judged, report["edge_holdout"] = edge_holdout(runtime)
         for spec in CANDIDATES:
-            ht = [t for t in holdout if t.strategy == spec.id]
-            folds = [_summ([t for t in f if t.strategy == spec.id]) for f in res["folds"]]
-            hs = _summ(ht)
-            per[spec.id] = {"holdout": hs, "folds": folds}
+            if spec.id in edge_judged:
+                hs = edge_judged[spec.id]
+                per[spec.id] = {"holdout": hs, "folds": []}
+            else:
+                ht = [t for t in holdout if t.strategy == spec.id]
+                folds = [_summ([t for t in f if t.strategy == spec.id]) for f in res["folds"]]
+                hs = _summ(ht)
+                per[spec.id] = {"holdout": hs, "folds": folds}
             pvals[spec.id] = hs["p_value"]
             if hs["sharpe"] is not None:
                 sharpes.append(hs["sharpe"])
@@ -188,6 +195,37 @@ async def run_nightly(skip_backfill: bool = False) -> dict[str, Any]:
         await events.emit("SYSTEM", "ERROR", "Nightly research failed", reason=report["error"],
                           fix="Use 'Analyze with Claude' on this entry; research retries tomorrow.")
     return report
+
+
+def edge_holdout(runtime: Any, now_s: float | None = None) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Gate summaries for the strategies the edge research judges (D76), from the trades it wrote on its
+    untouched newest slice. A missing, stale or mismatched file gives n = 0 with the reason: never a pass."""
+    from ticklock.research.edge import holdout as eh
+    specs = {s.id: s for s in specs_for(runtime)}         # the parameters the Engine runs
+    path = Path(get_settings().data_dir) / "edge" / eh.FILE
+    usd = float(backtest.STAKE) * float(runtime.thresholds.called_size_fraction)
+    out: dict[str, dict[str, Any]] = {}
+    info: dict[str, Any] = {}
+    for sid in eh.STRATEGIES:
+        spec = specs.get(sid)
+        if spec is None:
+            continue
+        try:
+            entry = eh.load(path, sid, spec.params, now_s)
+            trades = entry["trades"]
+            why = None
+        except eh.Unusable as exc:
+            entry, trades, why = {}, [], str(exc)
+        money = [eh.dollars(t, usd) for t in trades]
+        ts = stats.trade_stats([x[0] for x in money], [x[1] for x in money], [x[2] for x in money],
+                               [x[0] / float(backtest.STAKE) for x in money])
+        d = ts.as_dict()
+        d.update({"fidelity": ["edge research holdout"], "label": "backtest", "source": "edge research holdout (D76)",
+                  "frozen": eh.FROZEN[sid][0], "test_from": entry.get("test_from"), "test_to": entry.get("test_to"),
+                  "unusable": why})
+        out[sid] = d
+        info[sid] = {"n": d["n"], "unusable": why, "test_from": entry.get("test_from"), "test_to": entry.get("test_to")}
+    return out, info
 
 
 SQUAWK_NIGHTLY_DAYS = 21

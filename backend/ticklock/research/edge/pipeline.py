@@ -27,7 +27,7 @@ import pandas as pd
 from scipy.special import ndtr
 from sqlalchemy import text
 
-from ticklock.research.edge import analysis, dataset, ensemble, features, leakcheck, loader, m1live, report
+from ticklock.research.edge import analysis, dataset, ensemble, features, holdout, leakcheck, loader, m1live, report
 from ticklock.research.edge import config as cfg
 from ticklock.research.edge.series import AssetData, MarketData
 
@@ -315,7 +315,8 @@ async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: 
         await engine.dispose()
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=dataset.COLUMNS)
     del frames
-    rep = analyse(df, notes)
+    hold: dict[str, Any] = {}
+    rep = analyse(df, notes, hold)
     rep["lag"] = lag_report(out_dir, sorted(by_day))
     try:
         model_path = save_ensemble(out_dir, df, rep)
@@ -332,6 +333,14 @@ async def _run_locked(out_dir: Path, days: int, perp: bool, rebuild: bool, url: 
         rep["notes"]["m1_error"] = f"{type(exc).__name__}: {exc}"[:300]
         m1_path = None
     rep["notes"]["m1_model"] = str(m1_path) if m1_path else None
+    try:
+        doc = holdout.build(df, hold.get("m1"), hold.get("why", ""))
+        holdout.save(out_dir, doc)
+        rep["notes"]["holdout_trades"] = {sid: len(v["trades"]) for sid, v in doc["strategies"].items()}
+    except Exception as exc:                      # the gate then reads no trades: n = 0, never a pass
+        log.exception("writing the strategies' holdout trades failed")
+        (out_dir / holdout.FILE).unlink(missing_ok=True)
+        rep["notes"]["holdout_error"] = f"{type(exc).__name__}: {exc}"[:300]
     rep["notes"]["seconds"] = round(time.time() - started, 1)
     rep["notes"]["peak_memory_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
     _save_report(out_dir, rep)
@@ -401,8 +410,11 @@ def _json(o: Any) -> Any:
     return str(o)
 
 
-def analyse(df: pd.DataFrame, notes: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Phases 2–7 on a built dataset. Pure: no database, no files."""
+def analyse(df: pd.DataFrame, notes: dict[str, Any] | None = None,
+            holdout_out: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Phases 2–7 on a built dataset. Pure: no database, no files. With `holdout_out`, also hands back
+    the research model's final-slice predictions for the strategies' holdout trades (holdout.py, D76)."""
+    hold = holdout_out if holdout_out is not None else {}
     rep: dict[str, Any] = {"generated": datetime.now(UTC).isoformat(timespec="seconds"), "notes": notes or {},
                            "feature_version": cfg.FEATURE_VERSION,
                            "fees": {"theta": cfg.THETA_TIER1, "theta_alt": cfg.THETA_TIER4, "slippage": cfg.SLIPPAGE}}
@@ -413,6 +425,7 @@ def analyse(df: pd.DataFrame, notes: dict[str, Any] | None = None) -> dict[str, 
     rep["not_recorded"] = [{"group": g, "what": w, "why": y} for g, w, y in features.NOT_RECORDED]
     if rep["coverage"].get("markets", 0) < 200 or int(d["has_quote"].sum()) < 1500:
         rep["status"] = "not enough recorded markets yet (need at least 200 with a quote)"
+        hold["why"] = "research model: " + rep["status"]
         return rep
     rep["baselines"] = analysis.baselines(d)
     scr = analysis.screen(d, df)
@@ -422,11 +435,16 @@ def analyse(df: pd.DataFrame, notes: dict[str, Any] | None = None) -> dict[str, 
     rep["combine"] = {k: v for k, v in comb.items() if not k.startswith("_")}
     if comb.get("status") != "ok":
         rep["status"] = comb.get("status", "model step did not run")
+        hold["why"] = "research model: " + rep["status"]
         return rep
     # ---- from here on the final slice is read, once
     rep["models_test"] = analysis.judge_models(comb)
     te, chosen = comb["_test_frame"], comb["chosen"]
     p = comb["_test_pred"][chosen]
+    if analysis.M1 in comb["_test_pred"]:
+        hold["m1"] = (te, comb["_test_pred"][analysis.M1])
+    else:
+        hold["why"] = "research model: no indicator survived the screen, so there is no M1 to trade"
     rep["reliability"] = analysis.reliability(p, comb["_yte"], te["cluster"].to_numpy())
     rules = analysis.rule_grid(te, p, "model")
     rules += analysis.rule_grid(te, np.clip(te["mid"].to_numpy(float), 0.01, 0.99), "price")

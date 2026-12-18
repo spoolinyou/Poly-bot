@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 
 from ticklock.db import models as m
 from ticklock.db.session import session_scope
+from ticklock.research import spotpath
 from ticklock.research.backtest import MarketData, Snapshot
 from ticklock.venue.fees import DEFAULT_TAKER_THETA
 from ticklock.venue.models import Book, Level
@@ -60,8 +61,9 @@ def _levels(raw: list[list[str]] | None, reverse: bool) -> list[Level]:
 
 async def load_markets(days: int = 45, horizons: tuple[str, ...] = ("5m", "15m", "1h"),
                        limit: int = 20000, since: datetime | None = None,
-                       until: datetime | None = None) -> list[MarketData]:
-    """Settled markets ending in [since, until) — by default the last `days` days."""
+                       until: datetime | None = None, spot: bool = False) -> list[MarketData]:
+    """Settled markets ending in [since, until) — by default the last `days` days. With `spot`, recorded
+    markets' decisions also carry the Engine's spot read (spotpath.py), which `feed_lag` needs."""
     since = since or datetime.now(UTC) - timedelta(days=days)
     out: list[MarketData] = []
     async with session_scope() as s:
@@ -117,13 +119,19 @@ async def load_markets(days: int = 45, horizons: tuple[str, ...] = ("5m", "15m",
                 books = (await s.execute(select(m.BookSnapshot).where(
                     m.BookSnapshot.slug == r.slug).order_by(m.BookSnapshot.ts))).scalars().all()
                 last_t = -10
+                best: tuple[Decimal | None, Decimal | None] | None = None
+                changed_ms = 0
                 for b in books:
                     t = int(b.ts.timestamp())
+                    ms = int(b.ts.timestamp() * 1000)
+                    top = _top(b)
+                    if top != best:   # the Engine's book_changed_ms (recorded ≤ 250 ms after the change)
+                        best, changed_ms = top, ms
                     if t - last_t < 5 or t not in md.a_hist:
                         continue          # one decision every ≥ 5 s with an index print that second
-                    bk = Book(r.slug, _levels(b.bids, True), _levels(b.asks, False), b.state or "", b.exchange_ms,
-                              int(b.ts.timestamp() * 1000))
-                    md.snapshots.append(Snapshot(t, md.a_hist[t], bk.best_ask, bk.best_bid, bk))
+                    bk = Book(r.slug, _levels(b.bids, True), _levels(b.asks, False), b.state or "", b.exchange_ms, ms)
+                    md.snapshots.append(Snapshot(t, md.a_hist[t], bk.best_ask, bk.best_bid, bk,
+                                                 book_age_ms=float(ms - changed_ms)))
                     last_t = t
             else:
                 md.a_hist = {t: v for t, v in minutes.get(r.asset, {}).items()
@@ -136,4 +144,16 @@ async def load_markets(days: int = 45, horizons: tuple[str, ...] = ("5m", "15m",
                     md.snapshots.append(Snapshot(t_idx, md.a_hist[t_idx], yes_ask, yes_bid))
             if md.snapshots:
                 out.append(md)
+        if spot:
+            # feed_lag needs the Engine's spot-based fair value (D76)
+            log.info("spot reads for the replay: %s", await spotpath.attach(s, out))
     return out
+
+
+def _top(b: m.BookSnapshot) -> tuple[Decimal | None, Decimal | None]:
+    """Best bid and ask of a recorded snapshot (the columns, else the first level of each side)."""
+    if b.best_bid is not None or b.best_ask is not None:
+        return b.best_bid, b.best_ask
+    bids = [Decimal(p) for p, _ in (b.bids or [])]
+    asks = [Decimal(p) for p, _ in (b.asks or [])]
+    return (max(bids) if bids else None), (min(asks) if asks else None)
