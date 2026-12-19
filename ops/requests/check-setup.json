@@ -1,4 +1,4 @@
 {
-  "only": "polymarket",
-  "reason": "intake 6/11: validate Polymarket US API key with a read-only balance call"
+  "only": "all",
+  "reason": "new AWS account (2026-12-19): confirm the new ticklock-deploy keys and permissions before setting up the server"
 }
